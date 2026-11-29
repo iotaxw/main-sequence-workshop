@@ -387,9 +387,92 @@ local function read_array_items(array_obj, max_count)
     return items
 end
 
--- Reads live station blocks directly from BuildingFrame.BuildingBlocks (or Designer.UnattachedBlueprint.Blocks)
--- without calling Designer:GetBlueprintForSaving(), avoiding UE4SS 4.0.0 / UE 5.7.4 crashes when marshalling
--- FBuildBlueprint.Screenshot.GreyscaleValues (TArray<uint8>) into a Lua table.
+local function empty_temporary_blueprint_return(blueprint)
+    -- Called strictly inside post-hook on GetBlueprintForSaving's temporary by-value ReturnValue
+    -- AFTER reading/saving its data, so UE4SS 4.0.0's GetNonTrivialLocal marshals 0-byte arrays and never crashes.
+    pcall(function()
+        if blueprint.Screenshot and blueprint.Screenshot.GreyscaleValues then
+            blueprint.Screenshot.GreyscaleValues:Empty()
+        end
+    end)
+    for _, field in ipairs({ "Blocks", "Connectors", "Machines", "ColourPalettes" }) do
+        pcall(function()
+            local arr = blueprint[field]
+            if arr ~= nil then arr:Empty() end
+        end)
+    end
+end
+
+local function normalize_block_class(name)
+    if type(name) ~= "string" then return "" end
+    local s = name:gsub("_C$", "")
+    s = s:gsub("^BPO_", ""):gsub("^BP_", "")
+    return s
+end
+
+local function world_to_grid_local(origin, rot, world)
+    local yaw = math.rad(rot and (rot.Yaw or 0) or 0)
+    local pitch = math.rad(rot and (rot.Pitch or 0) or 0)
+    local roll = math.rad(rot and (rot.Roll or 0) or 0)
+    local sp, cp = math.sin(pitch), math.cos(pitch)
+    local sy, cy = math.sin(yaw), math.cos(yaw)
+    local sr, cr = math.sin(roll), math.cos(roll)
+    local dx = (world.X or 0) - (origin.X or 0)
+    local dy = (world.Y or 0) - (origin.Y or 0)
+    local dz = (world.Z or 0) - (origin.Z or 0)
+    local x = cp * cy * dx + cp * sy * dy + sp * dz
+    local y = (cy * sp * sr - sy * cr) * dx + (sy * sp * sr + cy * cr) * dy - cp * sr * dz
+    local z = -(cy * sp * cr + sy * sr) * dx - (sy * sp * cr - cy * sr) * dy + cp * cr * dz
+    return { gx = x / 400.0, gy = y / 400.0, height = z / 400.0 }
+end
+
+local function capture_blocks_via_safe_hook(designer)
+    if type(RegisterHook) ~= "function" or type(UnregisterHook) ~= "function" then
+        return nil
+    end
+    local hook_path = "/Script/MainSequence.Designer:GetBlueprintForSaving"
+    local getter = native.find_type(hook_path)
+    if not getter or native.full_name(getter) ~= "Function " .. hook_path then
+        return nil
+    end
+    local captured = nil
+    local triggered = false
+    local function post_capture(self, return_param, _)
+        if triggered then return end
+        local ok_t, target = pcall(function() return self:Get() end)
+        if not ok_t or not is_live(target) or target:GetAddress() ~= designer:GetAddress() then
+            return
+        end
+        triggered = true
+        pcall(function()
+            local bp = return_param:Get()
+            if bp == nil then return end
+            local raw_entries = read_array_items(bp.Blocks, 65536)
+            local list = {}
+            if raw_entries then
+                for _, entry in ipairs(raw_entries) do
+                    local parsed = read_blueprint_entry(entry)
+                    if parsed then list[#list + 1] = parsed end
+                end
+            end
+            captured = list
+            empty_temporary_blueprint_return(bp)
+        end)
+    end
+    local reg_ok, pre_id, post_id = pcall(RegisterHook, hook_path, function() end, post_capture)
+    if not reg_ok or type(pre_id) ~= "number" or type(post_id) ~= "number" then
+        return nil
+    end
+    pcall(function() designer:GetBlueprintForSaving(false) end)
+    pcall(UnregisterHook, hook_path, pre_id, post_id)
+    return captured
+end
+
+-- Reads live station blocks (committed + pending) safely without triggering UE4SS 4.0.0's GreyscaleValues crash:
+-- 1) Frame.BuildingBlocks when populated;
+-- 2) UnattachedBlueprint.Blocks for standalone Designer;
+-- 3) One-shot post-hook on GetBlueprintForSaving(false) that reads bp.Blocks in C++ userdata and empties
+--    the temporary return copy's GreyscaleValues & arrays before ProcessEvent marshals it to Lua.
 function M.snapshot_frame_blocks(designer)
     if not is_live(designer) then
         return nil, "invalid_designer"
@@ -399,7 +482,7 @@ function M.snapshot_frame_blocks(designer)
         return nil, station_error
     end
 
-    -- 1. Live attached station frame: BuildingFrame.BuildingBlocks (TArray<UBuildingBlockObject*>)
+    -- 1. Live attached station frame: BuildingFrame.BuildingBlocks (if non-empty)
     local ok_frame, frame = pcall(function() return designer.Frame end)
     if ok_frame and is_live(frame) then
         local ok_arr, blocks_arr = pcall(function() return frame.BuildingBlocks end)
@@ -420,13 +503,13 @@ function M.snapshot_frame_blocks(designer)
         end
     end
 
-    -- 2. Standalone Designer (or empty frame): Designer.UnattachedBlueprint.Blocks (lazy StructProperty userdata, never touches Screenshot)
+    -- 2. Standalone Designer: Designer.UnattachedBlueprint.Blocks (lazy StructProperty userdata, never touches Screenshot)
     local ok_unattached, unattached_blocks = pcall(function()
         return designer.UnattachedBlueprint and designer.UnattachedBlueprint.Blocks
     end)
     if ok_unattached and unattached_blocks ~= nil then
         local raw_entries = read_array_items(unattached_blocks, 65536)
-        if raw_entries then
+        if raw_entries and #raw_entries > 0 then
             local result = {}
             for _, entry in ipairs(raw_entries) do
                 local parsed = read_blueprint_entry(entry)
@@ -434,29 +517,50 @@ function M.snapshot_frame_blocks(designer)
                     result[#result + 1] = parsed
                 end
             end
-            return result
+            if #result > 0 then
+                return result
+            end
         end
     end
 
-    -- If frame is valid and simply has 0 blocks (empty canvas), return empty list cleanly instead of failing attach.
-    if ok_frame and is_live(frame) then
+    -- 3. Attached Designer (where Frame.BuildingBlocks is 0 in-game): safe post-hook snapshot with emptied return copy
+    local hook_blocks = capture_blocks_via_safe_hook(designer)
+    if type(hook_blocks) == "table" then
+        return hook_blocks
+    end
+
+    -- Empty canvas fallback
+    if (ok_frame and is_live(frame)) or (ok_unattached and unattached_blocks ~= nil) then
         return {}
     end
     return nil, "frame_blocks_unavailable"
 end
 
--- 3-tier resilient block ID resolution (Build 26885430 Designer visualization actors may return nil for GetSimulationObject):
--- Tier 1: Direct Actor pointer match inside Frame.BuildingBlocks
--- Tier 2: actor:GetSimulationObject() if valid
--- Tier 3: Exact (BlockClass, GridTransform) match against snapshot_frame_blocks (works for pending & standalone blocks!)
-function M.block_id_for_actor(designer, actor)
+function M.is_block_actor(actor)
+    if not is_live(actor) then return false end
+    if is_instance_of(actor, "/Script/MainSequence.BuildingBlock") then
+        return true
+    end
+    local ok_cls, block_class = pcall(function() return actor.BlockClass end)
+    if ok_cls and native.is_valid(block_class) then
+        return true
+    end
+    return false
+end
+
+-- 4-tier resilient block ID resolution (works for committed, pending, and standalone Designer actors):
+-- Tier 1: actor:GetSimulationObject() if valid
+-- Tier 2: Direct Actor pointer match inside Frame.BuildingBlocks
+-- Tier 3: Match (BlockClass / BP_ class, actor.GridTransform) against snapshot_frame_blocks
+-- Tier 4: Match actor:K2_GetActorLocation() converted to station grid coords against snapshot_frame_blocks
+function M.block_id_for_actor(designer, actor, cached_blocks)
     if not native.is_valid(designer) or not native.is_valid(actor) then
         return nil, "invalid_designer_or_actor"
     end
     if is_cdo(designer) or is_cdo(actor) then
         return nil, "default_object_rejected"
     end
-    if not is_instance_of(actor, "/Script/MainSequence.BuildingBlock") then
+    if not M.is_block_actor(actor) then
         return nil, "not_building_block_actor"
     end
     local station, station_error = ensure_station(designer)
@@ -468,7 +572,22 @@ function M.block_id_for_actor(designer, actor)
     local ok_frame, frame = pcall(function() return designer.Frame end)
     local live_frame = ok_frame and is_live(frame) and frame or nil
 
-    -- Tier 1: Direct Actor address match on Frame.BuildingBlocks (zero GetSimulationObject dependency)
+    -- Tier 1: actor:GetSimulationObject() when populated
+    local ok_sim, simulation = pcall(function() return actor:GetSimulationObject() end)
+    if ok_sim and is_live(simulation) and is_instance_of(simulation, "/Script/MainSequence.BuildingBlockObject") then
+        local ok_id, id = pcall(function() return simulation.ID end)
+        if ok_id and type(id) == "number" and id > 0 and id % 1 == 0 then
+            if not live_frame then
+                return id
+            end
+            local ok_sf, sim_frame = pcall(function() return simulation:GetFrame() end)
+            if ok_sf and is_live(sim_frame) and sim_frame:GetAddress() == live_frame:GetAddress() then
+                return id
+            end
+        end
+    end
+
+    -- Tier 2: Direct Actor address match on Frame.BuildingBlocks (when populated)
     if live_frame and ok_addr and actor_addr then
         local ok_arr, blocks_arr = pcall(function() return live_frame.BuildingBlocks end)
         if ok_arr and blocks_arr ~= nil then
@@ -492,47 +611,66 @@ function M.block_id_for_actor(designer, actor)
         end
     end
 
-    -- Tier 2: actor:GetSimulationObject() when populated
-    local ok_sim, simulation = pcall(function() return actor:GetSimulationObject() end)
-    if ok_sim and is_live(simulation) and is_instance_of(simulation, "/Script/MainSequence.BuildingBlockObject") then
-        local ok_id, id = pcall(function() return simulation.ID end)
-        if ok_id and type(id) == "number" and id > 0 and id % 1 == 0 then
-            if not live_frame then
-                return id
-            end
-            local ok_sf, sim_frame = pcall(function() return simulation:GetFrame() end)
-            if ok_sf and is_live(sim_frame) and sim_frame:GetAddress() == live_frame:GetAddress() then
-                return id
-            end
-        end
+    local blocks = cached_blocks or M.snapshot_frame_blocks(designer)
+    if not blocks or #blocks == 0 then
+        return nil, "block_id_unavailable"
     end
 
-    -- Tier 3: Match (actor.BlockClass, actor.GridTransform) against snapshot_frame_blocks (attached or standalone)
+    local want_norm_cls = ""
     local ok_cls, block_class = pcall(function() return actor.BlockClass end)
+    if ok_cls and native.is_valid(block_class) then
+        want_norm_cls = normalize_block_class(native.short_name(block_class))
+    else
+        want_norm_cls = normalize_block_class(native.class_name(actor))
+    end
+
+    -- Tier 3: Match actor.GridTransform against snapshot_frame_blocks (normalized BP_/BPO_ class, then exact coord fallback)
     local ok_gt, gt = pcall(function() return actor.GridTransform end)
-    if ok_cls and native.is_valid(block_class) and gt ~= nil then
+    if ok_gt and gt ~= nil then
         local ok_coords, ax, ay, ah, arot = pcall(function()
             return gt.GridLocation.X, gt.GridLocation.Y, gt.Height, gt.GridRotation
         end)
         if ok_coords and type(ax) == "number" and type(ay) == "number" and type(ah) == "number" and type(arot) == "number" then
-            local want_cls = native.short_name(block_class)
             local want_rot = arot % 4
-            local blocks = M.snapshot_frame_blocks(designer)
-            if blocks then
-                local matched_id = nil
-                for _, entry in ipairs(blocks) do
-                    if entry.class_name == want_cls and entry.gx == ax and entry.gy == ay
-                        and entry.height == ah and (entry.rot % 4) == want_rot then
-                        if matched_id then
-                            return nil, "ambiguous_actor_transform_match"
-                        end
-                        matched_id = entry.id
+            local exact_id, coord_id = nil, nil
+            local exact_cnt, coord_cnt = 0, 0
+            for _, entry in ipairs(blocks) do
+                if entry.gx == ax and entry.gy == ay and entry.height == ah and (entry.rot % 4) == want_rot then
+                    coord_id = entry.id
+                    coord_cnt = coord_cnt + 1
+                    if want_norm_cls ~= "" and normalize_block_class(entry.class_name) == want_norm_cls then
+                        exact_id = entry.id
+                        exact_cnt = exact_cnt + 1
                     end
                 end
-                if matched_id then
-                    return matched_id
+            end
+            if exact_cnt == 1 then return exact_id end
+            if coord_cnt == 1 then return coord_id end
+        end
+    end
+
+    -- Tier 4: Compute grid coordinates directly from K2_GetActorLocation() (immune to opaque GridTransform struct!)
+    local ok_loc, loc = pcall(function() return actor:K2_GetActorLocation() end)
+    local frame_tf = M.frame_actor_transform(designer)
+    if ok_loc and loc ~= nil and frame_tf then
+        local ok_xyz, wx, wy, wz = pcall(function() return loc.X, loc.Y, loc.Z end)
+        if ok_xyz and type(wx) == "number" and type(wy) == "number" and type(wz) == "number" then
+            local g = world_to_grid_local(frame_tf.origin, frame_tf.rotation, { X = wx, Y = wy, Z = wz })
+            local best_id, best_dist = nil, 0.75
+            for _, entry in ipairs(blocks) do
+                local cls_ok = want_norm_cls == "" or normalize_block_class(entry.class_name) == want_norm_cls
+                if cls_ok then
+                    local dx = entry.gx - g.gx
+                    local dy = entry.gy - g.gy
+                    local dh = entry.height - g.height
+                    local dist = math.sqrt(dx * dx + dy * dy + dh * dh)
+                    if dist < best_dist then
+                        best_dist = dist
+                        best_id = entry.id
+                    end
                 end
             end
+            if best_id then return best_id end
         end
     end
 
@@ -593,9 +731,9 @@ function M.designer_stats_signature(designer)
     return table.concat(parts, "|")
 end
 
--- Synchronizes an authoritative Lua selection list back into native Designer.SelectedActors so
--- native multi-select highlights match every selected block cleanly.
-function M.sync_selection_actors(designer, actors, hud)
+-- Synchronizes an authoritative Lua selection list back into native Designer.SelectedActors AND
+-- updates each BuildingBlock's native SetMultiSelected(true/false) highlight so every selected block lights up.
+function M.sync_selection_actors(designer, actors, hud, deselected_actors)
     if not is_live(designer) then return nil, "invalid_designer" end
     local live_actors = {}
     local seen = {}
@@ -608,6 +746,15 @@ function M.sync_selection_actors(designer, actors, hud)
             end
         end
     end
+    for _, old in ipairs(deselected_actors or {}) do
+        if is_live(old) then
+            local ok_a, addr = pcall(function() return old:GetAddress() end)
+            if not (ok_a and addr and seen[addr]) then
+                pcall(function() old:SetMultiSelected(false) end)
+                pcall(function() old:SetSelected(false) end)
+            end
+        end
+    end
     if #live_actors > 0 then
         M.activate_select_tool(designer, hud)
     end
@@ -615,6 +762,7 @@ function M.sync_selection_actors(designer, actors, hud)
     local applied = 0
     for _, actor in ipairs(live_actors) do
         local ok = pcall(function() designer:AddBlockToSelection(actor) end)
+        pcall(function() actor:SetMultiSelected(true) end)
         if ok then applied = applied + 1 end
     end
     return live_actors, applied
@@ -629,9 +777,15 @@ function M.selected_block_ids(designer)
     if count > 64 then
         return nil, "selection_limit_exceeded"
     end
+    local cached_blocks = nil
     local ids, seen = {}, {}
     for index = 1, count do
-        local id, id_error = M.block_id_for_actor(designer, selected[index])
+        local actor = selected[index]
+        local id, id_error = M.block_id_for_actor(designer, actor, cached_blocks)
+        if not id and not cached_blocks then
+            cached_blocks = M.snapshot_frame_blocks(designer)
+            id, id_error = M.block_id_for_actor(designer, actor, cached_blocks)
+        end
         if not id then
             return nil, id_error
         end
@@ -840,13 +994,7 @@ local function capture_blueprint(designer, include_machines, consume)
             end
             captured_value = consume(target, blueprint)
             captured_counts = counts
-            -- Prevent UE4SS 4.0.0 / UE 5.7.4 crash when ProcessEvent marshals ReturnValue.Screenshot.GreyscaleValues
-            -- (large TArray<uint8>) into a Lua table after our post-hook returns.
-            pcall(function()
-                if blueprint.Screenshot and blueprint.Screenshot.GreyscaleValues then
-                    blueprint.Screenshot.GreyscaleValues:Empty()
-                end
-            end)
+            empty_temporary_blueprint_return(blueprint)
         end, function(value)
             return type(value) == "string" and value or "native_blueprint_capture_failed"
         end)

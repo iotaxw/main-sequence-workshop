@@ -1282,8 +1282,61 @@ test("block_id_for_actor resolves via Frame.BuildingBlocks Actor address and sta
         GetBlueprintType = function() return 0 end,
     })
     local id2, err2 = designer_native.block_id_for_actor(standalone, actor2)
-    _G.EObjectFlags = prev_flags
     equal(id2, 42, tostring(err2))
+
+    -- Tier 4: Frame.BuildingBlocks is empty (real in-game behavior!), GetSimulationObject=nil, GridTransform=nil;
+    -- resolves via safe post-hook snapshot (emptying Screenshot.GreyscaleValues!) + K2_GetActorLocation()!
+    local prev_reg, prev_unreg, prev_find = _G.RegisterHook, _G.UnregisterHook, _G.StaticFindObject
+    local hook_post = nil
+    local greyscale_emptied = false
+    _G.StaticFindObject = function(path)
+        if path == "/Script/MainSequence.Designer:GetBlueprintForSaving" then
+            return {
+                IsValid = function() return true end,
+                GetFullName = function() return "Function " .. path end,
+            }
+        end
+        return nil
+    end
+    _G.RegisterHook = function(_, _, post)
+        hook_post = post
+        return 11, 12
+    end
+    _G.UnregisterHook = function() hook_post = nil end
+
+    local frame_actor = mk("Actor", 9705, {
+        K2_GetActorLocation = function() return { X = 1000, Y = 2000, Z = 0 } end,
+        K2_GetActorRotation = function() return { Yaw = 0, Pitch = 0, Roll = 0 } end,
+    })
+    local designer4 = mk("Designer", 9700, {
+        Frame = mk("BP_StationObject_C", 9701, { BuildingBlocks = {}, Actor = frame_actor }),
+        GetBlueprintType = function() return 0 end,
+    })
+    function designer4:GetBlueprintForSaving()
+        local bp = {
+            Blocks = {
+                { BlockID = 41638, Class = cls_dock, Transform = { GridLocation = { X = -4, Y = 0 }, Height = 0, GridRotation = 2 }, PaletteID = 0 },
+            },
+            Screenshot = {
+                GreyscaleValues = { Empty = function() greyscale_emptied = true end },
+            },
+        }
+        if hook_post then
+            hook_post({ Get = function() return designer4 end }, { Get = function() return bp end }, { Get = function() return false end })
+        end
+        return bp
+    end
+    local actor4 = mk("BP_Dock_C", 9702, {
+        GetSimulationObject = function() return nil end,
+        BlockClass = cls_dock,
+        GridTransform = nil,
+        K2_GetActorLocation = function() return { X = 1000 - 4 * 400, Y = 2000, Z = 0 } end,
+    })
+    local id4, err4 = designer_native.block_id_for_actor(designer4, actor4)
+    _G.RegisterHook, _G.UnregisterHook, _G.StaticFindObject = prev_reg, prev_unreg, prev_find
+    _G.EObjectFlags = prev_flags
+    equal(id4, 41638, tostring(err4))
+    equal(greyscale_emptied, true)
 end)
 
 test("find_session discovers Main Menu standalone Designer via visible persistent WBP_DesignerHUD_C", function()

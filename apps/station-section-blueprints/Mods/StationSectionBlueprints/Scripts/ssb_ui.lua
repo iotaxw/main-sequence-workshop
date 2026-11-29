@@ -118,21 +118,24 @@ local function prune_selection(state)
     return kept
 end
 
-local function schedule_selection_sync(state)
+local function schedule_selection_sync(state, previous_actors)
     local actors = prune_selection(state)
+    local prev = previous_actors or {}
     if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
         ExecuteWithDelay(15, function()
             ExecuteInGameThread(function()
                 if state.detached or not native.is_valid(state.designer) then return end
-                designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud)
+                designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud, prev)
             end)
         end)
     else
-        designer_native.sync_selection_actors(state.designer, actors, state.hud)
+        designer_native.sync_selection_actors(state.designer, actors, state.hud, prev)
     end
 end
 
 local function handle_plain_left_click()
+    -- Skip if Shift+Left fired on this same click!
+    if os.clock() - (runtime.last_shift_left or 0) < 0.15 then return end
     local state = runtime.attached
     if not state or state.detached or state.paste or not native.is_valid(state.designer) then return end
     -- Skip if mouse clicked inside our open drawer
@@ -142,18 +145,17 @@ local function handle_plain_left_click()
     end
     local session = designer_native.find_session()
     if not session or session.designer:GetAddress() ~= state.designer:GetAddress() then return end
+    local prev = prune_selection(state)
     local actor = state.designer.ViewTarget
-    if native.is_valid(actor) then
-        local id = designer_native.block_id_for_actor(state.designer, actor)
-        if id then
-            state.selection_actors = { actor }
-            return
-        end
+    if native.is_valid(actor) and designer_native.is_block_actor(actor) then
+        state.selection_actors = { actor }
+        designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud, prev)
+        return
     end
     -- Plain click on empty space clears accumulated multi-selection (standard desktop software behavior).
-    if #(state.selection_actors or {}) > 0 then
+    if #prev > 0 then
         state.selection_actors = {}
-        pcall(function() state.designer:ResetSelection() end)
+        designer_native.sync_selection_actors(state.designer, {}, state.hud, prev)
     end
 end
 
@@ -189,9 +191,13 @@ local function dispatch_hovered()
         end
     end
     if not hit_ui then
-        -- Ignore plain-click update if Shift+Left just handled this click within 60ms.
-        local now = os.clock()
-        if now - (runtime.last_shift_left or 0) > 0.06 then
+        -- Defer plain-click evaluation by 25ms so Shift+Left (which fires right after bare LMB in UE4SS)
+        -- can stamp runtime.last_shift_left first and prevent plain-click from wiping multi-selection!
+        if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+            ExecuteWithDelay(25, function()
+                ExecuteInGameThread(handle_plain_left_click)
+            end)
+        else
             handle_plain_left_click()
         end
     end
@@ -1397,15 +1403,12 @@ runtime.on_key = function(action)
         runtime.last_shift_left = os.clock()
         if state.paste then return end
         local actor = designer.ViewTarget
-        if not native.is_valid(actor) then return end
-        local id, id_error = designer_native.block_id_for_actor(designer, actor)
-        if not id then
-            set_status(state, "无法识别该积木：" .. tostring(id_error), "warn", "选区切换失败", "ssb_selection")
-            return
-        end
-        -- True plain desktop multi-select: toggle in authoritative state.selection_actors and defer native sync
-        -- by 15ms so native single-select click never wipes previously accumulated blocks!
+        if not native.is_valid(actor) or not designer_native.is_block_actor(actor) then return end
+        -- True plain desktop multi-select: toggle in authoritative state.selection_actors (never blocked by ID lookup!)
+        -- and defer native sync + SetMultiSelected(true/false) by 15ms so native single-select never wipes selection.
+        local prev = {}
         local actors = prune_selection(state)
+        for i, a in ipairs(actors) do prev[i] = a end
         local ok_addr, addr = pcall(function() return actor:GetAddress() end)
         local existing_idx = ok_addr and addr and find_actor_index(actors, addr) or nil
         local added_action
@@ -1417,9 +1420,9 @@ runtime.on_key = function(action)
             added_action = "added"
         end
         state.selection_actors = actors
-        schedule_selection_sync(state)
-        set_status(state, string.format("%s积木 %d；已选 %d 块（Ctrl+C 复制 / Ctrl+X 剪切）",
-            added_action == "added" and "已选中" or "已取消", id, #actors),
+        schedule_selection_sync(state, prev)
+        set_status(state, string.format("%s积木；当前已选 %d 块（Ctrl+C 复制 / Ctrl+X 剪切）",
+            added_action == "added" and "已选中" or "已取消", #actors),
             "info", "局部多选", "ssb_selection")
         return
     elseif action == "copy" then
