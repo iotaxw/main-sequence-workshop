@@ -187,38 +187,67 @@ function M.find_session()
             hud = live_hud,
         }
     end)
-    -- Standalone Designer fallback: locate live BP_DesignerPawn_C whose DesignerHUD is visible in viewport.
+    -- Standalone Designer fallback: locate visible WBP_DesignerHUD_C (held persistently on GameInstance)
+    -- or live BP_DesignerPawn_C whose DesignerHUD is visible in viewport.
     if #sessions == 0 and type(FindAllOf) == "function" then
-        local ok_pawns, pawns = pcall(FindAllOf, "BP_DesignerPawn_C")
-        if ok_pawns and type(pawns) == "table" then
-            for _, pawn in ipairs(pawns) do
-                if is_live(pawn) then
-                    local hud_ok, hud = pcall(function() return pawn.DesignerHUD end)
-                    local live_hud = hud_ok and is_live(hud) and hud or nil
-                    local hud_visible = false
-                    if live_hud then
-                        local ok_vp, in_vp = pcall(function() return live_hud:IsInViewport() end)
-                        local ok_vis, vis = pcall(function() return live_hud:GetVisibility() end)
-                        hud_visible = ok_vp and in_vp == true and ok_vis and vis ~= 1 and vis ~= 2
-                    end
-                    if hud_visible then
-                        local comp_ok, comp = pcall(function() return pawn.BPC_Designer end)
-                        local des_ok, des = pcall(function() return comp_ok and is_live(comp) and comp.Designer or nil end)
-                        if des_ok and is_live(des) then
-                            local ctrl_ok, ctrl = pcall(function() return des.Controller end)
-                            if not ctrl_ok or not is_live(ctrl) then
-                                ctrl_ok, ctrl = pcall(function() return pawn:GetController() end)
-                            end
-                            if ctrl_ok and is_live(ctrl) then
-                                sessions[#sessions + 1] = {
-                                    controller = ctrl,
-                                    pawn = pawn,
-                                    component = comp,
-                                    designer = des,
-                                    hud = live_hud,
-                                }
-                            end
+        local function hud_is_visible(hud)
+            if not is_live(hud) then return false end
+            local ok_vp, in_vp = pcall(function() return hud:IsInViewport() end)
+            local ok_vis, vis = pcall(function() return hud:GetVisibility() end)
+            return ok_vp and in_vp == true and ok_vis and vis ~= 1 and vis ~= 2
+        end
+
+        local ok_huds, huds = pcall(FindAllOf, "WBP_DesignerHUD_C")
+        local active_hud = nil
+        if ok_huds and type(huds) == "table" then
+            for _, h in ipairs(huds) do
+                if hud_is_visible(h) then
+                    active_hud = h
+                    break
+                end
+            end
+        end
+
+        if active_hud then
+            local ok_owner, ctrl = pcall(function() return active_hud:GetOwningPlayer() end)
+            local pawn = nil
+            if ok_owner and is_live(ctrl) then
+                local ok_p, p = pcall(function() return ctrl.Pawn end)
+                if ok_p and is_live(p) and native.class_name(p) == "BP_DesignerPawn_C" then
+                    pawn = p
+                end
+            end
+            if not pawn then
+                local ok_pawns, pawns = pcall(FindAllOf, "BP_DesignerPawn_C")
+                if ok_pawns and type(pawns) == "table" then
+                    for _, p in ipairs(pawns) do
+                        if is_live(p) then
+                            pawn = p
+                            break
                         end
+                    end
+                end
+            end
+            if pawn then
+                local comp_ok, comp = pcall(function() return pawn.BPC_Designer end)
+                local des_ok, des = pcall(function() return comp_ok and is_live(comp) and comp.Designer or nil end)
+                if des_ok and is_live(des) then
+                    if not (ok_owner and is_live(ctrl)) then
+                        local c_ok, c = pcall(function() return des.Controller end)
+                        if c_ok and is_live(c) then ctrl = c end
+                    end
+                    if not is_live(ctrl) then
+                        local c_ok, c = pcall(function() return pawn:GetController() end)
+                        if c_ok and is_live(c) then ctrl = c end
+                    end
+                    if is_live(ctrl) then
+                        sessions[#sessions + 1] = {
+                            controller = ctrl,
+                            pawn = pawn,
+                            component = comp,
+                            designer = des,
+                            hud = active_hud,
+                        }
                     end
                 end
             end
@@ -416,12 +445,15 @@ function M.snapshot_frame_blocks(designer)
     return nil, "frame_blocks_unavailable"
 end
 
+-- 3-tier resilient block ID resolution (Build 26885430 Designer visualization actors may return nil for GetSimulationObject):
+-- Tier 1: Direct Actor pointer match inside Frame.BuildingBlocks
+-- Tier 2: actor:GetSimulationObject() if valid
+-- Tier 3: Exact (BlockClass, GridTransform) match against snapshot_frame_blocks (works for pending & standalone blocks!)
 function M.block_id_for_actor(designer, actor)
     if not native.is_valid(designer) or not native.is_valid(actor) then
         return nil, "invalid_designer_or_actor"
     end
-    if designer:HasAnyFlags(EObjectFlags.RF_ClassDefaultObject | EObjectFlags.RF_ArchetypeObject)
-        or actor:HasAnyFlags(EObjectFlags.RF_ClassDefaultObject | EObjectFlags.RF_ArchetypeObject) then
+    if is_cdo(designer) or is_cdo(actor) then
         return nil, "default_object_rejected"
     end
     if not is_instance_of(actor, "/Script/MainSequence.BuildingBlock") then
@@ -431,65 +463,161 @@ function M.block_id_for_actor(designer, actor)
     if not station then
         return nil, station_error
     end
-    local frame = designer.Frame
-    if not native.is_valid(frame) or frame:HasAnyFlags(EObjectFlags.RF_ClassDefaultObject | EObjectFlags.RF_ArchetypeObject) then
-        return nil, "invalid_frame"
-    end
-    local ok, simulation = pcall(function()
-        return actor:GetSimulationObject()
-    end)
-    if not ok or not native.is_valid(simulation) then
-        return nil, "simulation_object_unavailable"
-    end
-    if simulation:HasAnyFlags(EObjectFlags.RF_ClassDefaultObject | EObjectFlags.RF_ArchetypeObject) then
-        return nil, "default_simulation_rejected"
-    end
-    if not is_instance_of(simulation, "/Script/MainSequence.BuildingBlockObject") then
-        return nil, "not_building_block_simulation"
-    end
-    local simulation_frame = simulation:GetFrame()
-    if not native.is_valid(simulation_frame) or simulation_frame:GetAddress() ~= frame:GetAddress() then
-        return nil, "simulation_frame_mismatch"
-    end
-    if not native.is_valid(simulation.Actor) or simulation.Actor:GetAddress() ~= actor:GetAddress() then
-        return nil, "simulation_actor_mismatch"
-    end
-    if simulation:GetClass():GetAddress() ~= actor.BlockClass:GetAddress() then
-        return nil, "simulation_class_mismatch"
-    end
-    local id = simulation.ID
-    if type(id) ~= "number" or id <= 0 or id % 1 ~= 0 then
-        return nil, "invalid_simulation_id"
-    end
 
-    local blocks, blocks_err = M.snapshot_frame_blocks(designer)
-    if not blocks then
-        return nil, blocks_err or "blueprint_unavailable"
-    end
-    local matched
-    for _, entry in ipairs(blocks) do
-        if entry.id == id then
-            if matched then
-                return nil, "duplicate_blueprint_id:" .. tostring(id)
+    local ok_addr, actor_addr = pcall(function() return actor:GetAddress() end)
+    local ok_frame, frame = pcall(function() return designer.Frame end)
+    local live_frame = ok_frame and is_live(frame) and frame or nil
+
+    -- Tier 1: Direct Actor address match on Frame.BuildingBlocks (zero GetSimulationObject dependency)
+    if live_frame and ok_addr and actor_addr then
+        local ok_arr, blocks_arr = pcall(function() return live_frame.BuildingBlocks end)
+        if ok_arr and blocks_arr ~= nil then
+            local raw_items = read_array_items(blocks_arr, 65536)
+            if raw_items then
+                for _, block in ipairs(raw_items) do
+                    if is_live(block) then
+                        local ok_ba, ba = pcall(function() return block.Actor end)
+                        if ok_ba and is_live(ba) then
+                            local ok_ba_addr, ba_addr = pcall(function() return ba:GetAddress() end)
+                            if ok_ba_addr and ba_addr == actor_addr then
+                                local ok_id, id = pcall(function() return block.ID end)
+                                if ok_id and type(id) == "number" and id > 0 and id % 1 == 0 then
+                                    return id
+                                end
+                            end
+                        end
+                    end
+                end
             end
-            matched = entry
         end
     end
-    if not matched then
-        return nil, "simulation_id_not_in_blueprint:" .. tostring(id)
+
+    -- Tier 2: actor:GetSimulationObject() when populated
+    local ok_sim, simulation = pcall(function() return actor:GetSimulationObject() end)
+    if ok_sim and is_live(simulation) and is_instance_of(simulation, "/Script/MainSequence.BuildingBlockObject") then
+        local ok_id, id = pcall(function() return simulation.ID end)
+        if ok_id and type(id) == "number" and id > 0 and id % 1 == 0 then
+            if not live_frame then
+                return id
+            end
+            local ok_sf, sim_frame = pcall(function() return simulation:GetFrame() end)
+            if ok_sf and is_live(sim_frame) and sim_frame:GetAddress() == live_frame:GetAddress() then
+                return id
+            end
+        end
     end
-    if matched.class_name ~= native.short_name(simulation:GetClass()) then
-        return nil, "blueprint_class_mismatch"
+
+    -- Tier 3: Match (actor.BlockClass, actor.GridTransform) against snapshot_frame_blocks (attached or standalone)
+    local ok_cls, block_class = pcall(function() return actor.BlockClass end)
+    local ok_gt, gt = pcall(function() return actor.GridTransform end)
+    if ok_cls and native.is_valid(block_class) and gt ~= nil then
+        local ok_coords, ax, ay, ah, arot = pcall(function()
+            return gt.GridLocation.X, gt.GridLocation.Y, gt.Height, gt.GridRotation
+        end)
+        if ok_coords and type(ax) == "number" and type(ay) == "number" and type(ah) == "number" and type(arot) == "number" then
+            local want_cls = native.short_name(block_class)
+            local want_rot = arot % 4
+            local blocks = M.snapshot_frame_blocks(designer)
+            if blocks then
+                local matched_id = nil
+                for _, entry in ipairs(blocks) do
+                    if entry.class_name == want_cls and entry.gx == ax and entry.gy == ay
+                        and entry.height == ah and (entry.rot % 4) == want_rot then
+                        if matched_id then
+                            return nil, "ambiguous_actor_transform_match"
+                        end
+                        matched_id = entry.id
+                    end
+                end
+                if matched_id then
+                    return matched_id
+                end
+            end
+        end
     end
-    local actual = simulation.GridTransform
-    if actual.GridLocation.X ~= matched.gx
-        or actual.GridLocation.Y ~= matched.gy
-        or actual.Height ~= matched.height
-        or (actual.GridRotation % 4) ~= matched.rot
-        or simulation.PaletteID ~= matched.palette_id then
-        return nil, "blueprint_transform_mismatch"
+
+    return nil, "block_id_unavailable"
+end
+
+function M.snapshot_preview_blocks(designer)
+    if not is_live(designer) then return nil end
+    local ok_arr, previews = pcall(function() return designer.PlacementPreviews end)
+    if not ok_arr or previews == nil then return nil end
+    local items = read_array_items(previews, 4096)
+    if not items or #items == 0 then return {} end
+    local result = {}
+    for index, preview in ipairs(items) do
+        local ok_fields, cls, gt = pcall(function() return preview.Class, preview.GridTransform end)
+        if ok_fields and native.is_valid(cls) and gt ~= nil then
+            local ok_t, gx, gy, h, rot = pcall(function()
+                return gt.GridLocation.X, gt.GridLocation.Y, gt.Height, gt.GridRotation
+            end)
+            if ok_t and type(gx) == "number" and type(gy) == "number" and type(h) == "number" and type(rot) == "number" then
+                result[#result + 1] = {
+                    id = -index,
+                    class_name = native.short_name(cls),
+                    gx = gx,
+                    gy = gy,
+                    height = h,
+                    rot = rot % 4,
+                    palette_id = 0,
+                }
+            end
+        end
     end
-    return id
+    return result
+end
+
+-- Reads Designer's lightweight BlueprintStats / FrameBlueprintCost signature to detect pending edits
+-- before Apply Changes commits them to Frame.BuildingBlocks (zero GetBlueprintForSaving calls).
+function M.designer_stats_signature(designer)
+    if not is_live(designer) then return nil end
+    local parts = {}
+    local ok_stats, stats = pcall(function() return designer.BlueprintStats end)
+    if ok_stats and stats ~= nil then
+        for _, field in ipairs({ "Mass", "Hull", "TotalBlocks", "BlockCount", "MachineCount", "Weight", "Volume" }) do
+            local ok_f, val = pcall(function() return stats[field] end)
+            if ok_f and (type(val) == "number" or type(val) == "boolean") then
+                parts[#parts + 1] = field .. "=" .. tostring(val)
+            end
+        end
+    end
+    local ok_cost, cost = pcall(function() return designer.FrameBlueprintCost end)
+    if ok_cost and cost ~= nil then
+        local ok_len, len = pcall(function() return #cost end)
+        if ok_len and type(len) == "number" then
+            parts[#parts + 1] = "costLen=" .. tostring(len)
+        end
+    end
+    if #parts == 0 then return nil end
+    return table.concat(parts, "|")
+end
+
+-- Synchronizes an authoritative Lua selection list back into native Designer.SelectedActors so
+-- native multi-select highlights match every selected block cleanly.
+function M.sync_selection_actors(designer, actors, hud)
+    if not is_live(designer) then return nil, "invalid_designer" end
+    local live_actors = {}
+    local seen = {}
+    for _, actor in ipairs(actors or {}) do
+        if is_live(actor) then
+            local ok_a, addr = pcall(function() return actor:GetAddress() end)
+            if ok_a and addr and not seen[addr] then
+                seen[addr] = true
+                live_actors[#live_actors + 1] = actor
+            end
+        end
+    end
+    if #live_actors > 0 then
+        M.activate_select_tool(designer, hud)
+    end
+    pcall(function() designer:ResetSelection() end)
+    local applied = 0
+    for _, actor in ipairs(live_actors) do
+        local ok = pcall(function() designer:AddBlockToSelection(actor) end)
+        if ok then applied = applied + 1 end
+    end
+    return live_actors, applied
 end
 
 function M.selected_block_ids(designer)
@@ -971,10 +1099,15 @@ function M.frame_actor_transform(designer)
         return nil, "invalid_designer"
     end
     local ok, frame, actor = pcall(function()
-        return designer.Frame, designer.Frame.Actor
+        return designer.Frame, designer.Frame and designer.Frame.Actor or nil
     end)
     if not ok or not is_live(frame) or not is_live(actor) then
-        return nil, "invalid_frame_actor"
+        -- Standalone Designer (Main Menu -> Designer) operates in world-aligned origin (0,0,0), Yaw=0.
+        return {
+            origin = { X = 0, Y = 0, Z = 0 },
+            rotation = { Yaw = 0, Pitch = 0, Roll = 0 },
+            standalone = true,
+        }
     end
     local read_ok, location, rotation = pcall(function()
         return actor:K2_GetActorLocation(), actor:K2_GetActorRotation()
@@ -1064,15 +1197,18 @@ function M.install_preview_hook(designer, resolver)
             return
         end
         if result.suppress_snapping == true and original_snapping then
-            local snapped, snap_error = pcall(function()
-                designer:SetSnapping(false)
-            end)
-            if not snapped then
-                handle.last_error = "disable_snapping_failed:" .. tostring(snap_error)
-                return
+            -- Call SetSnapping(false) AT MOST ONCE to avoid re-entrant ProcessEvent calls 60x/sec inside UpdatePreview!
+            if not handle.snapping_changed then
+                local snapped, snap_error = pcall(function()
+                    designer:SetSnapping(false)
+                end)
+                if not snapped then
+                    handle.last_error = "disable_snapping_failed:" .. tostring(snap_error)
+                    return
+                end
+                handle.snapping_changed = true
             end
-            handle.snapping_changed = true
-        else
+        elseif handle.snapping_changed then
             restore_preview_snapping(handle)
         end
         local written, write_error = pcall(function()

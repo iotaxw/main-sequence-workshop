@@ -537,9 +537,31 @@ function M.create_input(widget_tree, hint)
     local text, text_err = M.to_text(hint or "")
     if not text then return nil, text_err end
     try_call(input, "SetHintText", text)
+    -- Strip UE5 default opaque white UEditableTextBox brush so our dark charcoal frame shows cleanly,
+    -- and ensure text is crisp light grey/white on dark background.
+    pcall(function()
+        local style = input.WidgetStyle
+        if style ~= nil then
+            local dark_slate = M.slate_color(M.PALETTE.input_bg)
+            local text_slate = M.slate_color(M.PALETTE.text_primary)
+            for _, img_field in ipairs({ "BackgroundImageNormal", "BackgroundImageHovered", "BackgroundImageFocused", "BackgroundImageReadOnly" }) do
+                pcall(function()
+                    local brush = style[img_field]
+                    if brush ~= nil then
+                        brush.DrawAs = 0 -- ESlateBrushDrawType::NoDrawType (transparent; framed by our dark border)
+                        brush.TintColor = dark_slate
+                    end
+                end)
+            end
+            pcall(function() style.BackgroundColor = dark_slate end)
+            pcall(function() style.ForegroundColor = text_slate end)
+            pcall(function() style.FocusedForegroundColor = text_slate end)
+            pcall(function() style.ReadOnlyForegroundColor = M.slate_color(M.PALETTE.text_secondary) end)
+        end
+    end)
     local frame = M.create_border(widget_tree, M.PALETTE.border_subtle, { 1, 1, 1, 1 })
     if not frame then return input, input end
-    local bg = M.create_border(widget_tree, M.PALETTE.input_bg, { 6, 4, 6, 4 })
+    local bg = M.create_border(widget_tree, M.PALETTE.input_bg, { 8, 5, 8, 5 })
     if not bg then return input, input end
     if M.add_child(frame, bg) and M.add_child(bg, input) then
         return frame, input

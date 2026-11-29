@@ -8,9 +8,9 @@ local toast = require("ssb_toast")
 
 local M = {}
 
-local DRAWER_WIDTH = 420
-local DRAWER_HEIGHT = 620
-local DRAWER_SCROLL_HEIGHT = 470
+local DRAWER_WIDTH = 390
+local DRAWER_HEIGHT = 540
+local DRAWER_SCROLL_HEIGHT = 396
 
 local runtime = _G.__StationSectionBlueprintsUIRuntime
 if not runtime then
@@ -97,7 +97,68 @@ local function dispatch_action(address, action)
     end)
 end
 
+local function find_actor_index(actors, target_addr)
+    for i, a in ipairs(actors) do
+        if native.is_valid(a) then
+            local ok_a, addr = pcall(function() return a:GetAddress() end)
+            if ok_a and addr == target_addr then return i end
+        end
+    end
+    return nil
+end
+
+local function prune_selection(state)
+    local kept = {}
+    for _, a in ipairs(state.selection_actors or {}) do
+        if native.is_valid(a) then
+            kept[#kept + 1] = a
+        end
+    end
+    state.selection_actors = kept
+    return kept
+end
+
+local function schedule_selection_sync(state)
+    local actors = prune_selection(state)
+    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+        ExecuteWithDelay(15, function()
+            ExecuteInGameThread(function()
+                if state.detached or not native.is_valid(state.designer) then return end
+                designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud)
+            end)
+        end)
+    else
+        designer_native.sync_selection_actors(state.designer, actors, state.hud)
+    end
+end
+
+local function handle_plain_left_click()
+    local state = runtime.attached
+    if not state or state.detached or state.paste or not native.is_valid(state.designer) then return end
+    -- Skip if mouse clicked inside our open drawer
+    if state.drawer_open and native.is_valid(state.drawer) then
+        local ok_h, over_drawer = pcall(function() return state.drawer:IsHovered() end)
+        if ok_h and over_drawer == true then return end
+    end
+    local session = designer_native.find_session()
+    if not session or session.designer:GetAddress() ~= state.designer:GetAddress() then return end
+    local actor = state.designer.ViewTarget
+    if native.is_valid(actor) then
+        local id = designer_native.block_id_for_actor(state.designer, actor)
+        if id then
+            state.selection_actors = { actor }
+            return
+        end
+    end
+    -- Plain click on empty space clears accumulated multi-selection (standard desktop software behavior).
+    if #(state.selection_actors or {}) > 0 then
+        state.selection_actors = {}
+        pcall(function() state.designer:ResetSelection() end)
+    end
+end
+
 local function dispatch_hovered()
+    local hit_ui = false
     for address, action in pairs(runtime.actions) do
         if action.state.detached or not native.is_valid(action.widget) then
             runtime.actions[address] = nil
@@ -121,9 +182,17 @@ local function dispatch_hovered()
             else
                 action.hover_failed = false
                 if hovered == true then
+                    hit_ui = true
                     dispatch_action(address, action)
                 end
             end
+        end
+    end
+    if not hit_ui then
+        -- Ignore plain-click update if Shift+Left just handled this click within 60ms.
+        local now = os.clock()
+        if now - (runtime.last_shift_left or 0) > 0.06 then
+            handle_plain_left_click()
         end
     end
 end
@@ -392,10 +461,12 @@ local start_paste
 local function select_blueprint(state, entry)
     state.selected_id = entry.id
     state.confirm_delete = nil
+    state.details_manage_open = false
     set_text(state.selected_label, string.format("%s  (%d 积木 / %d 机器)", entry.name, entry.blocks, entry.machines))
     set_text(state.rename_input, entry.name)
     set_text(state.move_input, entry.folder)
     set_text(state.delete_button, "删除蓝图")
+    visibility(state.details_manage_section, false)
     visibility(state.details_card, true)
 end
 
@@ -403,6 +474,8 @@ local function refresh_details(state)
     local entry = state.selected_id and state.store.library.entries[state.selected_id] or nil
     if not entry then
         state.selected_id = nil
+        state.details_manage_open = false
+        visibility(state.details_manage_section, false)
         visibility(state.details_card, false)
         return
     end
@@ -443,12 +516,12 @@ refresh_library = function(state)
         return nil, err
     end
     state.list_refresh_index = 0
-    set_text(state.folder_label, "当前文件夹：" .. (state.current_folder == "" and "根目录" or state.current_folder))
+    set_text(state.folder_label, "当前：" .. (state.current_folder == "" and "根目录" or state.current_folder))
     set_text(state.folder_input, state.current_folder)
     visibility(state.up_button, state.current_folder ~= "", theme.VISIBILITY.Visible)
     visibility(state.folder_tools, state.current_folder ~= "")
     for _, folder in ipairs(listing.folders) do
-        local widget, button_error = pool_button(state, "[文件夹] " .. folder.name, function()
+        local widget, button_error = pool_button(state, "[目录]  " .. folder.name, function()
             state.current_folder = folder.path
             state.selected_id = nil
             state.confirm_delete_folder = nil
@@ -512,6 +585,11 @@ local function build_save_form(state)
     b:add(form, machine_row, "machine_row", { 0, 0, 0, 12 })
 
     b:add(form, b:button("保存选中积木", function()
+        -- Sync accumulated plain multi-selection into native SelectedActors before saving.
+        local synced_actors = prune_selection(state)
+        if #synced_actors > 0 then
+            designer_native.sync_selection_actors(state.designer, synced_actors, state.hud)
+        end
         local folder = from_text(state.save_folder_input:GetText())
         if folder ~= "" then
             local normalized, normalize_error = blueprint_library.normalize_folder(folder)
@@ -537,6 +615,7 @@ local function build_save_form(state)
             set_status(state, error_message(report_or_error), "warn", "保存失败", "ssb_save")
             return
         end
+        state.selection_actors = {}
         state.designer:ResetSelection()
         state.current_folder = entry.folder
         local message = string.format("已保存 %s：%d 积木，%d 机器", entry.name, entry.blocks, entry.machines)
@@ -558,28 +637,43 @@ local function build_library_panel(state)
     local b = Builder.new(state, "library")
     local panel = b:make(theme.CLASSES.VERTICAL_BOX, "container")
 
-    state.folder_label = b:label("当前文件夹：根目录", "folder_label", {
-        size = 13, color = theme.PALETTE.tones.info, wrap = DRAWER_WIDTH - 48,
+    -- Compact top navigation bar: breadcrumb on left, Up + Folder Admin toggle on right
+    local nav_row = b:make(theme.CLASSES.HORIZONTAL_BOX, "nav_row")
+    state.folder_label = b:label("当前：根目录", "folder_label", {
+        size = 12, color = theme.PALETTE.tones.info, wrap = DRAWER_WIDTH - 190,
     })
-    b:add(panel, state.folder_label, "folder_label", { 0, 0, 0, 6 })
-
-    state.up_button = b:button("返回上级文件夹", function()
+    local nav_lbl_slot = b:add(nav_row, state.folder_label, "folder_label", { 0, 0, 6, 0 })
+    if nav_lbl_slot then
+        pcall(function() nav_lbl_slot:SetSize({ Value = 1.0, SizeRule = 1 }) end)
+        pcall(function() nav_lbl_slot:SetVerticalAlignment(2) end)
+    end
+    state.up_button = b:button("上级", function()
         state.current_folder = parent_folder(state.current_folder)
         state.selected_id = nil
         state.confirm_delete_folder = nil
-        set_text(state.delete_folder_button, "删除空文件夹")
+        set_text(state.delete_folder_button, "删除空目录")
         refresh_library(state)
     end, "up")
-    b:add(panel, state.up_button, "up", { 0, 0, 0, 6 })
+    local up_slot = b:add(nav_row, state.up_button, "up", { 0, 0, 4, 0 })
+    if up_slot then pcall(function() up_slot:SetVerticalAlignment(2) end) end
+
+    state.folder_admin_open = false
+    local folder_toggle = b:button("管理目录", function()
+        state.folder_admin_open = not state.folder_admin_open
+        visibility(state.folder_admin_section, state.folder_admin_open)
+    end, "folder_toggle")
+    local tog_slot = b:add(nav_row, folder_toggle, "folder_toggle")
+    if tog_slot then pcall(function() tog_slot:SetVerticalAlignment(2) end) end
+    b:add(panel, nav_row, "nav_row", { 0, 0, 0, 8 })
 
     state.list_container = b:make(theme.CLASSES.VERTICAL_BOX, "list_container")
     b:add(panel, state.list_container, "list_container", { 0, 0, 0, 8 })
-    state.empty_label = b:label("此文件夹为空", "empty_label", {
+    state.empty_label = b:label("此目录暂无蓝图", "empty_label", {
         size = 12, color = theme.PALETTE.text_muted,
     })
-    b:add(state.list_container, state.empty_label, "empty_label", { 0, 4, 0, 4 })
+    b:add(state.list_container, state.empty_label, "empty_label", { 0, 6, 0, 6 })
 
-    -- Selected blueprint details card (framed sub-card with primary Paste button at top)
+    -- Selected blueprint card (clean primary Paste CTA + collapsible edit/delete section)
     local details_panel, details_err = theme.create_framed_panel(state.widget_tree or state.hud.WidgetTree, {
         border_color = theme.PALETTE.border_subtle,
         border_width = 1.0,
@@ -591,20 +685,32 @@ local function build_library_panel(state)
     state.details = details_panel.body
 
     state.selected_label = b:label("未选择蓝图", "selected_label", {
-        size = 14, color = theme.PALETTE.tones.info, wrap = DRAWER_WIDTH - 68,
+        size = 13, color = theme.PALETTE.tones.info, wrap = DRAWER_WIDTH - 68,
     })
     b:add(state.details, state.selected_label, "selected_label", { 0, 0, 0, 8 })
 
-    b:add(state.details, b:button("用原版规划预览粘贴", function()
+    local action_row = b:make(theme.CLASSES.HORIZONTAL_BOX, "action_row")
+    local paste_btn = b:button("粘贴到规划器", function()
         start_paste(state)
-    end, "paste"), "paste", { 0, 0, 0, 8 })
+    end, "paste")
+    local paste_slot = b:add(action_row, paste_btn, "paste", { 0, 0, 6, 0 })
+    if paste_slot then pcall(function() paste_slot:SetSize({ Value = 1.0, SizeRule = 1 }) end) end
+    state.details_manage_open = false
+    local edit_toggle = b:button("编辑 / 删除", function()
+        state.details_manage_open = not state.details_manage_open
+        visibility(state.details_manage_section, state.details_manage_open)
+    end, "edit_toggle")
+    b:add(action_row, edit_toggle, "edit_toggle")
+    b:add(state.details, action_row, "action_row", { 0, 0, 0, 4 })
 
-    b:add(state.details, b:divider("details_div"), "details_div", { 0, 0, 0, 8 })
+    -- Collapsible blueprint rename / move / delete tools (hidden by default for clean browsing)
+    state.details_manage_section = b:make(theme.CLASSES.VERTICAL_BOX, "details_manage_section")
+    b:add(state.details_manage_section, b:divider("details_div"), "details_div", { 0, 6, 0, 8 })
 
-    local rename_frame, rename_field = b:input("蓝图新名称", "rename_input")
+    local rename_frame, rename_field = b:input("输入蓝图新名称", "rename_input")
     state.rename_input = rename_field
-    b:add(state.details, rename_frame, "rename_input", { 0, 0, 0, 4 })
-    b:add(state.details, b:button("重命名蓝图", function()
+    b:add(state.details_manage_section, rename_frame, "rename_input", { 0, 0, 0, 4 })
+    b:add(state.details_manage_section, b:button("重命名蓝图", function()
         local entry, err = state.store_api.rename(state.store, state.selected_id,
             from_text(state.rename_input:GetText()))
         if not entry then
@@ -615,10 +721,10 @@ local function build_library_panel(state)
         refresh_library(state)
     end, "rename"), "rename", { 0, 0, 0, 8 })
 
-    local move_frame, move_field = b:input("目标文件夹完整路径，根目录留空", "move_input")
+    local move_frame, move_field = b:input("目标目录路径（留空移至根目录）", "move_input")
     state.move_input = move_field
-    b:add(state.details, move_frame, "move_input", { 0, 0, 0, 4 })
-    b:add(state.details, b:button("移动到目标文件夹", function()
+    b:add(state.details_manage_section, move_frame, "move_input", { 0, 0, 0, 4 })
+    b:add(state.details_manage_section, b:button("移动到目录", function()
         local entry, err = state.store_api.move(state.store, state.selected_id,
             from_text(state.move_input:GetText()))
         if not entry then
@@ -647,86 +753,101 @@ local function build_library_panel(state)
         set_status(state, "蓝图已删除", "warn", "蓝图已删除", "ssb_library")
         refresh_library(state)
     end, "delete")
-    b:add(state.details, state.delete_button, "delete")
-    b:add(panel, state.details_card, "details_card", { 0, 4, 0, 10 })
+    b:add(state.details_manage_section, state.delete_button, "delete")
+    b:add(state.details, state.details_manage_section, "details_manage_section")
+    b:add(panel, state.details_card, "details_card", { 0, 4, 0, 8 })
 
-    -- Folder management tools
-    b:add(panel, b:divider("folder_div"), "folder_div", { 0, 0, 0, 8 })
-    b:add(panel, b:label("文件夹管理", "folder_section", {
-        size = 12, color = theme.PALETTE.text_muted,
-    }), "folder_section", { 0, 0, 0, 4 })
+    -- Collapsible folder management section (folded by default behind "管理目录")
+    local admin_panel, admin_err = theme.create_framed_panel(state.widget_tree or state.hud.WidgetTree, {
+        border_color = theme.PALETTE.border_subtle,
+        border_width = 1.0,
+        surface_color = theme.PALETTE.surface_alt,
+        padding = { 10, 8, 10, 8 },
+    })
+    if not admin_panel then return b:fail("folder_admin", admin_err) end
+    state.folder_admin_section = admin_panel.outer
+    local admin_body = admin_panel.body
 
-    local new_folder_frame, new_folder_field = b:input("新文件夹路径，可包含多层 /", "new_folder")
+    b:add(admin_body, b:label("目录管理", "folder_section", {
+        size = 12, color = theme.PALETTE.tones.info,
+    }), "folder_section", { 0, 0, 0, 6 })
+
+    local new_folder_frame, new_folder_field = b:input("新目录路径，例如：产线/西区", "new_folder")
     state.new_folder_input = new_folder_field
-    b:add(panel, new_folder_frame, "new_folder", { 0, 0, 0, 4 })
-    b:add(panel, b:button("新建文件夹", function()
+    b:add(admin_body, new_folder_frame, "new_folder", { 0, 0, 0, 4 })
+    b:add(admin_body, b:button("新建目录", function()
         local created, err = state.store_api.create_folder(state.store,
             from_text(state.new_folder_input:GetText()), state.designer)
         if not created then
-            set_status(state, error_message(err), "warn", "创建文件夹失败", "ssb_library")
+            set_status(state, error_message(err), "warn", "创建目录失败", "ssb_library")
             return
         end
         state.current_folder = created
-        set_status(state, "已创建文件夹：" .. created, "success", "文件夹已创建", "ssb_library")
+        set_status(state, "已创建目录：" .. created, "success", "目录已创建", "ssb_library")
         refresh_library(state)
     end, "create_folder"), "create_folder", { 0, 0, 0, 8 })
 
     state.folder_tools = b:make(theme.CLASSES.VERTICAL_BOX, "folder_tools")
-    local folder_path_frame, folder_path_field = b:input("当前文件夹的新路径", "folder_path")
+    local folder_path_frame, folder_path_field = b:input("当前目录的新路径", "folder_path")
     state.folder_input = folder_path_field
     b:add(state.folder_tools, folder_path_frame, "folder_path", { 0, 0, 0, 4 })
-    b:add(state.folder_tools, b:button("重命名或移动当前文件夹", function()
+    b:add(state.folder_tools, b:button("重命名或移动当前目录", function()
         local updated, err = state.store_api.rename_folder(state.store, state.current_folder,
             from_text(state.folder_input:GetText()))
         if not updated then
-            set_status(state, error_message(err), "warn", "整理文件夹失败", "ssb_library")
+            set_status(state, error_message(err), "warn", "整理目录失败", "ssb_library")
             return
         end
         state.current_folder = updated
         state.selected_id = nil
-        set_status(state, "已整理文件夹：" .. updated, "success", "文件夹已更新", "ssb_library")
+        set_status(state, "已整理目录：" .. updated, "success", "目录已更新", "ssb_library")
         refresh_library(state)
     end, "rename_folder"), "rename_folder", { 0, 0, 0, 4 })
-    state.delete_folder_button = b:button("删除空文件夹", function()
+    state.delete_folder_button = b:button("删除空目录", function()
         if state.confirm_delete_folder ~= state.current_folder then
             state.confirm_delete_folder = state.current_folder
-            set_text(state.delete_folder_button, "再次点击确认删除空文件夹")
+            set_text(state.delete_folder_button, "再次点击确认删除空目录")
             return
         end
         local removed, err = state.store_api.remove_folder(state.store, state.current_folder)
         if not removed then
-            set_status(state, error_message(err), "warn", "删除文件夹失败", "ssb_library")
+            set_status(state, error_message(err), "warn", "删除目录失败", "ssb_library")
             state.confirm_delete_folder = nil
-            set_text(state.delete_folder_button, "删除空文件夹")
+            set_text(state.delete_folder_button, "删除空目录")
             return
         end
         state.current_folder = parent_folder(state.current_folder)
         state.confirm_delete_folder = nil
-        set_text(state.delete_folder_button, "删除空文件夹")
-        set_status(state, "空文件夹已删除", "warn", "文件夹已删除", "ssb_library")
+        set_text(state.delete_folder_button, "删除空目录")
+        set_status(state, "空目录已删除", "warn", "目录已删除", "ssb_library")
         refresh_library(state)
     end, "delete_folder")
     b:add(state.folder_tools, state.delete_folder_button, "delete_folder")
-    b:add(panel, state.folder_tools, "folder_tools")
+    b:add(admin_body, state.folder_tools, "folder_tools")
+    b:add(panel, state.folder_admin_section, "folder_admin_section")
     return b:finish(panel)
 end
 
 local function build_drawer(state)
     local b = Builder.new(state, "drawer")
     local card, card_err = theme.create_framed_panel(state.widget_tree, {
-        border_color = theme.PALETTE.border,
-        border_width = 1.5,
+        border_color = theme.PALETTE.border_subtle,
+        border_width = 1.0,
         surface_color = theme.PALETTE.surface,
         padding = { 0, 0, 0, 0 },
     })
     if not card then return b:fail("frame", card_err) end
 
-    -- Header strip matching Main Sequence dark sci-fi panels
-    local header_bar, header_err = theme.create_border(state.widget_tree, theme.PALETTE.header, { 12, 8, 12, 8 })
+    -- Signature Main Sequence 2px amber top accent stripe
+    local top_accent = theme.create_divider(state.widget_tree, theme.PALETTE.tones.info, 2.0)
+    if top_accent then b:add(card.body, top_accent, "top_accent") end
+
+    -- Header strip matching Main Sequence dark charcoal panels
+    local header_bar, header_err = theme.create_border(state.widget_tree, theme.PALETTE.header, { 12, 8, 10, 8 })
     if not header_bar then return b:fail("header_bar", header_err) end
     local header_row = b:make(theme.CLASSES.HORIZONTAL_BOX, "header_row")
     state.drawer_title = b:label("局部蓝图库", "title", {
-        size = 16, color = theme.PALETTE.tones.info,
+        size = 15, color = theme.PALETTE.tones.info,
     })
     local title_slot = b:add(header_row, state.drawer_title, "title")
     if title_slot then
@@ -821,10 +942,12 @@ local function read_local_parameter(parameter)
     return ok and value or nil
 end
 
-local function preview_resolver(state, designer, intersect_val, hit_val)
+-- Pure-math UpdatePreview resolver: ZERO UObject reflection, ZERO FText/SetText, ZERO nested ProcessEvent!
+-- Eliminates the 60Hz re-entrant ProcessEvent crash (0xffffffffffffffff) in UE4SS 4.0.0 / UE 5.7.4.
+local function preview_resolver(state, _, intersect_val, _)
     local paste = state.paste
     if not paste then return nil end
-    local frame = designer_native.frame_actor_transform(designer)
+    local frame = paste.frame_transform
     if not frame then return nil end
     local intersect = read_local_parameter(intersect_val)
     if not intersect then return nil end
@@ -832,48 +955,42 @@ local function preview_resolver(state, designer, intersect_val, hit_val)
     local cursor = {
         gx = native_cursor.gx / 4,
         gy = native_cursor.gy / 4,
-        floor = native_cursor.height / 2,
+        floor = 0,
     }
-    local target
-    local actor = designer.ViewTarget
-    if native.is_valid(actor) then
-        local id = designer_native.block_id_for_actor(designer, actor)
-        if id then target = paste.block_by_id[tostring(id)] end
-    end
-    local hit_dir
-    local hit = read_local_parameter(hit_val)
-    if hit then
-        local normal = hit.Normal or hit.ImpactNormal
-        if normal then
-            local local_normal = docking.world_to_grid({ X = 0, Y = 0, Z = 0 }, frame.rotation, normal)
-            hit_dir = { x = local_normal.gx, y = local_normal.gy }
-        end
-    end
-    local pose = paste.controller:update_hover(
-        target, paste.before_blocks, cursor, hit_dir, paste.alt_held
-    )
+    local pose = paste.controller:update_hover(nil, nil, cursor, nil, false)
     local world = docking.grid_to_world(
         frame.origin, frame.rotation, pose.dgx * 4, pose.dgy * 4, pose.dfloor * 2
     )
-    if native.is_valid(state.paste_status) then
-        set_text(state.paste_status, paste.controller:status_text())
-    end
     return { x = world.X, y = world.Y, z = world.Z, suppress_snapping = true }
 end
 
+local function sync_paste_status_text(state)
+    if not state or not state.paste or not native.is_valid(state.paste_status) then return end
+    local text = state.paste.controller:status_text()
+    if state.last_paste_status_text ~= text then
+        state.last_paste_status_text = text
+        set_text(state.paste_status, text)
+    end
+end
+
 local function begin_paste_session(state, before, preview, entry, section_doc, json_path)
-    local station_id_ok, station_id = pcall(function() return state.designer.Frame.ID end)
+    local station_id_ok, station_id = pcall(function() return state.designer.Frame and state.designer.Frame.ID or nil end)
+    local frame_transform = designer_native.frame_actor_transform(state.designer)
+        or { origin = { X = 0, Y = 0, Z = 0 }, rotation = { Yaw = 0, Pitch = 0, Roll = 0 }, standalone = true }
     state.paste = {
         entry = entry,
         section_doc = section_doc,
         json_path = json_path,
         before_blocks = before,
-        block_by_id = block_map(before),
+        before_stats = designer_native.designer_stats_signature(state.designer),
+        frame_transform = frame_transform,
+        last_preview_blocks = designer_native.snapshot_preview_blocks(state.designer),
+        last_preview_valid = false,
+        confirmed_via_key = false,
         controller = docking.new_controller(section_doc or { modules = {}, buildings = {} }, {
             includes_machines = entry.includes_machines,
         }),
         station_id = station_id_ok and station_id or nil,
-        alt_held = false,
     }
     local hook, hook_error = designer_native.install_preview_hook(state.designer, function(designer, intersect, hit)
         return preview_resolver(state, designer, intersect, hit)
@@ -885,9 +1002,10 @@ local function begin_paste_session(state, before, preview, entry, section_doc, j
         return
     end
     state.paste.preview_hook = hook
+    state.last_paste_status_text = nil
     close_drawer(state)
     visibility(state.paste_status_box or state.paste_status, true, theme.VISIBILITY.HitTestInvisible)
-    set_text(state.paste_status, state.paste.controller:status_text())
+    sync_paste_status_text(state)
     set_status(state, string.format("局部预览已启动（%d 个积木）；方向键平移，[/]调层，R旋转，H锁定",
         preview.previews), "info", "局部预览已启动", "ssb_paste")
 end
@@ -942,13 +1060,18 @@ local function copy_or_cut_selection(state, is_cut)
         return
     end
     local designer = state.designer
-    -- Direct copy/cut with zero extra tool switching: if nothing selected yet, auto-select hovered block.
-    local ok_sel, sel_count = pcall(function() return #designer.SelectedActors end)
-    if not ok_sel or sel_count == 0 then
-        local actor = designer.ViewTarget
-        if native.is_valid(actor) then
-            designer_native.activate_select_tool(designer, state.hud)
-            designer_native.toggle_block_in_selection(designer, actor)
+    -- Sync our authoritative plain multi-selection into native SelectedActors first.
+    local synced = prune_selection(state)
+    if #synced > 0 then
+        designer_native.sync_selection_actors(designer, synced, state.hud)
+    else
+        local ok_sel, sel_count = pcall(function() return #designer.SelectedActors end)
+        if not ok_sel or sel_count == 0 then
+            local actor = designer.ViewTarget
+            if native.is_valid(actor) then
+                state.selection_actors = { actor }
+                designer_native.sync_selection_actors(designer, state.selection_actors, state.hud)
+            end
         end
     end
     local has_frame = pcall(function() return native.is_valid(designer.Frame) end) and native.is_valid(designer.Frame)
@@ -961,6 +1084,7 @@ local function copy_or_cut_selection(state, is_cut)
     end
     if is_cut then
         local removed, remove_err = designer_native.remove_selected_blocks(designer)
+        state.selection_actors = {}
         if not removed then
             set_status(state, "已复制但移除原积木失败：" .. tostring(remove_err), "warn", "局部剪切部分完成", "ssb_clipboard")
             return
@@ -980,30 +1104,54 @@ function M.poll(state)
         or session.designer:GetAddress() ~= state.designer:GetAddress() then
         return
     end
-    local snapshot = designer_native.snapshot_frame_blocks(state.designer)
-    if snapshot then state.last_blocks = snapshot end
     local paste = state.paste
     if not paste then return end
+    sync_paste_status_text(state)
     local ok, preview_count = pcall(function() return #state.designer.PlacementPreviews end)
     if not ok then return end
     if preview_count > 0 then
         paste.empty_preview_polls = 0
+        local snap = designer_native.snapshot_preview_blocks(state.designer)
+        if snap and #snap > 0 then
+            paste.last_preview_blocks = snap
+        end
+        local ok_v, valid = pcall(function() return state.designer.bValidPlacement end)
+        if ok_v and type(valid) == "boolean" then
+            paste.last_preview_valid = valid
+        end
         return
     end
-    local after = snapshot
+    local after = designer_native.snapshot_frame_blocks(state.designer)
+    if after then state.last_blocks = after end
     local added = after and count_new_blocks(paste.before_blocks, after) or 0
-    if added == 0 and (paste.empty_preview_polls or 0) < 1 then
+    local after_stats = designer_native.designer_stats_signature(state.designer)
+    local stats_changed = paste.before_stats ~= nil and after_stats ~= nil and paste.before_stats ~= after_stats
+    if added == 0 and not stats_changed and not paste.confirmed_via_key and (paste.empty_preview_polls or 0) < 1 then
         paste.empty_preview_polls = 1
         return
     end
+    local was_confirmed = added > 0 or stats_changed or paste.confirmed_via_key == true
+    local preview_blocks = paste.last_preview_blocks
     end_paste(state, false)
-    if added == 0 then
+    if not was_confirmed then
         set_status(state, "局部预览已取消", "warn", "预览已取消", "ssb_paste")
         return
     end
-    local transform, infer_error = docking.infer_placed_transform(
-        paste.before_blocks, after, paste.section_doc or { modules = {} }
-    )
+
+    -- Infer exact rigid transform from committed Frame delta (if updated) or captured PlacementPreviews snapshot!
+    local transform, infer_error
+    if added > 0 then
+        transform, infer_error = docking.infer_placed_transform(
+            paste.before_blocks, after, paste.section_doc or { modules = {} }
+        )
+    elseif preview_blocks and #preview_blocks > 0 then
+        transform, infer_error = docking.infer_placed_transform(
+            {}, preview_blocks, paste.section_doc or { modules = {} }
+        )
+    else
+        infer_error = "preview_blocks_unavailable"
+    end
+
     if paste.entry.includes_machines and paste.entry.machines > 0 then
         if not paste.section_doc then
             set_status(state, "壳体已确认，但缺少 Canonical JSON，室内机台未排队", "warn", "壳体已确认", "ssb_paste")
@@ -1012,7 +1160,7 @@ function M.poll(state)
             set_status(state, "壳体已确认，但放置变换无法唯一闭合：" .. tostring(infer_error), "warn", "机台未排队", "ssb_paste")
             return
         elseif type(paste.station_id) ~= "number" or paste.station_id <= 0 then
-            set_status(state, "壳体已确认，但空间站 ID 无效，室内机台未排队", "warn", "机台未排队", "ssb_paste")
+            set_status(state, "壳体已确认，但空间站 ID 无效（独立设计器不支持室内搭建）", "info", "壳体已确认", "ssb_paste")
             return
         end
         local queued, queue_error = machine_paste.queue_pending_job({
@@ -1026,10 +1174,33 @@ function M.poll(state)
             set_status(state, "室内机台任务排队失败：" .. tostring(queue_error), "error", "机台排队失败", "ssb_paste")
             return
         end
-        set_status(state, string.format("壳体已确认；退出并应用设计后可搭建 %d 台室内机台",
+        set_status(state, string.format("壳体已确认；点「应用更改」退出后可搭建 %d 台室内机台",
             paste.entry.machines), "success", "壳体已确认", "ssb_paste")
     else
         set_status(state, "局部蓝图壳体已确认", "success", "壳体已确认", "ssb_paste")
+    end
+end
+
+local function finalize_designer_exit(baseline_sig, designer_ref)
+    local after_blocks = nil
+    if native.is_valid(designer_ref) then
+        after_blocks = designer_native.snapshot_frame_blocks(designer_ref)
+    end
+    local after_sig = blocks_signature(after_blocks)
+    if baseline_sig == "missing" or after_sig == "missing" then
+        machine_paste.discard_pending_jobs()
+        log("designer block baseline unavailable after exit; pending machine jobs discarded")
+    elseif baseline_sig ~= after_sig then
+        local count = machine_paste.commit_pending_jobs()
+        log(string.format("designer changes applied; committed %d machine jobs", count))
+        if count > 0 then
+            local ready = machine_paste.ready_machine_count()
+            toast.show("待建室内机台就绪", string.format("共 %d 台室内机台等待确认搭建", ready), "info", 4.5, "ssb_machines")
+            M.mount_pending_machine_bar(nil)
+        end
+    else
+        local count = machine_paste.discard_pending_jobs()
+        log(string.format("designer changes discarded; discarded %d machine jobs", count))
     end
 end
 
@@ -1037,21 +1208,17 @@ function M.on_designer_exit(state)
     if not state or state.exit_processed then return end
     state.exit_processed = true
     end_paste(state, false)
-    local before = blocks_signature(state.entry_baseline_blocks)
-    local after = blocks_signature(state.last_blocks)
-    if before == "missing" or after == "missing" then
-        machine_paste.discard_pending_jobs()
-        log("designer block baseline unavailable; pending machine jobs discarded")
-    elseif before ~= after then
-        local count = machine_paste.commit_pending_jobs()
-        log(string.format("designer changes applied; committed %d machine jobs", count))
-        if count > 0 then
-            local ready = machine_paste.ready_machine_count()
-            toast.show("待建室内机台就绪", string.format("共 %d 台室内机台等待确认搭建", ready), "info", 4.5, "ssb_machines")
-        end
+    local baseline_sig = blocks_signature(state.entry_baseline_blocks)
+    local designer_ref = state.designer
+    -- Delay 400ms on GameThread so Main Sequence finishes applying the Designer changelist into Frame.BuildingBlocks!
+    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+        ExecuteWithDelay(400, function()
+            ExecuteInGameThread(function()
+                finalize_designer_exit(baseline_sig, designer_ref)
+            end)
+        end)
     else
-        local count = machine_paste.discard_pending_jobs()
-        log(string.format("designer changes discarded; discarded %d machine jobs", count))
+        finalize_designer_exit(baseline_sig, designer_ref)
     end
 end
 
@@ -1227,18 +1394,33 @@ runtime.on_key = function(action)
     end
     local designer = session.designer
     if action == "shift_left" then
+        runtime.last_shift_left = os.clock()
+        if state.paste then return end
         local actor = designer.ViewTarget
         if not native.is_valid(actor) then return end
-        -- Direct multi-select without requiring manual mode switching first!
-        designer_native.activate_select_tool(designer, state.hud)
-        local result, toggle_error = designer_native.toggle_block_in_selection(designer, actor)
-        if result then
-            set_status(state, string.format("%s积木 %d；当前选中 %d 块（Ctrl+C 复制 / Ctrl+X 剪切）",
-                result.action == "added" and "已选择" or "已取消", result.id, result.count),
-                "info", "局部选区", "ssb_selection")
-        else
-            set_status(state, "无法切换选区：" .. tostring(toggle_error), "warn", "选区切换失败", "ssb_selection")
+        local id, id_error = designer_native.block_id_for_actor(designer, actor)
+        if not id then
+            set_status(state, "无法识别该积木：" .. tostring(id_error), "warn", "选区切换失败", "ssb_selection")
+            return
         end
+        -- True plain desktop multi-select: toggle in authoritative state.selection_actors and defer native sync
+        -- by 15ms so native single-select click never wipes previously accumulated blocks!
+        local actors = prune_selection(state)
+        local ok_addr, addr = pcall(function() return actor:GetAddress() end)
+        local existing_idx = ok_addr and addr and find_actor_index(actors, addr) or nil
+        local added_action
+        if existing_idx then
+            table.remove(actors, existing_idx)
+            added_action = "removed"
+        else
+            actors[#actors + 1] = actor
+            added_action = "added"
+        end
+        state.selection_actors = actors
+        schedule_selection_sync(state)
+        set_status(state, string.format("%s积木 %d；已选 %d 块（Ctrl+C 复制 / Ctrl+X 剪切）",
+            added_action == "added" and "已选中" or "已取消", id, #actors),
+            "info", "局部多选", "ssb_selection")
         return
     elseif action == "copy" then
         copy_or_cut_selection(state, false)
@@ -1267,7 +1449,11 @@ runtime.on_key = function(action)
         end
     elseif action == "confirm" then
         local confirmed, confirm_error = designer_native.confirm_preview(designer)
-        if not confirmed then set_status(state, "原生确认失败：" .. tostring(confirm_error), "error", "确认失败", "ssb_paste") end
+        if confirmed then
+            paste.confirmed_via_key = true
+        else
+            set_status(state, "原生确认失败：" .. tostring(confirm_error), "error", "确认失败", "ssb_paste")
+        end
     elseif action == "left" or action == "right" or action == "forward" or action == "backward"
         or action == "floor_up" or action == "floor_down" then
         local right = action == "right" and 1 or action == "left" and -1 or 0
@@ -1284,9 +1470,7 @@ runtime.on_key = function(action)
         local _, nudge_error = controller:nudge(right, forward, floor, yaw)
         if nudge_error then set_status(state, "微调失败：" .. tostring(nudge_error), "warn", "微调失败", "ssb_paste") end
     end
-    if native.is_valid(state.paste_status) then
-        set_text(state.paste_status, controller:status_text())
-    end
+    sync_paste_status_text(state)
 end
 
 function M.detach(state)
@@ -1352,6 +1536,7 @@ local function attach_internal(hud, designer, store_api, store)
         active = false,
         drawer_open = false,
         drawer_mode = nil,
+        selection_actors = {},
         topbar_button_ref = theme.find_topbar_button_ref(hud, hud.SaveOptionsContainer),
         clean_button_ref = theme.find_clean_button_ref(hud),
         mounted = {},
@@ -1385,7 +1570,7 @@ local function attach_internal(hud, designer, store_api, store)
     local drawer_slot, drawer_mount_error = mount_canvas(state, canvas, drawer, {
         anchors = { Minimum = { X = 1.0, Y = 0.5 }, Maximum = { X = 1.0, Y = 0.5 } },
         alignment = { X = 1.0, Y = 0.5 },
-        position = { X = -24.0, Y = 40.0 },
+        position = { X = -96.0, Y = 16.0 },
         size = { X = DRAWER_WIDTH, Y = DRAWER_HEIGHT },
         auto_size = false,
         z_order = 850,
@@ -1431,12 +1616,12 @@ local function attach_internal(hud, designer, store_api, store)
     if not lib_slot then return fail_attach(state, lib_mount_error) end
     theme.copy_slot_layout(lib_slot, ref_slot)
 
-    -- Styled paste status badge mounted inside SaveOptionsContainer
+    -- Bottom-center paste status chip mounted on hud.Canvas (never clipped by topbar, sits cleanly above stats bar)
     local paste_card = theme.create_framed_panel(state.widget_tree, {
         border_color = theme.PALETTE.tones.info,
         border_width = 1.0,
         surface_color = theme.PALETTE.surface,
-        padding = { 10, 4, 10, 4 },
+        padding = { 14, 6, 14, 6 },
     })
     state.paste_status = label(state, "局部蓝图粘贴", {
         size = 12, color = theme.PALETTE.text_primary,
@@ -1445,16 +1630,23 @@ local function attach_internal(hud, designer, store_api, store)
     local mounted
     if paste_card and theme.add_child(paste_card.body, state.paste_status) then
         state.paste_status_box = paste_card.outer
-        mounted, mount_error = mount(state, hud.SaveOptionsContainer, state.paste_status_box, "mount/paste_status")
     else
         state.paste_status_box = state.paste_status
-        mounted, mount_error = mount(state, hud.SaveOptionsContainer, state.paste_status, "mount/paste_status")
     end
+    mounted, mount_error = mount_canvas(state, canvas, state.paste_status_box, {
+        anchors = { Minimum = { X = 0.5, Y = 1.0 }, Maximum = { X = 0.5, Y = 1.0 } },
+        alignment = { X = 0.5, Y = 1.0 },
+        position = { X = 0.0, Y = -92.0 },
+        auto_size = true,
+        z_order = 860,
+    }, "mount/paste_status")
     if not mounted then return fail_attach(state, mount_error) end
 
     visibility(state.paste_status_box, false)
     close_drawer(state)
     visibility(state.details_card, false)
+    visibility(state.details_manage_section, false)
+    visibility(state.folder_admin_section, false)
 
     local refreshed, refresh_error = refresh_library(state)
     if not refreshed then return fail_attach(state, refresh_error) end

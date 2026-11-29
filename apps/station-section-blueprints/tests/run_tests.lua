@@ -233,19 +233,19 @@ test("controller uses fixed height=0 anchor, allows Arrow/[] nudge in hover and 
 
     -- Hover drives base XY on 16m grid while fixed height=0 anchor stays at floor 0 regardless of cursor Z
     controller:update_hover(nil, {}, { gx = 5.2, gy = 3.1, floor = 9 }, nil, false)
-    equal(controller.pose.dgx, 4) -- base_gx(5) - anchor_gx(1)
+    equal(controller.pose.dgx, 5)
     equal(controller.pose.dgy, 3)
     equal(controller.pose.dfloor, 0)
 
     -- Nudge (Arrow XY + [/] floor) works BEFORE pressing H to lock!
     controller:nudge(1, 0, 1, 0) -- yaw=0 -> forward=(1,0), right=(0,1); floor +1
-    equal(controller.pose.dgx, 4)
+    equal(controller.pose.dgx, 5)
     equal(controller.pose.dgy, 4)
     equal(controller.pose.dfloor, 1)
 
     -- Moving mouse while still hovering preserves nudge offsets & floor!
     controller:update_hover(nil, {}, { gx = 6, gy = 3, floor = 0 }, nil, false)
-    equal(controller.pose.dgx, 5)
+    equal(controller.pose.dgx, 6)
     equal(controller.pose.dgy, 4)
     equal(controller.pose.dfloor, 1)
 
@@ -943,7 +943,7 @@ test("ssb_ui mounts same-tree drawer without touching OpenButton/DesignerPopup a
 
     local state, attach_err = ui.attach(hud, designer, store_api, store)
     truthy(state, tostring(attach_err))
-    equal(#canvas._children, 1)
+    equal(#canvas._children, 2) -- drawer + bottom-center paste_status_box
     equal(state.drawer_open, false)
     equal(state.drawer._vis, theme.VISIBILITY.Collapsed)
 
@@ -1223,6 +1223,107 @@ test("ui theme creates bare UButton topbar twin cloning OpenButton WidgetStyle a
     equal(slot_pad.Right, 8)
 
     for k, v in pairs(saved_globals) do _G[k] = v end
+end)
+
+test("block_id_for_actor resolves via Frame.BuildingBlocks Actor address and standalone GridTransform when GetSimulationObject is nil", function()
+    local prev_flags = _G.EObjectFlags
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+    local function mk(cls, addr, extra)
+        local o = extra or {}
+        o._addr = addr
+        function o:IsValid() return true end
+        function o:HasAnyFlags() return false end
+        function o:GetAddress() return self._addr end
+        function o:GetClass()
+            return {
+                IsValid = function() return true end,
+                GetFName = function() return { ToString = function() return cls end } end,
+                GetFullName = function() return "BlueprintGeneratedClass /Game/" .. cls .. "." .. cls end,
+            }
+        end
+        return o
+    end
+
+    -- Tier 1: GetSimulationObject returns nil, matched via Frame.BuildingBlocks[1].Actor address!
+    local actor1 = mk("BuildingBlock", 9501, {
+        GetSimulationObject = function() return nil end,
+    })
+    local block1 = mk("BPO_Station_01_C", 9502, {
+        ID = 77889,
+        Actor = actor1,
+        PaletteID = 0,
+        GridTransform = { GridLocation = { X = 0, Y = 0 }, Height = 0, GridRotation = 0 },
+    })
+    local designer1 = mk("Designer", 9500, {
+        Frame = mk("BP_StationObject_C", 9503, { BuildingBlocks = { block1 } }),
+        GetBlueprintType = function() return 0 end,
+    })
+    local id1, err1 = designer_native.block_id_for_actor(designer1, actor1)
+    equal(id1, 77889, tostring(err1))
+
+    -- Tier 3: Standalone Designer (Frame=nil, GetSimulationObject=nil), matched via (BlockClass, GridTransform)!
+    local cls_dock = {
+        IsValid = function() return true end,
+        GetFName = function() return { ToString = function() return "BPO_Dock_C" end } end,
+        GetFullName = function() return "BlueprintGeneratedClass /Game/BPO_Dock.BPO_Dock_C" end,
+    }
+    local actor2 = mk("BuildingBlock", 9601, {
+        GetSimulationObject = function() return nil end,
+        BlockClass = cls_dock,
+        GridTransform = { GridLocation = { X = -4, Y = 8 }, Height = 2, GridRotation = 3 },
+    })
+    local standalone = mk("Designer", 9600, {
+        Frame = nil,
+        UnattachedBlueprint = {
+            Blocks = {
+                { BlockID = 42, Class = cls_dock, Transform = { GridLocation = { X = -4, Y = 8 }, Height = 2, GridRotation = 3 }, PaletteID = 0 },
+            },
+        },
+        GetBlueprintType = function() return 0 end,
+    })
+    local id2, err2 = designer_native.block_id_for_actor(standalone, actor2)
+    _G.EObjectFlags = prev_flags
+    equal(id2, 42, tostring(err2))
+end)
+
+test("find_session discovers Main Menu standalone Designer via visible persistent WBP_DesignerHUD_C", function()
+    local prev_find_all = _G.FindAllOf
+    local prev_flags = _G.EObjectFlags
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+    local function mk(cls, addr, extra)
+        local o = extra or {}
+        function o:IsValid() return true end
+        function o:HasAnyFlags() return false end
+        function o:GetAddress() return addr end
+        function o:GetFullName() return cls .. " /Game/Test." .. cls end
+        function o:GetClass()
+            return { GetFName = function() return { ToString = function() return cls end } end }
+        end
+        return o
+    end
+    local ctrl = mk("PlayerController", 9701)
+    local des = mk("Designer", 9704, { Controller = ctrl })
+    local comp = mk("BPC_Designer_C", 9703, { Designer = des })
+    local pawn = mk("BP_DesignerPawn_C", 9702, { BPC_Designer = comp })
+    ctrl.Pawn = pawn
+    local hud = mk("WBP_DesignerHUD_C", 9705, {
+        IsInViewport = function() return true end,
+        GetVisibility = function() return 4 end,
+        GetOwningPlayer = function() return ctrl end,
+    })
+
+    _G.FindAllOf = function(cls)
+        if cls == "WBP_DesignerHUD_C" then return { hud } end
+        if cls == "BP_DesignerPawn_C" then return { pawn } end
+        return {}
+    end
+    local ok, session, err = pcall(designer_native.find_session)
+    _G.FindAllOf = prev_find_all
+    _G.EObjectFlags = prev_flags
+    truthy(ok, tostring(session))
+    truthy(session, tostring(err))
+    equal(session.designer:GetAddress(), 9704)
+    equal(session.hud:GetAddress(), 9705)
 end)
 
 print(string.format("%d tests passed", passed))

@@ -445,11 +445,12 @@ local function compute_fixed_anchor(section_doc)
 end
 
 local function recompute_pose(controller)
-    local rx, ry = rotate_xy(controller.anchor.gx, controller.anchor.gy, controller.drot)
+    -- Align directly to native Designer clipboard pivot at fixed height=0 + user Arrow/[] nudge offsets,
+    -- so rotating with native R rotates cleanly in place without double-offsetting against native pivot.
     controller.pose = {
-        dgx = controller.base_gx + controller.offset_gx - rx,
-        dgy = controller.base_gy + controller.offset_gy - ry,
-        dfloor = controller.offset_floor - controller.anchor.floor,
+        dgx = controller.base_gx + controller.offset_gx,
+        dgy = controller.base_gy + controller.offset_gy,
+        dfloor = controller.offset_floor,
         drot = controller.drot,
     }
     return controller.pose
