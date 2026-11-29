@@ -159,6 +159,18 @@ local function handle_plain_left_click()
     end
 end
 
+local function widget_is_hovered(widget)
+    if not native.is_valid(widget) then return false end
+    local ok, hovered = pcall(function()
+        local ok_sub, sub_btn = pcall(function() return widget.Button end)
+        if ok_sub and native.is_valid(sub_btn) then
+            return sub_btn:IsHovered()
+        end
+        return widget:IsHovered()
+    end)
+    return ok and hovered == true
+end
+
 local function dispatch_hovered()
     local hit_ui = false
     for address, action in pairs(runtime.actions) do
@@ -191,6 +203,30 @@ local function dispatch_hovered()
         end
     end
     if not hit_ui then
+        local attached = runtime.attached
+        if attached and not attached.detached then
+            -- Track native ApplyChangesButton click so finalize_designer_exit knows changes were applied
+            -- WITHOUT ever calling Designer:GetBlueprintForSaving on an exited Designer!
+            if native.is_valid(attached.hud) then
+                local ok_ab, apply_btn = pcall(function() return attached.hud.ApplyChangesButton end)
+                if ok_ab and widget_is_hovered(apply_btn) then
+                    attached.apply_changes_clicked = true
+                    log("native ApplyChangesButton click detected")
+                    return
+                end
+                local ok_eb, exit_btn = pcall(function() return attached.hud.ExitButton end)
+                if ok_eb and widget_is_hovered(exit_btn) then
+                    attached.apply_changes_clicked = false
+                    return
+                end
+            end
+            if attached.paste then
+                if attached.paste.last_preview_valid ~= false then
+                    attached.paste.last_left_click_at = os.clock()
+                end
+                return
+            end
+        end
         -- Defer plain-click evaluation by 25ms so Shift+Left (which fires right after bare LMB in UE4SS)
         -- can stamp runtime.last_shift_left first and prevent plain-click from wiping multi-selection!
         if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
@@ -205,7 +241,16 @@ end
 
 local function dispatch_designer_key(action)
     ExecuteInGameThread(function()
-        if runtime.on_key then runtime.on_key(action) end
+        if not runtime.on_key then return end
+        local ok, err = xpcall(function()
+            runtime.on_key(action)
+        end, debug.traceback)
+        if not ok then
+            log("designer key handler failed (" .. tostring(action) .. "): " .. tostring(err))
+            if runtime.attached and not runtime.attached.detached then
+                set_status(runtime.attached, "快捷键操作异常：" .. tostring(err):match("^[^\r\n]+"), "error", "快捷键异常", "ssb_ui_error")
+            end
+        end
     end)
 end
 
@@ -1021,11 +1066,8 @@ start_paste = function(state)
         set_status(state, "请先确认或取消当前局部蓝图预览", "warn", "粘贴进行中", "ssb_paste")
         return
     end
-    local before, before_error = designer_native.snapshot_frame_blocks(state.designer)
-    if not before then
-        set_status(state, "无法记录粘贴前积木：" .. tostring(before_error), "error", "粘贴失败", "ssb_paste")
-        return
-    end
+    -- Lightweight snapshot only (allow_save_hook = false): NEVER invoke GetBlueprintForSaving during paste!
+    local before = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = false }) or {}
     local preview, entry_or_error, section_doc, json_path = state.store_api.paste(
         state.store, state.designer, state.selected_id
     )
@@ -1045,11 +1087,14 @@ local function paste_from_clipboard(state)
         set_status(state, "剪贴板粘贴接口不可用", "warn")
         return
     end
-    local before, before_error = designer_native.snapshot_frame_blocks(state.designer)
-    if not before then
-        set_status(state, "无法记录粘贴前积木：" .. tostring(before_error), "error", "粘贴失败", "ssb_paste")
-        return
+    -- Main Sequence's native EnhancedInput IA_Paste also binds Ctrl+V and may start a stale native preview
+    -- on the same input frame before our ExecuteInGameThread callback runs; cancel it cleanly before taking over.
+    local ok_p, native_previews = pcall(function() return #state.designer.PlacementPreviews end)
+    if ok_p and type(native_previews) == "number" and native_previews > 0 then
+        designer_native.cancel_preview(state.designer)
     end
+    -- Lightweight snapshot only (allow_save_hook = false): NEVER invoke GetBlueprintForSaving during Ctrl+V!
+    local before = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = false }) or {}
     local preview, entry_or_error, section_doc, json_path = state.store_api.paste_clipboard(
         state.store, state.designer
     )
@@ -1127,22 +1172,26 @@ function M.poll(state)
         end
         return
     end
-    local after = designer_native.snapshot_frame_blocks(state.designer)
+    -- Lightweight snapshot only (allow_save_hook = false): NEVER invoke GetBlueprintForSaving inside poll!
+    local after = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = false })
     if after then state.last_blocks = after end
     local added = after and count_new_blocks(paste.before_blocks, after) or 0
     local after_stats = designer_native.designer_stats_signature(state.designer)
     local stats_changed = paste.before_stats ~= nil and after_stats ~= nil and paste.before_stats ~= after_stats
-    if added == 0 and not stats_changed and not paste.confirmed_via_key and (paste.empty_preview_polls or 0) < 1 then
+    local clicked_confirm = paste.last_left_click_at ~= nil and (os.clock() - paste.last_left_click_at) < 1.0
+    if added == 0 and not stats_changed and not paste.confirmed_via_key and not clicked_confirm
+        and (paste.empty_preview_polls or 0) < 1 then
         paste.empty_preview_polls = 1
         return
     end
-    local was_confirmed = added > 0 or stats_changed or paste.confirmed_via_key == true
+    local was_confirmed = added > 0 or stats_changed or paste.confirmed_via_key == true or clicked_confirm
     local preview_blocks = paste.last_preview_blocks
     end_paste(state, false)
     if not was_confirmed then
         set_status(state, "局部预览已取消", "warn", "预览已取消", "ssb_paste")
         return
     end
+    state.paste_confirmed_count = (state.paste_confirmed_count or 0) + 1
 
     -- Infer exact rigid transform from committed Frame delta (if updated) or captured PlacementPreviews snapshot!
     local transform, infer_error
@@ -1187,18 +1236,19 @@ function M.poll(state)
     end
 end
 
-local function finalize_designer_exit(baseline_sig, designer_ref)
+local function finalize_designer_exit(baseline_sig, designer_ref, apply_clicked)
+    -- NEVER call GetBlueprintForSaving on an exited Designer (dereferences NULL+0x968 in native C++!).
+    -- Use allow_save_hook=false (reads Frame.BuildingBlocks when populated) OR explicit ApplyChangesButton detection.
     local after_blocks = nil
     if native.is_valid(designer_ref) then
-        after_blocks = designer_native.snapshot_frame_blocks(designer_ref)
+        after_blocks = designer_native.snapshot_frame_blocks(designer_ref, { allow_save_hook = false })
     end
     local after_sig = blocks_signature(after_blocks)
-    if baseline_sig == "missing" or after_sig == "missing" then
-        machine_paste.discard_pending_jobs()
-        log("designer block baseline unavailable after exit; pending machine jobs discarded")
-    elseif baseline_sig ~= after_sig then
+    local frame_changed = baseline_sig ~= "missing" and after_sig ~= "missing" and baseline_sig ~= after_sig
+    if frame_changed or apply_clicked == true then
         local count = machine_paste.commit_pending_jobs()
-        log(string.format("designer changes applied; committed %d machine jobs", count))
+        log(string.format("designer changes applied (frame_changed=%s apply_clicked=%s); committed %d machine jobs",
+            tostring(frame_changed), tostring(apply_clicked == true), count))
         if count > 0 then
             local ready = machine_paste.ready_machine_count()
             toast.show("待建室内机台就绪", string.format("共 %d 台室内机台等待确认搭建", ready), "info", 4.5, "ssb_machines")
@@ -1216,15 +1266,22 @@ function M.on_designer_exit(state)
     end_paste(state, false)
     local baseline_sig = blocks_signature(state.entry_baseline_blocks)
     local designer_ref = state.designer
-    -- Delay 400ms on GameThread so Main Sequence finishes applying the Designer changelist into Frame.BuildingBlocks!
+    local apply_clicked = state.apply_changes_clicked == true
+    -- Delay 400ms on GameThread so Main Sequence finishes applying the Designer changelist into Frame.BuildingBlocks
+    -- and settles back onto WBP_CharacterHUD_C for Stage 2 machine bar mounting.
     if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
         ExecuteWithDelay(400, function()
             ExecuteInGameThread(function()
-                finalize_designer_exit(baseline_sig, designer_ref)
+                local ok, err = xpcall(function()
+                    finalize_designer_exit(baseline_sig, designer_ref, apply_clicked)
+                end, debug.traceback)
+                if not ok then
+                    log("finalize_designer_exit failed: " .. tostring(err))
+                end
             end)
         end)
     else
-        finalize_designer_exit(baseline_sig, designer_ref)
+        finalize_designer_exit(baseline_sig, designer_ref, apply_clicked)
     end
 end
 
@@ -1524,8 +1581,8 @@ local function attach_internal(hud, designer, store_api, store)
     end
     local owner_ok, owner = pcall(function() return hud:GetOwningPlayer() end)
     if not owner_ok or not native.is_valid(owner) then return nil, "missing_owning_player" end
-    local baseline, baseline_error = designer_native.snapshot_frame_blocks(designer)
-    if not baseline then return nil, "designer_baseline_failed:" .. tostring(baseline_error) end
+    -- Lightweight baseline only (allow_save_hook = false): never trigger GetBlueprintForSaving on HUD attach.
+    local baseline = designer_native.snapshot_frame_blocks(designer, { allow_save_hook = false })
 
     local state = {
         hud = hud,
@@ -1540,6 +1597,8 @@ local function attach_internal(hud, designer, store_api, store)
         drawer_open = false,
         drawer_mode = nil,
         selection_actors = {},
+        apply_changes_clicked = false,
+        paste_confirmed_count = 0,
         topbar_button_ref = theme.find_topbar_button_ref(hud, hud.SaveOptionsContainer),
         clean_button_ref = theme.find_clean_button_ref(hud),
         mounted = {},
@@ -1547,7 +1606,7 @@ local function attach_internal(hud, designer, store_api, store)
         list_pool = {},
         list_refresh_index = 0,
         entry_baseline_blocks = baseline,
-        last_blocks = baseline,
+        last_blocks = baseline or {},
     }
     log("native button refs: topbar=" .. tostring(state.topbar_button_ref and native.class_name(state.topbar_button_ref) or "nil")
         .. " clean=" .. tostring(state.clean_button_ref and native.class_name(state.clean_button_ref) or "nil"))

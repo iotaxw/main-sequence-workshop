@@ -38,14 +38,26 @@ local function short_class(value)
     return base:match("([^.]+)$") or base
 end
 
+local function lookup_module_by_class(raw_name)
+    local short = short_class(raw_name)
+    if not short then return nil end
+    local found = catalog.module_by_class[short]
+    if found then return found end
+    local normalized = short:gsub("^BP_", "BPO_")
+    found = catalog.module_by_class[normalized]
+    if found then return found end
+    local stripped = normalized:gsub("_C$", "")
+    return catalog.module_by_class[stripped]
+end
+
 local function definition_for(block)
     local module_type = block.type or block.module_type
     if not module_type and block.native_meta then
         module_type = block.native_meta.module_type
     end
-    module_type = module_type or catalog.module_by_class[short_class(block.class_name or block.object_class)]
+    module_type = module_type or lookup_module_by_class(block.class_name or block.object_class)
     if not module_type and block.native_meta then
-        module_type = catalog.module_by_class[short_class(block.native_meta.class_path)]
+        module_type = lookup_module_by_class(block.native_meta.class_path)
     end
     return module_type, module_type and catalog.modules[module_type] or nil
 end

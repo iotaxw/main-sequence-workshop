@@ -426,9 +426,35 @@ local function world_to_grid_local(origin, rot, world)
     return { gx = x / 400.0, gy = y / 400.0, height = z / 400.0 }
 end
 
+local function is_active_designer_session(designer)
+    if not is_live(designer) then return false end
+    -- In live UE4SS runtime (where FindAllOf exists), require an active visible Designer session matching this exact
+    -- Designer instance. Calling GetBlueprintForSaving on a persistent Designer after exit dereferences NULL+0x968!
+    if type(FindAllOf) ~= "function" then
+        return true
+    end
+    local session = M.find_session()
+    if not session or not is_live(session.designer) then
+        return false
+    end
+    local ok_a, target_addr = pcall(function() return designer:GetAddress() end)
+    local ok_b, active_addr = pcall(function() return session.designer:GetAddress() end)
+    return ok_a and ok_b and target_addr ~= nil and target_addr == active_addr
+end
+
 local function capture_blocks_via_safe_hook(designer)
     if type(RegisterHook) ~= "function" or type(UnregisterHook) ~= "function" then
         return nil
+    end
+    if not is_active_designer_session(designer) then
+        return nil
+    end
+    local ok_p_field, previews_arr = pcall(function() return designer.PlacementPreviews end)
+    if ok_p_field and previews_arr ~= nil then
+        local ok_prev, preview_count = pcall(function() return #previews_arr end)
+        if not ok_prev or type(preview_count) ~= "number" or preview_count > 0 then
+            return nil
+        end
     end
     local hook_path = "/Script/MainSequence.Designer:GetBlueprintForSaving"
     local getter = native.find_type(hook_path)
@@ -471,9 +497,10 @@ end
 -- Reads live station blocks (committed + pending) safely without triggering UE4SS 4.0.0's GreyscaleValues crash:
 -- 1) Frame.BuildingBlocks when populated;
 -- 2) UnattachedBlueprint.Blocks for standalone Designer;
--- 3) One-shot post-hook on GetBlueprintForSaving(false) that reads bp.Blocks in C++ userdata and empties
---    the temporary return copy's GreyscaleValues & arrays before ProcessEvent marshals it to Lua.
-function M.snapshot_frame_blocks(designer)
+-- 3) One-shot post-hook on GetBlueprintForSaving(false) (ONLY when options.allow_save_hook ~= false AND
+--    Designer is in an active visible session with #PlacementPreviews == 0).
+function M.snapshot_frame_blocks(designer, options)
+    options = options or {}
     if not is_live(designer) then
         return nil, "invalid_designer"
     end
@@ -524,9 +551,11 @@ function M.snapshot_frame_blocks(designer)
     end
 
     -- 3. Attached Designer (where Frame.BuildingBlocks is 0 in-game): safe post-hook snapshot with emptied return copy
-    local hook_blocks = capture_blocks_via_safe_hook(designer)
-    if type(hook_blocks) == "table" then
-        return hook_blocks
+    if options.allow_save_hook ~= false then
+        local hook_blocks = capture_blocks_via_safe_hook(designer)
+        if type(hook_blocks) == "table" then
+            return hook_blocks
+        end
     end
 
     -- Empty canvas fallback
@@ -683,24 +712,68 @@ function M.snapshot_preview_blocks(designer)
     if not ok_arr or previews == nil then return nil end
     local items = read_array_items(previews, 4096)
     if not items or #items == 0 then return {} end
+    local frame_tf = nil
     local result = {}
     for index, preview in ipairs(items) do
-        local ok_fields, cls, gt = pcall(function() return preview.Class, preview.GridTransform end)
-        if ok_fields and native.is_valid(cls) and gt ~= nil then
-            local ok_t, gx, gy, h, rot = pcall(function()
+        local cls_name = nil
+        local ok_cls, cls = pcall(function() return preview.Class end)
+        if ok_cls and native.is_valid(cls) then
+            cls_name = native.short_name(cls)
+        end
+        if not cls_name then
+            local ok_bcls, bcls = pcall(function() return preview.BlockClass end)
+            if ok_bcls and native.is_valid(bcls) then
+                cls_name = native.short_name(bcls)
+            end
+        end
+        if not cls_name and is_live(preview) then
+            cls_name = native.class_name(preview)
+        end
+
+        local gx, gy, h, rot = nil, nil, nil, nil
+        local ok_gt, gt = pcall(function() return preview.GridTransform end)
+        if ok_gt and gt ~= nil then
+            local ok_t, tx, ty, th, trot = pcall(function()
                 return gt.GridLocation.X, gt.GridLocation.Y, gt.Height, gt.GridRotation
             end)
-            if ok_t and type(gx) == "number" and type(gy) == "number" and type(h) == "number" and type(rot) == "number" then
-                result[#result + 1] = {
-                    id = -index,
-                    class_name = native.short_name(cls),
-                    gx = gx,
-                    gy = gy,
-                    height = h,
-                    rot = rot % 4,
-                    palette_id = 0,
-                }
+            if ok_t and type(tx) == "number" and type(ty) == "number" and type(th) == "number" and type(trot) == "number" then
+                gx, gy, h, rot = tx, ty, th, trot % 4
             end
+        end
+
+        -- Fallback for UE4SS 4.0.0 Actor previews (where GridTransform struct may be opaque): derive grid coords from world transform.
+        if gx == nil and is_live(preview) then
+            frame_tf = frame_tf or M.frame_actor_transform(designer)
+            if frame_tf then
+                local ok_loc, loc, arot = pcall(function()
+                    return preview:K2_GetActorLocation(), preview:K2_GetActorRotation()
+                end)
+                if ok_loc and loc ~= nil and arot ~= nil then
+                    local ok_xyz, wx, wy, wz, wyaw = pcall(function()
+                        return loc.X, loc.Y, loc.Z, arot.Yaw
+                    end)
+                    if ok_xyz and type(wx) == "number" and type(wy) == "number" and type(wz) == "number" and type(wyaw) == "number" then
+                        local g = world_to_grid_local(frame_tf.origin, frame_tf.rotation, { X = wx, Y = wy, Z = wz })
+                        gx = math.floor(g.gx + 0.5)
+                        gy = math.floor(g.gy + 0.5)
+                        h = math.floor(g.height + 0.5)
+                        local rel_yaw = (wyaw - (frame_tf.rotation and frame_tf.rotation.Yaw or 0)) % 360
+                        rot = math.floor((rel_yaw + 45) / 90) % 4
+                    end
+                end
+            end
+        end
+
+        if cls_name and type(gx) == "number" and type(gy) == "number" and type(h) == "number" and type(rot) == "number" then
+            result[#result + 1] = {
+                id = -index,
+                class_name = cls_name,
+                gx = gx,
+                gy = gy,
+                height = h,
+                rot = rot % 4,
+                palette_id = 0,
+            }
         end
     end
     return result
@@ -947,6 +1020,9 @@ end
 local function capture_blueprint(designer, include_machines, consume)
     if not is_live(designer) then
         return nil, "invalid_designer"
+    end
+    if not is_active_designer_session(designer) then
+        return nil, "designer_session_inactive"
     end
     local expected = include_machines == true
     local station, station_error = ensure_station(designer)

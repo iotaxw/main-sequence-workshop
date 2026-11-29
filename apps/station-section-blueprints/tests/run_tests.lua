@@ -1379,4 +1379,163 @@ test("find_session discovers Main Menu standalone Designer via visible persisten
     equal(session.hud:GetAddress(), 9705)
 end)
 
+test("snapshot_frame_blocks refuses GetBlueprintForSaving when Designer session is exited or PlacementPreviews is active", function()
+    local prev_find_all = _G.FindAllOf
+    local prev_reg, prev_unreg, prev_find = _G.RegisterHook, _G.UnregisterHook, _G.StaticFindObject
+    local prev_flags = _G.EObjectFlags
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+    local function mk(cls, addr, extra)
+        local o = extra or {}
+        function o:IsValid() return true end
+        function o:HasAnyFlags() return false end
+        function o:GetAddress() return addr end
+        function o:GetFullName() return cls .. " /Game/Test." .. cls end
+        function o:GetClass()
+            return { GetFName = function() return { ToString = function() return cls end } end }
+        end
+        return o
+    end
+    local getter_calls = 0
+    _G.StaticFindObject = function(path)
+        if path == "/Script/MainSequence.Designer:GetBlueprintForSaving" then
+            return { IsValid = function() return true end, GetFullName = function() return "Function " .. path end }
+        end
+        return nil
+    end
+    _G.RegisterHook = function() return 21, 22 end
+    _G.UnregisterHook = function() end
+
+    local ctrl = mk("BP_PlayerController_C", 9801)
+    local des = mk("Designer", 9804, {
+        Controller = ctrl,
+        Frame = mk("BP_StationObject_C", 9806, { BuildingBlocks = {} }),
+        PlacementPreviews = {},
+        GetBlueprintType = function() return 0 end,
+        GetBlueprintForSaving = function()
+            getter_calls = getter_calls + 1
+            error("MUST_NOT_CALL_GET_BLUEPRINT_FOR_SAVING", 0)
+        end,
+    })
+    local comp = mk("BPC_Designer_C", 9803, { Designer = des })
+    local pawn = mk("BP_DesignerPawn_C", 9802, { BPC_Designer = comp })
+    local hud = mk("WBP_DesignerHUD_C", 9805, {
+        IsInViewport = function() return true end,
+        GetVisibility = function() return 1 end, -- Collapsed (Designer EXITED!)
+        GetOwningPlayer = function() return ctrl end,
+    })
+    ctrl.Pawn = pawn
+    pawn.DesignerHUD = hud
+
+    _G.FindAllOf = function(cls)
+        if cls == "BP_PlayerController_C" then return { ctrl } end
+        if cls == "WBP_DesignerHUD_C" then return { hud } end
+        return {}
+    end
+
+    -- Case 1: Designer has EXITED (HUD Collapsed) -> must NOT call GetBlueprintForSaving!
+    local blocks_exited = designer_native.snapshot_frame_blocks(des)
+    equal(getter_calls, 0)
+    equal(type(blocks_exited), "table")
+
+    -- Case 2: Designer is active, but PlacementPreviews > 0 (e.g. native IA_Paste race) -> must NOT call GetBlueprintForSaving!
+    hud.GetVisibility = function() return 4 end
+    des.PlacementPreviews = { { Class = {} } }
+    local blocks_preview = designer_native.snapshot_frame_blocks(des)
+    equal(getter_calls, 0)
+    equal(type(blocks_preview), "table")
+
+    -- Case 3: Designer is active & idle, but allow_save_hook=false -> must NOT call GetBlueprintForSaving!
+    des.PlacementPreviews = {}
+    local blocks_light = designer_native.snapshot_frame_blocks(des, { allow_save_hook = false })
+    equal(getter_calls, 0)
+    equal(type(blocks_light), "table")
+
+    _G.FindAllOf = prev_find_all
+    _G.RegisterHook, _G.UnregisterHook, _G.StaticFindObject = prev_reg, prev_unreg, prev_find
+    _G.EObjectFlags = prev_flags
+end)
+
+test("docking.infer_placed_transform normalizes BP_ preview actor class names to BPO_ catalog modules", function()
+    local section_doc = {
+        modules = {
+            { id = "m1", type = "BPO_Station_02", gx = 0, gy = 0, floor = 0, rotation = 0 },
+        },
+    }
+    -- Native preview actor class uses BP_Station_02_C instead of BPO_Station_02_C!
+    local preview_blocks = {
+        { id = -1, class_name = "BP_Station_02_C", gx = 10, gy = 6, height = 2, rot = 0, palette_id = 0 },
+    }
+    local tf, err = docking.infer_placed_transform({}, preview_blocks, section_doc)
+    truthy(tf, tostring(err))
+    equal(tf.dgx, 2)
+    equal(tf.dgy, 1)
+    equal(tf.dfloor, 1)
+    equal(tf.drot, 0)
+end)
+
+test("ssb_ui.on_designer_exit commits or discards pending machine jobs via ApplyChanges detection with zero GetBlueprintForSaving calls", function()
+    local ui = require("ssb_ui")
+    local prev_flags = _G.EObjectFlags
+    local prev_delay, prev_gt = _G.ExecuteWithDelay, _G.ExecuteInGameThread
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+    _G.ExecuteWithDelay = nil
+    _G.ExecuteInGameThread = nil
+    machine_paste.discard_pending_jobs()
+    machine_paste.take_ready_jobs()
+
+    local getter_calls = 0
+    local designer = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9901 end,
+        GetFullName = function() return "Designer /Engine/Transient.Designer_1" end,
+        GetBlueprintType = function() return 0 end,
+        Frame = {
+            IsValid = function() return true end,
+            HasAnyFlags = function() return false end,
+            GetFullName = function() return "BP_StationObject_C /Game/Station.1" end,
+            BuildingBlocks = {}, -- Always empty in live Build 26885430!
+        },
+        GetBlueprintForSaving = function()
+            getter_calls = getter_calls + 1
+            error("CRASH_NULL_0x968_ON_EXITED_DESIGNER", 0)
+        end,
+    }
+
+    -- 1) ApplyChangesButton clicked -> commits pending job without ever calling GetBlueprintForSaving!
+    local queued, qerr = machine_paste.queue_pending_job({
+        json_path = "C:/tmp/section.json",
+        transform = { dgx = 2, dgy = 0, dfloor = 0, drot = 0 },
+        station_id = 101,
+        machine_count = 4,
+    })
+    truthy(queued, tostring(qerr))
+    ui.on_designer_exit({
+        designer = designer,
+        entry_baseline_blocks = {},
+        apply_changes_clicked = true,
+    })
+    equal(getter_calls, 0)
+    equal(machine_paste.ready_machine_count(), 4)
+    machine_paste.take_ready_jobs()
+
+    -- 2) Exit without clicking ApplyChangesButton (and Frame unchanged) -> discards pending job cleanly!
+    machine_paste.queue_pending_job({
+        json_path = "C:/tmp/section.json",
+        transform = { dgx = 2, dgy = 0, dfloor = 0, drot = 0 },
+        station_id = 101,
+        machine_count = 4,
+    })
+    ui.on_designer_exit({
+        designer = designer,
+        entry_baseline_blocks = {},
+        apply_changes_clicked = false,
+    })
+    equal(getter_calls, 0)
+    equal(machine_paste.ready_machine_count(), 0)
+
+    _G.ExecuteWithDelay, _G.ExecuteInGameThread = prev_delay, prev_gt
+    _G.EObjectFlags = prev_flags
+end)
+
 print(string.format("%d tests passed", passed))

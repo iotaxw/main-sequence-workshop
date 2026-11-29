@@ -270,21 +270,57 @@ local function is_live(object)
 end
 
 local function is_a(object, path)
-    local ok, result = pcall(function()
+    if not native.is_valid(object) then return false end
+    local short_expected = tostring(path):match("([^.]+)$")
+    if short_expected and native.class_name(object) == short_expected then
+        return true
+    end
+    -- UE4SS 4.0.0 requires UClass* (from StaticFindObject), NOT a string path, for UObject:IsA().
+    local cls = native.find_type(path)
+    if cls then
+        local ok, result = pcall(function()
+            return object:IsA(cls)
+        end)
+        if ok and type(result) == "boolean" then
+            return result
+        end
+    end
+    local ok_str, result_str = pcall(function()
         return object:IsA(path)
     end)
-    return ok and result == true
+    if ok_str and type(result_str) == "boolean" then
+        return result_str
+    end
+    return false
 end
 
-local function scan_instances(short_class_name, isa_path, predicate)
+local function scan_instances(short_class_names, isa_path, predicate)
+    local names = type(short_class_names) == "table" and short_class_names or { short_class_names }
     if type(FindAllOf) == "function" then
-        local ok, objects = pcall(FindAllOf, short_class_name)
-        if not ok then return nil, "find_all_failed:" .. tostring(objects) end
         local matches = {}
-        for _, object in ipairs(objects or {}) do
-            if is_live(object) and (not isa_path or is_a(object, isa_path)) and predicate(object) then
-                matches[#matches + 1] = object
+        local seen = {}
+        local last_err = nil
+        for _, short_class_name in ipairs(names) do
+            local ok, objects = pcall(FindAllOf, short_class_name)
+            if ok and type(objects) == "table" then
+                for _, object in ipairs(objects) do
+                    if is_live(object) then
+                        local ok_a, addr = pcall(function() return object:GetAddress() end)
+                        local key = (ok_a and addr) or object
+                        if not seen[key] then
+                            seen[key] = true
+                            if (not isa_path or is_a(object, isa_path)) and predicate(object) then
+                                matches[#matches + 1] = object
+                            end
+                        end
+                    end
+                end
+            elseif not ok then
+                last_err = objects
             end
+        end
+        if #matches == 0 and last_err ~= nil then
+            return nil, "find_all_failed:" .. tostring(last_err)
         end
         return matches
     end
@@ -299,19 +335,27 @@ local function scan_instances(short_class_name, isa_path, predicate)
 end
 
 local function find_station(station_id)
-    local matches, scan_error = scan_instances("StationObject", "/Script/MainSequence.StationObject", function(object)
-        local id_ok, id = pcall(function() return object.ID end)
-        return id_ok and id == station_id
-    end)
+    local matches, scan_error = scan_instances(
+        { "BP_StationObject_C", "StationObject" },
+        "/Script/MainSequence.StationObject",
+        function(object)
+            local id_ok, id = pcall(function() return object.ID end)
+            return id_ok and id == station_id
+        end
+    )
     if not matches then return nil, "station_" .. tostring(scan_error) end
     if #matches ~= 1 then return nil, "station_not_unique:" .. tostring(station_id) end
     return matches[1]
 end
 
 local function find_player_controller()
-    local matches, scan_error = scan_instances("DMSPlayerController", "/Script/MainSequence.DMSPlayerController", function()
-        return true
-    end)
+    local matches, scan_error = scan_instances(
+        { "BP_PlayerController_C", "DMSPlayerController" },
+        "/Script/MainSequence.DMSPlayerController",
+        function()
+            return true
+        end
+    )
     if not matches then return nil, "player_controller_" .. tostring(scan_error) end
     if #matches > 1 then
         local local_matches = {}
@@ -341,10 +385,32 @@ local function object_array(array, limit)
         end
         return result
     end
+    local fe_failed = nil
+    local ok_fe = pcall(function()
+        array:ForEach(function(_, elem)
+            if #result >= limit then
+                fe_failed = "native_array_limit_exceeded"
+                return true
+            end
+            local val = elem
+            if type(elem) == "userdata" then
+                local g_ok, inner = pcall(function() return elem:Get() end)
+                if g_ok and inner ~= nil then val = inner end
+            end
+            result[#result + 1] = val
+        end)
+    end)
+    if fe_failed then return nil, fe_failed end
+    if ok_fe then return result end
     local count = #array
     if count > limit then return nil, "native_array_limit_exceeded" end
     for index = 1, count do
-        result[index] = array[index]
+        local raw = array[index]
+        if type(raw) == "userdata" then
+            local g_ok, inner = pcall(function() return raw:Get() end)
+            if g_ok and inner ~= nil then raw = inner end
+        end
+        result[index] = raw
     end
     return result
 end
