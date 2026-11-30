@@ -64,12 +64,15 @@ import {
   getFrameGridSpec,
   getMirroredBuildingRotation,
   getMirroredModuleRotation,
+  getModuleFloorDoorways,
   getModuleFloorShift,
   getModuleOriginOffsetM,
+  getModuleSpatialIndex,
   getModuleWorldConnectors,
   getModuleWorldDockPorts,
   getWorldConnectorKey,
   isCellBuildable,
+  isCellOnSealedDoorway,
   validateBuildingPlacement,
   validateModulePlacement,
 } from './geometry';
@@ -275,6 +278,63 @@ describe('Station floors, 2x2 B ring balcony, and doorway continuity', () => {
     ]);
     expect(res.changed).toBe(true);
     expect(res.addedBuildingIds?.length).toBe(4);
+  });
+
+  it('blocks building placement on unconnected sealed doorways and opens them upon mating a neighbor', () => {
+    let doc = createEmptyBlueprint();
+    doc = placeModuleCmd(doc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    // Unconnected East doorway cell (x=31, y=7) is sealed -> rejected with sealed-doorway error
+    expect(isCellBuildable(doc, 31, 7, 0)).toBeNull();
+    expect(isCellOnSealedDoorway(doc, 31, 7, 0)).toBe(true);
+    const sealedIssue = validateBuildingPlacement(doc, { type: 'DAT_ConveyorBelt', x: 31, y: 7, floor: 0, rotation: 0 });
+    expect(sealedIssue?.kind).toBe('no-floor');
+    expect(sealedIssue?.message).toContain('门洞未连接已封闭');
+    // Interior cell (x=30, y=7) remains buildable
+    expect(isCellBuildable(doc, 30, 7, 0)).not.toBeNull();
+
+    // Mating a neighbor BPO_Station_02A on the East immediately opens East doorways while West stays sealed
+    doc = placeModuleCmd(doc, { type: 'BPO_Station_02A', gx: 2, gy: 0, floor: 0, rotation: 0 }).doc;
+    expect(isCellBuildable(doc, 31, 7, 0)).not.toBeNull();
+    expect(isCellBuildable(doc, 32, 7, 0)).not.toBeNull();
+    expect(isCellOnSealedDoorway(doc, 31, 7, 0)).toBe(false);
+    expect(isCellBuildable(doc, 0, 7, 0)).toBeNull(); // West doorway still unmated & sealed
+
+    // Doorway rects reflect exact open vs sealed states
+    const leftMod = doc.modules[0];
+    const leftDef = getModuleDef(leftMod.type)!;
+    const idx = getModuleSpatialIndex(doc.modules);
+    const dws = getModuleFloorDoorways(leftMod, leftDef, leftDef.floors[0], idx.matedHorizontalConnectorKeys);
+    expect(dws.filter((d) => d.isOpen).length).toBe(2); // 2 East doorways mated
+    expect(dws.filter((d) => !d.isOpen).length).toBe(6); // 6 remaining doorways sealed
+
+    // BPO_StationCorridor_01 seals unmated 1m end strips and opens them when mated
+    let corrDoc = createEmptyBlueprint();
+    corrDoc = placeModuleCmd(corrDoc, { type: 'BPO_StationCorridor_01', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    expect(isCellBuildable(corrDoc, 15, 8, 0)).toBeNull(); // Unmated East end
+    expect(isCellBuildable(corrDoc, 14, 8, 0)).not.toBeNull(); // Interior corridor cell
+    corrDoc = placeModuleCmd(corrDoc, { type: 'BPO_Station_01', gx: 1, gy: 0, floor: 0, rotation: 0 }).doc;
+    expect(isCellBuildable(corrDoc, 15, 8, 0)).not.toBeNull(); // Mated East end opens
+    expect(isCellBuildable(corrDoc, 0, 8, 0)).toBeNull(); // Unmated West end stays sealed
+
+    // Mating BPO_DeepSpaceObservatory opens its XLarge seam so belts can connect directly to observatory ports
+    let obsDoc = createEmptyBlueprint();
+    obsDoc = placeModuleCmd(obsDoc, { type: 'BPO_Station_03', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    expect(isCellBuildable(obsDoc, 31, 15, 0)).toBeNull();
+    obsDoc = placeModuleCmd(obsDoc, { type: 'BPO_DeepSpaceObservatory', gx: 2, gy: 0, floor: 0, rotation: 0 }).doc;
+    expect(isCellBuildable(obsDoc, 31, 15, 0)).not.toBeNull();
+
+    // Stamp validation evaluates doorway mating against combined (existing + shifted stamp) modules
+    let stampHost = createEmptyBlueprint();
+    stampHost = placeModuleCmd(stampHost, { type: 'BPO_Station_03', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    const cellStamp = {
+      ...createEmptyBlueprint(),
+      modules: [{ id: 'sm1', type: 'BPO_Station_03', gx: 0, gy: 0, floor: 0, rotation: 0 as const }],
+      buildings: [{ id: 'sb1', type: 'DAT_ConveyorBelt3', x: 0, y: 15, floor: 0, rotation: 0 as const }], // West doorway pin
+    };
+    // Stamping adjacent on East (gx=2 -> x=32) mates West doorway with stampHost -> VALID!
+    expect(validateStampBlueprintPlacement(stampHost, cellStamp, { x: 32, y: 0, floor: 0 }).message).toBeNull();
+    // Stamping detached in empty space (gx=6 -> x=96) leaves West doorway unmated -> INVALID!
+    expect(validateStampBlueprintPlacement(stampHost, cellStamp, { x: 96, y: 0, floor: 0 }).message).not.toBeNull();
   });
 });
 
@@ -610,25 +670,10 @@ describe('Versioned JSON codec safety', () => {
         const issue = validateModulePlacement(doc, m, new Set([m.id]));
         expect(issue, `${path} module ${m.id} (${m.type}) at (${m.gx},${m.gy},L${m.floor})`).toBeNull();
       }
-      // O(N) spatial hash check for zero building overlaps + O(1)-bucketed exact buildable floor coverage!
-      const modBuckets = new Map<string, typeof doc.modules>();
-      for (const m of doc.modules) {
-        const md = getModuleDef(m.type);
-        if (!md) continue;
-        const wu = m.rotation % 2 === 0 ? md.sizeUnits[0] : md.sizeUnits[1];
-        const du = m.rotation % 2 === 0 ? md.sizeUnits[1] : md.sizeUnits[0];
-        for (const fl of md.floors) {
-          const f = m.floor + fl.floorOffset;
-          for (let ux = m.gx; ux < m.gx + wu; ux++) {
-            for (let uy = m.gy; uy < m.gy + du; uy++) {
-              const bk = `${f}:${ux},${uy}`;
-              const list = modBuckets.get(bk);
-              if (list) list.push(m);
-              else modBuckets.set(bk, [m]);
-            }
-          }
-        }
-      }
+      // O(N) spatial hash check for zero building overlaps + O(1)-indexed exact buildable floor coverage!
+      // Full station blueprints enforce strict mated-doorway buildability (0 sealed-doorway violations);
+      // standalone reusable stamp cells (<= 2 modules) and incomplete stage skeletons intentionally carry connector-pin stubs.
+      const allowTemplateStubDoorways = doc.modules.length <= 2 || path.includes('01-星穹金字塔-三层骨架总图');
       const occupied = new Map<string, string>();
       const violations: string[] = [];
       for (const b of doc.buildings) {
@@ -649,8 +694,7 @@ describe('Versioned JSON codec safety', () => {
             } else {
               occupied.set(key, b.id);
             }
-            const bucketMods = modBuckets.get(`${b.floor}:${Math.floor(cx / 16)},${Math.floor(cy / 16)}`) ?? [];
-            if (!isCellBuildable({ ...doc, modules: bucketMods }, cx, cy, b.floor)) {
+            if (!isCellBuildable(doc, cx, cy, b.floor, { allowUnmatedDoorways: allowTemplateStubDoorways })) {
               violations.push(`${path} building ${b.id} (${b.type}) out-of-floor at (${cx},${cy},L${b.floor})`);
             }
           }

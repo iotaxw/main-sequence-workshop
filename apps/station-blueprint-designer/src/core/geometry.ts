@@ -77,6 +77,8 @@ export interface ModuleSpatialIndex {
   modulesByFloor: Map<number, PlacedModule[]>;
   moduleGridByFloor: Map<number, Map<number, PlacedModule[]>>;
   moduleById: Map<string, PlacedModule>;
+  /** `${mod.id}|${worldConnectorKey}` for every horizontal connector mated with another module. */
+  matedHorizontalConnectorKeys: Set<string>;
 }
 
 export interface BuildingSpatialIndex {
@@ -103,6 +105,7 @@ export function getModuleSpatialIndex(modules: PlacedModule[]): ModuleSpatialInd
   const modulesByFloor = new Map<number, PlacedModule[]>();
   const moduleGridByFloor = new Map<number, Map<number, PlacedModule[]>>();
   const moduleById = new Map<string, PlacedModule>();
+  const horizConnsByKey = new Map<string, WorldConnector[]>();
   for (let i = 0; i < modules.length; i++) {
     const mod = modules[i];
     moduleById.set(mod.id, mod);
@@ -131,9 +134,43 @@ export function getModuleSpatialIndex(modules: PlacedModule[]): ModuleSpatialInd
         }
       }
     }
+    if (def && def.domain !== 'ship') {
+      const conns = getModuleWorldConnectors(mod, def);
+      for (let ci = 0; ci < conns.length; ci++) {
+        const c = conns[ci];
+        if (c.type.startsWith('Vertical') || c.type === 'ShipTop' || c.type === 'ShipBottom') continue;
+        const ck = getWorldConnectorKey(c);
+        let list = horizConnsByKey.get(ck);
+        if (!list) {
+          list = [];
+          horizConnsByKey.set(ck, list);
+        }
+        list.push(c);
+      }
+    }
   }
 
-  const index: ModuleSpatialIndex = { modulesByFloor, moduleGridByFloor, moduleById };
+  const matedHorizontalConnectorKeys = new Set<string>();
+  for (const [ck, list] of horizConnsByKey) {
+    if (list.length < 2) continue;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (a.moduleId !== b.moduleId && areWorldConnectorsMated(a, b)) {
+          matedHorizontalConnectorKeys.add(`${a.moduleId}|${ck}`);
+          matedHorizontalConnectorKeys.add(`${b.moduleId}|${ck}`);
+        }
+      }
+    }
+  }
+
+  const index: ModuleSpatialIndex = {
+    modulesByFloor,
+    moduleGridByFloor,
+    moduleById,
+    matedHorizontalConnectorKeys,
+  };
   moduleIndexCache.set(modules, index);
   return index;
 }
@@ -219,6 +256,7 @@ export function getDocSpatialIndex(doc: BlueprintDocument): DocSpatialIndex {
     modulesByFloor: m.modulesByFloor,
     moduleGridByFloor: m.moduleGridByFloor,
     moduleById: m.moduleById,
+    matedHorizontalConnectorKeys: m.matedHorizontalConnectorKeys,
     buildingsByFloor: b.buildingsByFloor,
     buildingsByFloorChunk: b.buildingsByFloorChunk,
     buildingCellByFloor: b.buildingCellByFloor,
@@ -541,18 +579,180 @@ export function findMatchedDockConnectors(
   return matched;
 }
 
-/** Check if a local meter cell center (lx, ly) is buildable on a station surface */
-function isLocalCellOnSurface(lx: number, ly: number, surf: StationFloorSurfaceDef, halfW: number, halfD: number): boolean {
-  // Check doorways (1m doorway threshold strip between interior and outer edge)
-  for (const dw of surf.doorways) {
-    if (dw.side === 'E' && lx >= surf.maxX && lx <= halfW && ly >= dw.start && ly <= dw.end) return true;
-    if (dw.side === 'W' && lx <= surf.minX && lx >= -halfW && ly >= dw.start && ly <= dw.end) return true;
-    if (dw.side === 'S' && ly >= surf.maxY && ly <= halfD && lx >= dw.start && lx <= dw.end) return true;
-    if (dw.side === 'N' && ly <= surf.minY && ly >= -halfD && lx >= dw.start && lx <= dw.end) return true;
+type FloorDoorwayDef = StationFloorSurfaceDef['doorways'][number];
+
+interface LocalDoorwaySpan {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  connLocalX: number;
+  connLocalY: number;
+  spanM: number;
+  thickM: number;
+}
+
+/**
+ * Single source of truth for a doorway's local threshold strip rectangle & outer connector midpoint.
+ * For standard modules inset >= 1m from the hull edge, this equals the exact outer doorway recess;
+ * for flush-ended corridors (e.g. BPO_StationCorridor_01 where maxX === halfW), it reserves the outer 1m bulkhead strip.
+ */
+function getDoorwayLocalSpan(
+  surf: StationFloorSurfaceDef,
+  dw: FloorDoorwayDef,
+  halfW: number,
+  halfD: number
+): LocalDoorwaySpan {
+  const mid = (dw.start + dw.end) / 2;
+  const spanM = Math.abs(dw.end - dw.start);
+  if (dw.side === 'E') {
+    const innerX = Math.min(surf.maxX, halfW - 1);
+    return {
+      minX: innerX,
+      maxX: halfW,
+      minY: dw.start,
+      maxY: dw.end,
+      connLocalX: halfW,
+      connLocalY: mid,
+      spanM,
+      thickM: Math.max(0.01, halfW - innerX),
+    };
+  }
+  if (dw.side === 'W') {
+    const innerX = Math.max(surf.minX, -halfW + 1);
+    return {
+      minX: -halfW,
+      maxX: innerX,
+      minY: dw.start,
+      maxY: dw.end,
+      connLocalX: -halfW,
+      connLocalY: mid,
+      spanM,
+      thickM: Math.max(0.01, innerX - -halfW),
+    };
+  }
+  if (dw.side === 'S') {
+    const innerY = Math.min(surf.maxY, halfD - 1);
+    return {
+      minX: dw.start,
+      maxX: dw.end,
+      minY: innerY,
+      maxY: halfD,
+      connLocalX: mid,
+      connLocalY: halfD,
+      spanM,
+      thickM: Math.max(0.01, halfD - innerY),
+    };
+  }
+  const innerY = Math.max(surf.minY, -halfD + 1);
+  return {
+    minX: dw.start,
+    maxX: dw.end,
+    minY: -halfD,
+    maxY: innerY,
+    connLocalX: mid,
+    connLocalY: -halfD,
+    spanM,
+    thickM: Math.max(0.01, innerY - -halfD),
+  };
+}
+
+function getDoorwayModuleConnectorKey(
+  mod: PlacedModule,
+  mcx: number,
+  mcy: number,
+  floor: number,
+  span: LocalDoorwaySpan
+): string {
+  const [rx, ry] = rotateVec2(span.connLocalX, span.connLocalY, mod.rotation);
+  return `${mod.id}|${Math.round((mcx + rx) * 2)},${Math.round((mcy + ry) * 2)},${floor}`;
+}
+
+export interface WorldDoorwayRect {
+  moduleId: string;
+  floor: number;
+  worldSide: CardinalSide;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  spanM: number;
+  thickM: number;
+  isOpen: boolean;
+}
+
+/**
+ * Compute exact world-space doorway threshold rectangles & open/sealed state for a module's floor surface.
+ * Shared as the single source of truth between buildability validation and the Building View doorway shader.
+ */
+export function getModuleFloorDoorways(
+  mod: PlacedModule,
+  def: StationModuleDef,
+  surf: StationFloorSurfaceDef,
+  matedHorizontalConnectorKeys?: ReadonlySet<string>
+): WorldDoorwayRect[] {
+  if (!def.hasFactoryFloor || surf.doorways.length === 0) return [];
+  const [wu, du] = getModuleSizeUnits(def, mod.rotation);
+  const mcx = (mod.gx + wu / 2) * STATION_UNIT_M;
+  const mcy = (mod.gy + du / 2) * STATION_UNIT_M;
+  const halfW = (def.sizeUnits[0] * STATION_UNIT_M) / 2;
+  const halfD = (def.sizeUnits[1] * STATION_UNIT_M) / 2;
+  const floor = mod.floor + surf.floorOffset;
+  const out: WorldDoorwayRect[] = [];
+  for (let i = 0; i < surf.doorways.length; i++) {
+    const dw = surf.doorways[i];
+    const span = getDoorwayLocalSpan(surf, dw, halfW, halfD);
+    const [wx0, wy0] = rotateVec2(span.minX, span.minY, mod.rotation);
+    const [wx1, wy1] = rotateVec2(span.maxX, span.maxY, mod.rotation);
+    const key = getDoorwayModuleConnectorKey(mod, mcx, mcy, floor, span);
+    const isOpen = matedHorizontalConnectorKeys ? matedHorizontalConnectorKeys.has(key) : true;
+    out.push({
+      moduleId: mod.id,
+      floor,
+      worldSide: rotateSide(dw.side, mod.rotation),
+      minX: mcx + Math.min(wx0, wx1),
+      maxX: mcx + Math.max(wx0, wx1),
+      minY: mcy + Math.min(wy0, wy1),
+      maxY: mcy + Math.max(wy0, wy1),
+      spanM: span.spanM,
+      thickM: span.thickM,
+      isOpen,
+    });
+  }
+  return out;
+}
+
+/**
+ * Evaluate a local meter cell center (lx, ly) on a station surface:
+ * - 'open': buildable (interior floor or mated open doorway threshold)
+ * - 'sealed-doorway': blocked specifically because this doorway has no mated neighbor module
+ * - 'wall': outside buildable floor (solid wall, ring void, or panoramic bevel)
+ */
+function classifyLocalCellOnSurface(
+  lx: number,
+  ly: number,
+  surf: StationFloorSurfaceDef,
+  halfW: number,
+  halfD: number,
+  mod: PlacedModule,
+  mcx: number,
+  mcy: number,
+  floor: number,
+  matedHorizontalConnectorKeys?: ReadonlySet<string>
+): 'open' | 'sealed-doorway' | 'wall' {
+  // Check doorway threshold strips first (both inset recesses and flush corridor ends)
+  for (let i = 0; i < surf.doorways.length; i++) {
+    const dw = surf.doorways[i];
+    const span = getDoorwayLocalSpan(surf, dw, halfW, halfD);
+    if (lx >= span.minX && lx <= span.maxX && ly >= span.minY && ly <= span.maxY) {
+      if (!matedHorizontalConnectorKeys) return 'open';
+      const key = getDoorwayModuleConnectorKey(mod, mcx, mcy, floor, span);
+      return matedHorizontalConnectorKeys.has(key) ? 'open' : 'sealed-doorway';
+    }
   }
 
   if (lx < surf.minX || lx > surf.maxX || ly < surf.minY || ly > surf.maxY) {
-    return false;
+    return 'wall';
   }
 
   if (surf.shape === 'ring') {
@@ -563,18 +763,18 @@ function isLocalCellOnSurface(lx: number, ly: number, surf: StationFloorSurfaceD
       surf.holeMaxY !== undefined
     ) {
       if (lx > surf.holeMinX && lx < surf.holeMaxX && ly > surf.holeMinY && ly < surf.holeMaxY) {
-        return false;
+        return 'wall';
       }
     }
-    return true;
+    return 'open';
   }
 
   if (surf.shape === 'corner-ws') {
     // Symmetric 45° panoramic bevel cutting off the (+X, -Y) corner (NE): keep lx - ly <= 3.0
-    return lx - ly <= 3.0;
+    return lx - ly <= 3.0 ? 'open' : 'wall';
   }
 
-  return true;
+  return 'open';
 }
 
 export function isCellBuildableOnModule(
@@ -583,7 +783,8 @@ export function isCellBuildableOnModule(
   cellX: number,
   cellY: number,
   floor: number,
-  offset: { gx: number; gy: number; floor: number } = { gx: 0, gy: 0, floor: 0 }
+  offset: { gx: number; gy: number; floor: number } = { gx: 0, gy: 0, floor: 0 },
+  matedHorizontalConnectorKeys?: ReadonlySet<string>
 ): boolean {
   if (!def.hasFactoryFloor) return false;
   const floorOffset = floor - mod.floor - offset.floor;
@@ -604,7 +805,10 @@ export function isCellBuildableOnModule(
   const [lx, ly] = rotateVec2(cellX + 0.5 - mcx, cellY + 0.5 - mcy, invRot);
   const halfW = (def.sizeUnits[0] * STATION_UNIT_M) / 2;
   const halfD = (def.sizeUnits[1] * STATION_UNIT_M) / 2;
-  return isLocalCellOnSurface(lx, ly, surf, halfW, halfD);
+  return (
+    classifyLocalCellOnSurface(lx, ly, surf, halfW, halfD, mod, mcx, mcy, floor, matedHorizontalConnectorKeys) ===
+    'open'
+  );
 }
 
 /** Check whether a 1m world cell (cx, cy) on `floor` lies on ANY buildable station surface — O(1) via module spatial index */
@@ -612,7 +816,8 @@ export function isCellBuildable(
   doc: BlueprintDocument,
   cellX: number,
   cellY: number,
-  floor: number
+  floor: number,
+  options?: { allowUnmatedDoorways?: boolean }
 ): PlacedModule | null {
   const idx = getModuleSpatialIndex(doc.modules);
   const grid = idx.moduleGridByFloor.get(floor);
@@ -622,12 +827,62 @@ export function isCellBuildable(
   const mods = grid.get(packCellKey(ugx, ugy));
   if (!mods) return null;
 
+  const matedKeys = options?.allowUnmatedDoorways ? undefined : idx.matedHorizontalConnectorKeys;
   for (let i = 0; i < mods.length; i++) {
     const mod = mods[i];
     const def = getModuleDef(mod.type);
-    if (def && isCellBuildableOnModule(mod, def, cellX, cellY, floor)) return mod;
+    if (def && isCellBuildableOnModule(mod, def, cellX, cellY, floor, undefined, matedKeys)) return mod;
   }
   return null;
+}
+
+/** Check whether a 1m world cell (cx, cy) on `floor` is specifically blocked by an unconnected sealed doorway. */
+export function isCellOnSealedDoorway(
+  doc: BlueprintDocument,
+  cellX: number,
+  cellY: number,
+  floor: number
+): boolean {
+  const idx = getModuleSpatialIndex(doc.modules);
+  const grid = idx.moduleGridByFloor.get(floor);
+  if (!grid) return false;
+  const ugx = Math.floor(cellX / STATION_UNIT_M);
+  const ugy = Math.floor(cellY / STATION_UNIT_M);
+  const mods = grid.get(packCellKey(ugx, ugy));
+  if (!mods) return false;
+
+  for (let i = 0; i < mods.length; i++) {
+    const mod = mods[i];
+    const def = getModuleDef(mod.type);
+    if (!def || !def.hasFactoryFloor) continue;
+    const floorOffset = floor - mod.floor;
+    if (floorOffset < 0 || floorOffset >= def.sizeUnits[2]) continue;
+    const surf = def.floors.find((f) => f.floorOffset === floorOffset);
+    if (!surf) continue;
+    const [wu, du] = getModuleSizeUnits(def, mod.rotation);
+    const mcx = (mod.gx + wu / 2) * STATION_UNIT_M;
+    const mcy = (mod.gy + du / 2) * STATION_UNIT_M;
+    const [lx, ly] = rotateVec2(cellX + 0.5 - mcx, cellY + 0.5 - mcy, normalizeRotation(4 - mod.rotation));
+    const halfW = (def.sizeUnits[0] * STATION_UNIT_M) / 2;
+    const halfD = (def.sizeUnits[1] * STATION_UNIT_M) / 2;
+    if (
+      classifyLocalCellOnSurface(
+        lx,
+        ly,
+        surf,
+        halfW,
+        halfD,
+        mod,
+        mcx,
+        mcy,
+        floor,
+        idx.matedHorizontalConnectorKeys
+      ) === 'sealed-doorway'
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Find module covering world point (wx, wy) on `floor` — O(1) via module spatial index */
@@ -733,9 +988,21 @@ export function validateBuildingPlacement(
     }
   }
   if (missingCells.length > 0) {
+    let sealedCount = 0;
+    for (let i = 0; i < missingCells.length; i++) {
+      if (isCellOnSealedDoorway(doc, missingCells[i][0], missingCells[i][1], candidate.floor)) {
+        sealedCount++;
+      }
+    }
+    const message =
+      sealedCount === missingCells.length
+        ? '门洞未连接已封闭，无法在门槛格放置'
+        : sealedCount > 0
+          ? '超出可建造工厂地板范围（含未连接封闭门洞或墙体）'
+          : '超出可建造工厂地板范围（墙体、镂空或无地板）';
     return {
       kind: 'no-floor',
-      message: '超出可建造工厂地板范围（墙体、镂空或无地板）',
+      message,
       cells: missingCells,
     };
   }

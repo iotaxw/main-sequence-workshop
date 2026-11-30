@@ -47,6 +47,7 @@ import type {
 import { BeltInstancedFloorLayer, createBeltShaderMaterial } from './belt-instanced-layer';
 import { CadCameraRig } from './camera-rig';
 import { CrispLineBatcher, createCrispLineSegments, setLineViewportResolution, type CrispLineOptions } from './crisp-lines';
+import { DoorwayOverlayLayer } from './doorway-overlay-shader';
 import {
   buildIndustrialDockGantryArt,
   buildMachineLineArt,
@@ -828,6 +829,7 @@ export class CadSceneController {
   private dockHintsGroup = new THREE.Group();
   private previewGroup = new THREE.Group();
   private boxSelectGroup = new THREE.Group();
+  private doorwayOverlay: DoorwayOverlayLayer;
   private roundedGrid: ReturnType<typeof createRoundedGridOverlay>;
 
   private stationFloorBuckets = new Map<number, FloorRenderBucket>();
@@ -892,11 +894,13 @@ export class CadSceneController {
 
     this.rig = new CadCameraRig(initW / Math.max(1, initH), callbacks);
 
+    this.doorwayOverlay = new DoorwayOverlayLayer(this.activePalette);
     this.roundedGrid = createRoundedGridOverlay();
     this.scene.add(this.referenceGroup);
     this.scene.add(this.worldGroup);
     this.scene.add(this.selectionGroup);
     this.scene.add(this.dockHintsGroup);
+    this.scene.add(this.doorwayOverlay.root);
     this.scene.add(this.roundedGrid.mesh);
     this.scene.add(this.previewGroup);
     this.scene.add(this.boxSelectGroup);
@@ -944,13 +948,14 @@ export class CadSceneController {
     const dummyBeltMat = createBeltShaderMaterial(0, this.activePalette);
     const dummyBeltMesh = new THREE.Mesh(dummyBeltGeo, dummyBeltMat);
 
+    const dummyDoorwayMesh = this.doorwayOverlay.createWarmupMesh();
     const prevGridVis = this.roundedGrid.mesh.visible;
     this.roundedGrid.mesh.visible = true;
-    this.scene.add(dummySolid, dummyDashed, dummyOpaqueMesh, dummyTransMesh, dummyLabelMesh, dummyBeltMesh);
+    this.scene.add(dummySolid, dummyDashed, dummyOpaqueMesh, dummyTransMesh, dummyLabelMesh, dummyBeltMesh, dummyDoorwayMesh);
     try {
       this.renderer.compile(this.scene, this.rig.camera);
     } finally {
-      this.scene.remove(dummySolid, dummyDashed, dummyOpaqueMesh, dummyTransMesh, dummyLabelMesh, dummyBeltMesh);
+      this.scene.remove(dummySolid, dummyDashed, dummyOpaqueMesh, dummyTransMesh, dummyLabelMesh, dummyBeltMesh, dummyDoorwayMesh);
       this.roundedGrid.mesh.visible = prevGridVis;
       dummySolid.geometry.dispose();
       dummySolid.material.dispose();
@@ -963,6 +968,7 @@ export class CadSceneController {
       dummyTex.dispose();
       dummyBeltGeo.dispose();
       dummyBeltMat.dispose();
+      dummyDoorwayMesh.geometry.dispose();
     }
   }
 
@@ -1068,6 +1074,7 @@ export class CadSceneController {
     }
     this.roundedGrid.uniforms.uLineColor.value.set(palette.gridLineHex);
     this.roundedGrid.uniforms.uFillColor.value.set(palette.gridFillHex);
+    this.doorwayOverlay.applyPalette(palette);
     for (const beltLayer of this.beltFloorLayers.values()) {
       beltLayer.applyPalette(palette);
     }
@@ -1153,6 +1160,7 @@ export class CadSceneController {
       layer.dispose();
     }
     this.beltFloorLayers.clear();
+    this.doorwayOverlay.clear();
   }
 
   private getBlueprintRevId(bp: BlueprintDocument): number {
@@ -1636,6 +1644,9 @@ export class CadSceneController {
           if (!bucket.isEmpty) this.pendingWarmupBuckets.push(bucket);
         }
       }
+      this.doorwayOverlay.rebuildFloors(doc, this.activeFloorSpacing, fullRebuild ? null : stationFloorsToBuild);
+    } else if (fullRebuild) {
+      this.doorwayOverlay.rebuildFloors(doc, this.activeFloorSpacing, null);
     }
 
     // 3. Rebuild Layer 2 (Analytic-SDF Instanced Belts: full on load, per-dirty-chunk on edit!)
@@ -2489,6 +2500,8 @@ export class CadSceneController {
       }
     }
 
+    this.updateDoorwayOverlay(state);
+
     // Progressive silent label texture & offscreen bucket VBO pre-upload (strictly inside single tick())
     // so first Q/E floor switch and rapid zoom-out NEVER stall on synchronous GPU uploads!
     if (uploadWarmupTextures) {
@@ -2599,6 +2612,34 @@ export class CadSceneController {
       mesh.position.z = (minY + maxY) * 0.5;
       mesh.scale.set(Math.max(0.001, maxX - minX), 1, Math.max(0.001, maxY - minY));
     }
+    this.updateDoorwayOverlay(state);
+  }
+
+  /**
+   * Zero-CPU-rebuild Building View doorway highlight controller.
+   * Illuminates open (mated) vs. sealed (unmated) doorways in a generous viewport-scaled radius
+   * ONLY during interactive building actions in Building View (strictly off in Station View & Ship mode).
+   */
+  private updateDoorwayOverlay(state: SceneRenderState): void {
+    const isInteractive =
+      state.activeTool.kind === 'place-building' ||
+      state.activeTool.kind === 'stamp-blueprint' ||
+      state.activeTool.kind === 'demolish' ||
+      (this.liveBoxRect ?? state.boxSelectRect) !== null ||
+      state.beltPreview.length > 0;
+    const active =
+      this.activeCategory === 'station' && state.viewMode === 'building' && isInteractive;
+    if (!active) {
+      this.doorwayOverlay.syncVisible(false, state.focusFloor, 0, 0, 68, 0);
+      return;
+    }
+    const cursor = this.liveCursorWorld ?? state.cursorWorld;
+    const focusX = cursor && !this.cameraDragging ? cursor.x : this.rig.targetX;
+    const focusZ = cursor && !this.cameraDragging ? cursor.y : this.rig.targetZ;
+    // Generous viewport-scaled radius (68m..185m) so panning/routing never feels clipped or pops in
+    const radiusM = Math.max(68, Math.min(185, this.rig.currentDistance * 1.15));
+    const opacity = this.activePalette.isLight ? 0.92 : 0.95;
+    this.doorwayOverlay.syncVisible(true, state.focusFloor, focusX, focusZ, radiusM, opacity);
   }
 
   private addFlatRectGhost(x0: number, z0: number, x1: number, z1: number, y: number, color: number, opacity = 0.88): void {
@@ -3179,6 +3220,7 @@ export class CadSceneController {
     this.clearGroup(this.dockHintsGroup);
     this.clearGroup(this.previewGroup);
     this.clearGroup(this.boxSelectGroup);
+    this.doorwayOverlay.dispose();
     this.roundedGrid.mesh.geometry.dispose();
     (this.roundedGrid.mesh.material as THREE.Material).dispose();
     if (Object.getOwnPropertyDescriptor(window, '__MS_CAD_PERF__')?.get === this.perfWindowGetter) {

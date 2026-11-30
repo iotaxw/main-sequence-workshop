@@ -67,6 +67,11 @@ export interface CadThemePalette {
   // Rounded floor grid shader colors
   gridLineHex: string;
   gridFillHex: string;
+  // Building-view interactive doorway overlay colors (open mated vs sealed unmated)
+  doorwayOpenFillHex: string;
+  doorwayOpenLineHex: string;
+  doorwaySealedFillHex: string;
+  doorwaySealedLineHex: string;
   // 3D top label ink
   labelTitleHex: string;
   labelSubHex: string;
@@ -125,6 +130,10 @@ export const CAD_THEMES: Record<CadThemeId, CadThemePalette> = {
     undergroundLink: 0x5c7c8e,
     gridLineHex: '#6c849f',
     gridFillHex: '#15202e',
+    doorwayOpenFillHex: '#5ec7cf',
+    doorwayOpenLineHex: '#92e6ec',
+    doorwaySealedFillHex: '#c9884c',
+    doorwaySealedLineHex: '#e3a568',
     labelTitleHex: '#d4e0ec',
     labelSubHex: '#9c8c72',
   },
@@ -183,6 +192,10 @@ export const CAD_THEMES: Record<CadThemeId, CadThemePalette> = {
     undergroundLink: 0x557485,
     gridLineHex: '#7d8c9f',
     gridFillHex: '#dde3ec',
+    doorwayOpenFillHex: '#2a8492',
+    doorwayOpenLineHex: '#1c6d7a',
+    doorwaySealedFillHex: '#b86c2c',
+    doorwaySealedLineHex: '#9c521b',
     labelTitleHex: '#1f2836',
     labelSubHex: '#5a687a',
   },
