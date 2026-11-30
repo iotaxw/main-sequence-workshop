@@ -13,6 +13,7 @@ import {
   getModuleSizeUnits,
   getModuleSpatialIndex,
   isCellBuildable,
+  isCellBuildableOnModule,
   isPortToggleable,
   type MirrorAxis,
   normalizeRotation,
@@ -1280,6 +1281,7 @@ export function validateStampBlueprintPlacement(
   const shiftGy = hasModules ? Math.floor(anchor.y / unitM) : 0;
   const shiftX = hasModules ? shiftGx * unitM : anchor.x;
   const shiftY = hasModules ? shiftGy * unitM : anchor.y;
+  const moduleOffset = { gx: shiftGx, gy: shiftGy, floor: anchor.floor };
   const moduleIssues: Array<string | null> = new Array(bp.modules.length).fill(null);
   const buildingIssues: Array<string | null> = new Array(bp.buildings.length).fill(null);
   let message: string | null = null;
@@ -1290,7 +1292,6 @@ export function validateStampBlueprintPlacement(
 
   const baseIdx = getDocSpatialIndex(doc);
   const ghostModGridByFloor = new Map<number, Map<number, PlacedModule[]>>();
-  const validGhostMods: PlacedModule[] = [];
   for (let i = 0; i < bp.modules.length; i++) {
     const m = bp.modules[i];
     const def = getModuleDef(m.type);
@@ -1328,14 +1329,6 @@ export function validateStampBlueprintPlacement(
       continue;
     }
 
-    const shiftedMod: PlacedModule = {
-      ...m,
-      id: `__stamp_ghost_${i}`,
-      gx,
-      gy,
-      floor,
-    };
-    validGhostMods.push(shiftedMod);
     for (let df = 0; df < hu; df++) {
       const f = floor + df;
       let grid = ghostModGridByFloor.get(f);
@@ -1347,17 +1340,24 @@ export function validateStampBlueprintPlacement(
         for (let dy = 0; dy < du; dy++) {
           const k = packCellKey(gx + dx, gy + dy);
           const list = grid.get(k);
-          if (list) list.push(shiftedMod);
-          else grid.set(k, [shiftedMod]);
+          if (list) list.push(m);
+          else grid.set(k, [m]);
         }
       }
     }
   }
 
-  const combinedDoc: BlueprintDocument =
-    validGhostMods.length > 0 ? { ...doc, modules: [...doc.modules, ...validGhostMods] } : doc;
-  const isOnStampFloor = (x: number, y: number, floor: number): boolean =>
-    isCellBuildable(combinedDoc, x, y, floor) !== null;
+  const isOnStampFloor = (x: number, y: number, floor: number): boolean => {
+    if (isCellBuildable(doc, x, y, floor)) return true;
+    const grid = ghostModGridByFloor.get(floor);
+    const candidates = grid?.get(packCellKey(Math.floor(x / unitM), Math.floor(y / unitM)));
+    if (!candidates) return false;
+    for (const m of candidates) {
+      const def = getModuleDef(m.type);
+      if (def && isCellBuildableOnModule(m, def, x, y, floor, moduleOffset)) return true;
+    }
+    return false;
+  };
 
   interface LocalStampBuilding {
     def: BuildableDef;
