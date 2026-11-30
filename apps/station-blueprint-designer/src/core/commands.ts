@@ -995,9 +995,29 @@ export function extractSelectionAsBlueprint(
   const bldSet = new Set(selection.buildingIds);
 
   const selectedModules = doc.modules.filter((m) => modSet.has(m.id));
-  for (const m of selectedModules) {
-    for (const inside of findBuildingsInsideModule(doc, m)) {
-      bldSet.add(inside.id);
+  if (selectedModules.length > 0) {
+    // Unified full-footprint extraction rule (identical to ms-blueprint-codec::extract_section):
+    // automatically include every building whose entire w x d footprint lies inside the selected
+    // modules' buildable floors + doorway strips (keeping boundary doorway stub belts), while
+    // excluding multi-tile buildings straddling across a seam into an unselected module.
+    const selectedDoc: BlueprintDocument = { ...doc, modules: selectedModules };
+    for (const m of selectedModules) {
+      for (const inside of findBuildingsInsideModule(doc, m)) {
+        if (bldSet.has(inside.id)) continue;
+        const bDef = getBuildableDef(inside.type);
+        if (!bDef) continue;
+        const [bw, bd] = getBuildingSizeCells(bDef, inside.rotation);
+        let allInside = true;
+        for (let dx = 0; dx < bw && allInside; dx++) {
+          for (let dy = 0; dy < bd; dy++) {
+            if (!isCellBuildable(selectedDoc, inside.x + dx, inside.y + dy, inside.floor)) {
+              allInside = false;
+              break;
+            }
+          }
+        }
+        if (allInside) bldSet.add(inside.id);
+      }
     }
   }
   const selectedBuildings = doc.buildings.filter((b) => bldSet.has(b.id));

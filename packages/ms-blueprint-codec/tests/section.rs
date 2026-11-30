@@ -368,10 +368,15 @@ fn machine_filtering_honors_footprints_and_aligned_doorways() {
         interior.clone(),
         building("door_a", "DAT_ConveyorBelt", 15, 6, 0, 0),
         building("door_b", "DAT_ConveyorBelt", 16, 6, 0, 0),
+        // Boundary doorway stub belt on selected module 2's East doorway (module 3 unselected) -> KEPT for modular authoring!
+        building("boundary_stub", "DAT_ConveyorBelt", 31, 7, 0, 0),
+        // 3x3 refinery overlapping solid wall at x=15, y=1..3 -> EXCLUDED (cross_boundary_footprint)
         building("straddler", "DAT_Refinery", 13, 1, 0, 0),
-        building("to_unselected", "DAT_BeltBalancer_01", 30, 5, 0, 1),
+        // 2x1 balancer straddling across the seam from selected module 2 (x=31) into unselected module 3 (x=32) -> EXCLUDED!
+        building("to_unselected", "DAT_BeltBalancer_01", 31, 5, 0, 1),
         building("outside", "DAT_ConveyorBelt", 50, 50, 0, 0),
-        building("exposed", "DAT_ConveyorBelt", 15, 1, 0, 0),
+        // Solid wall cell outside doorway -> EXCLUDED (outside_selection)
+        building("solid_wall", "DAT_ConveyorBelt", 15, 1, 0, 0),
     ];
     let result = extract_section_from_doc(
         &document(modules, buildings),
@@ -385,14 +390,17 @@ fn machine_filtering_honors_footprints_and_aligned_doorways() {
         .iter()
         .map(|building| building.id.as_str())
         .collect();
-    assert_eq!(kept, HashSet::from(["interior", "door_a", "door_b"]));
-    assert_eq!(result.report.kept_machines, 3);
+    assert_eq!(
+        kept,
+        HashSet::from(["interior", "door_a", "door_b", "boundary_stub"])
+    );
+    assert_eq!(result.report.kept_machines, 4);
     assert_eq!(result.report.excluded_cross_boundary, 2);
     assert_eq!(result.report.excluded_outside, 2);
     assert_exclusion(&result, "straddler", "cross_boundary_footprint");
     assert_exclusion(&result, "to_unselected", "cross_boundary_footprint");
     assert_exclusion(&result, "outside", "outside_selection");
-    assert_exclusion(&result, "exposed", "outside_selection");
+    assert_exclusion(&result, "solid_wall", "outside_selection");
     let kept_interior = result
         .document
         .buildings
@@ -518,20 +526,28 @@ fn station_02_b_balcony_ring_and_exposed_doorways_are_exact() {
         building("ring", "DAT_ConveyorBelt", 2, 2, 1, 0),
         building("hole", "DAT_ConveyorBelt", 4, 4, 1, 0),
         building("cross_hole", "DAT_Refinery", 3, 3, 1, 0),
-        building("exposed", "DAT_ConveyorBelt", 31, 6, 0, 0),
+        // Doorway stub belt at East doorway (x=31, y=6) is KEPT for standalone modular templates!
+        building("doorway_stub", "DAT_ConveyorBelt", 31, 6, 0, 0),
+        // Solid outer wall cell outside doorway (x=31, y=1) stays excluded!
+        building("solid_wall", "DAT_ConveyorBelt", 31, 1, 0, 0),
     ];
     let result = extract_section_from_doc(
         &document(vec![module], buildings),
         &extraction_options(vec![7], true),
     )
     .unwrap();
-    assert_eq!(result.document.buildings.len(), 1);
-    assert_eq!(result.document.buildings[0].id, "ring");
+    let kept: HashSet<&str> = result
+        .document
+        .buildings
+        .iter()
+        .map(|building| building.id.as_str())
+        .collect();
+    assert_eq!(kept, HashSet::from(["ring", "doorway_stub"]));
     assert_eq!(result.report.excluded_cross_boundary, 1);
     assert_eq!(result.report.excluded_outside, 2);
     assert_exclusion(&result, "hole", "outside_selection");
     assert_exclusion(&result, "cross_hole", "cross_boundary_footprint");
-    assert_exclusion(&result, "exposed", "outside_selection");
+    assert_exclusion(&result, "solid_wall", "outside_selection");
 }
 
 fn native_building_coordinates(building: &PlacedBuilding) -> (i32, i32, i32) {

@@ -348,6 +348,18 @@ describe('Station floors, 2x2 B ring balcony, and doorway continuity', () => {
       buildings: [{ id: 'sb1', type: 'DAT_ConveyorBelt3', x: 0, y: 15, floor: 0, rotation: 0 as const }],
     };
     expect(validateStampBlueprintPlacement(stampHost, cellStamp, { x: 96, y: 0, floor: 0 }).message).toBeNull();
+
+    // Unified extraction (matching ms-blueprint-codec::extract_section):
+    // selecting only left 2x2A keeps its interior + doorway stub belt at x=31, while excluding a 2x1 balancer straddling x=31..32!
+    let extDoc = createEmptyBlueprint();
+    extDoc = placeModuleCmd(extDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    extDoc = placeModuleCmd(extDoc, { type: 'BPO_Station_02A', gx: 2, gy: 0, floor: 0, rotation: 0 }).doc;
+    const leftId = extDoc.modules[0].id;
+    extDoc = placeBuildingCmd(extDoc, { type: 'DAT_ConveyorBelt3', x: 31, y: 7, floor: 0, rotation: 0 }).doc; // Doorway stub inside left mod
+    extDoc = placeBuildingCmd(extDoc, { type: 'DAT_BeltBalancer_01', x: 31, y: 9, floor: 0, rotation: 1 }).doc; // 2x1 straddling x=31..32
+    const extracted = extractSelectionAsBlueprint(extDoc, { moduleIds: [leftId], buildingIds: [] });
+    expect(extracted).not.toBeNull();
+    expect(extracted!.buildings.map((b) => b.type)).toEqual(['DAT_ConveyorBelt3']);
   });
 });
 

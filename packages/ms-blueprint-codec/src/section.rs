@@ -122,13 +122,6 @@ struct FloorCell {
     floor: i32,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct DoorwayCell {
-    cell: FloorCell,
-    module_index: usize,
-    side: u8,
-}
-
 struct SelectionGeometry<'a> {
     modules: Vec<&'a PlacedModule>,
     cells: HashSet<FloorCell>,
@@ -149,16 +142,6 @@ fn rotation_delta(rotation: u8) -> (i32, i32) {
         1 => (0, 1),
         2 => (-1, 0),
         _ => (0, -1),
-    }
-}
-
-fn side_rotation(side: &str) -> Option<u8> {
-    match side {
-        "E" => Some(0),
-        "S" => Some(1),
-        "W" => Some(2),
-        "N" => Some(3),
-        _ => None,
     }
 }
 
@@ -188,16 +171,19 @@ fn local_cell_on_base_surface(lx: f64, ly: f64, surface: &CatalogFloorSurface) -
     true
 }
 
-fn local_cell_doorway_side(
+/// Checks whether `(lx, ly)` lies inside any doorway threshold strip of `surface`.
+/// Matches the offline blueprint designer's `isLocalCellOnSurface`: every selected module's own
+/// doorway cells are included (even on the outer boundary of a selection) so modular doorway stub
+/// belts survive extraction, while buildings straddling into unselected modules are excluded by
+/// strict full-footprint checks.
+fn local_cell_on_doorway(
     lx: f64,
     ly: f64,
     surface: &CatalogFloorSurface,
     half_w: f64,
     half_d: f64,
-    module_rotation: u8,
-) -> Option<u8> {
+) -> bool {
     for doorway in &surface.doorways {
-        let local_side = side_rotation(&doorway.side)?;
         let in_threshold = match doorway.side.as_str() {
             "E" => lx >= surface.max_x && lx <= half_w && ly >= doorway.start && ly <= doorway.end,
             "W" => lx <= surface.min_x && lx >= -half_w && ly >= doorway.start && ly <= doorway.end,
@@ -206,18 +192,17 @@ fn local_cell_doorway_side(
             _ => false,
         };
         if in_threshold {
-            return Some((local_side + module_rotation) % 4);
+            return true;
         }
     }
-    None
+    false
 }
 
 impl<'a> SelectionGeometry<'a> {
     fn build(modules: Vec<&'a PlacedModule>) -> Result<Self> {
         let mut cells = HashSet::new();
-        let mut doorway_cells = Vec::new();
 
-        for (module_index, module) in modules.iter().enumerate() {
+        for module in &modules {
             let def = catalog()
                 .modules_by_id
                 .get(&module.module_type)
@@ -253,54 +238,13 @@ impl<'a> SelectionGeometry<'a> {
                             y as f64 + 0.5 - center_y,
                             inverse_rotation,
                         );
-                        let cell = FloorCell { x, y, floor };
-                        if local_cell_on_base_surface(lx, ly, surface) {
-                            cells.insert(cell);
-                        }
-                        if let Some(side) = local_cell_doorway_side(
-                            lx,
-                            ly,
-                            surface,
-                            half_w,
-                            half_d,
-                            module.rotation,
-                        ) {
-                            doorway_cells.push(DoorwayCell {
-                                cell,
-                                module_index,
-                                side,
-                            });
+                        if local_cell_on_base_surface(lx, ly, surface)
+                            || local_cell_on_doorway(lx, ly, surface, half_w, half_d)
+                        {
+                            cells.insert(FloorCell { x, y, floor });
                         }
                     }
                 }
-            }
-        }
-
-        let mut doorway_by_cell: HashMap<FloorCell, Vec<(usize, u8)>> = HashMap::new();
-        for doorway in &doorway_cells {
-            doorway_by_cell
-                .entry(doorway.cell)
-                .or_default()
-                .push((doorway.module_index, doorway.side));
-        }
-        for doorway in &doorway_cells {
-            let (dx, dy) = rotation_delta(doorway.side);
-            let neighbor = FloorCell {
-                x: doorway.cell.x + dx,
-                y: doorway.cell.y + dy,
-                floor: doorway.cell.floor,
-            };
-            let aligned = doorway_by_cell
-                .get(&neighbor)
-                .map(|candidates| {
-                    candidates.iter().any(|&(module_index, side)| {
-                        module_index != doorway.module_index && side == (doorway.side + 2) % 4
-                    })
-                })
-                .unwrap_or(false);
-            if aligned {
-                cells.insert(doorway.cell);
-                cells.insert(neighbor);
             }
         }
 
