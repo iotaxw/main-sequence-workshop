@@ -1023,3 +1023,89 @@ export class GitHubPrivateRepoDriver implements BlueprintLibraryDriver {
     await this.deleteEntry(fromPath);
   }
 }
+
+export function countLibraryFiles(nodes: LibraryNode[]): number {
+  let count = 0;
+  for (const node of nodes) {
+    count += node.kind === 'file' ? 1 : countLibraryFiles(node.children);
+  }
+  return count;
+}
+
+const LIBRARY_EXPANDED_FOLDERS_KEY = 'ms-sbd:library-expanded-folders:v1';
+
+export function getLibraryScopeKey(driverMode: BlueprintLibraryDriver['mode'], rootLabel: string): string {
+  return `${driverMode}:${rootLabel}`;
+}
+
+function readExpandedFoldersMap(): Record<string, string[]> {
+  try {
+    const raw = localStorage.getItem(LIBRARY_EXPANDED_FOLDERS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [scope, value] of Object.entries(parsed)) {
+      if (Array.isArray(value)) {
+        out[scope] = value.filter((item): item is string => typeof item === 'string');
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeExpandedFoldersMap(map: Record<string, string[]>): void {
+  try {
+    if (Object.keys(map).length === 0) {
+      localStorage.removeItem(LIBRARY_EXPANDED_FOLDERS_KEY);
+    } else {
+      localStorage.setItem(LIBRARY_EXPANDED_FOLDERS_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage quota or restricted-storage failures
+  }
+}
+
+export function loadLibraryExpandedFolders(scopeKey: string): Record<string, true> {
+  const list = readExpandedFoldersMap()[scopeKey];
+  if (!list || list.length === 0) return {};
+  const out: Record<string, true> = {};
+  for (const item of list) {
+    const norm = normalizeRelPath(item);
+    if (norm) out[norm] = true;
+  }
+  return out;
+}
+
+export function saveLibraryExpandedFolders(scopeKey: string, expanded: Record<string, true>): void {
+  const map = readExpandedFoldersMap();
+  const paths = Object.keys(expanded)
+    .filter((p) => expanded[p])
+    .map(normalizeRelPath)
+    .filter(Boolean)
+    .sort();
+  if (paths.length === 0) {
+    delete map[scopeKey];
+  } else {
+    map[scopeKey] = paths;
+  }
+  writeExpandedFoldersMap(map);
+}
+
+export function clearLibraryExpandedFolders(scopePrefix?: string): void {
+  if (!scopePrefix) {
+    writeExpandedFoldersMap({});
+    return;
+  }
+  const map = readExpandedFoldersMap();
+  let changed = false;
+  for (const key of Object.keys(map)) {
+    if (key === scopePrefix || key.startsWith(scopePrefix)) {
+      delete map[key];
+      changed = true;
+    }
+  }
+  if (changed) writeExpandedFoldersMap(map);
+}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../core/i18n';
-import type { BlueprintLibraryDriver } from '../core/library';
+import { type BlueprintLibraryDriver, countLibraryFiles } from '../core/library';
 import type {
   BlueprintCategory,
   BlueprintDocument,
@@ -19,6 +19,9 @@ interface BlueprintLibraryModalProps {
   driver: BlueprintLibraryDriver;
   fsSupported: boolean;
   tree: LibraryNode[];
+  expandedFolders: Record<string, true>;
+  onToggleFolderExpanded: (path: string) => void;
+  refreshing?: boolean;
   theme: CadThemeId;
   activeSourcePath: string | null;
   stampingPath: string | null;
@@ -53,14 +56,6 @@ function collectFilesInFolder(nodes: LibraryNode[], folderPath: string): Library
   return out;
 }
 
-function countFiles(nodes: LibraryNode[]): number {
-  let count = 0;
-  for (const n of nodes) {
-    count += n.kind === 'file' ? 1 : countFiles(n.children);
-  }
-  return count;
-}
-
 function collectFolders(nodes: LibraryNode[]): LibraryFolderEntry[] {
   return nodes.filter((n): n is LibraryFolderEntry => n.kind === 'folder');
 }
@@ -72,6 +67,9 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
   driver,
   fsSupported,
   tree,
+  expandedFolders,
+  onToggleFolderExpanded,
+  refreshing = false,
   theme,
   activeSourcePath,
   stampingPath,
@@ -115,7 +113,7 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
     }
   }, [open, mobile]);
 
-  const totalCount = useMemo(() => countFiles(tree), [tree]);
+  const totalCount = useMemo(() => countLibraryFiles(tree), [tree]);
 
   const visibleFiles = useMemo(() => {
     const base = collectFilesInFolder(tree, selectedFolder);
@@ -178,9 +176,11 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
   const renderFolderTree = (folders: LibraryFolderEntry[], depth: number): React.ReactNode =>
     folders.map((folder) => {
       const subFolders = collectFolders(folder.children);
+      const hasSubFolders = subFolders.length > 0;
+      const isExpanded = mobile || Boolean(expandedFolders[folder.path]);
       const isSelected = selectedFolder === folder.path;
       const isDrop = dropFolder === folder.path;
-      const count = countFiles(folder.children);
+      const count = countLibraryFiles(folder.children);
       return (
         <div key={`mfolder:${folder.path}`}>
           <div
@@ -199,6 +199,23 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
               setDragPath(null);
             }}
           >
+            {!mobile &&
+              (hasSubFolders ? (
+                <button
+                  type="button"
+                  className="bpm-folder-caret"
+                  aria-label={isExpanded ? t('折叠文件夹', 'Collapse folder') : t('展开文件夹', 'Expand folder')}
+                  aria-expanded={isExpanded}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFolderExpanded(folder.path);
+                  }}
+                >
+                  {isExpanded ? '▾' : '▸'}
+                </button>
+              ) : (
+                <span className="bpm-folder-caret spacer" aria-hidden="true" />
+              ))}
             <span className="bpm-folder-name" title={folder.path}>
               {folder.name}
             </span>
@@ -227,7 +244,7 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
               </button>
             </span>
           </div>
-          {subFolders.length > 0 && renderFolderTree(subFolders, depth + 1)}
+          {hasSubFolders && isExpanded && renderFolderTree(subFolders, depth + 1)}
         </div>
       );
     });
@@ -266,8 +283,14 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
             >
               {driver.mode === 'github-private' ? t('私有云 ✓', 'Cloud ✓') : t('私有云库', 'Private Cloud')}
             </button>
-            <button type="button" className="cad-btn" onClick={onRefresh}>
-              {t('刷新', 'Refresh')}
+            <button
+              type="button"
+              className="cad-btn"
+              disabled={refreshing}
+              aria-busy={refreshing || undefined}
+              onClick={onRefresh}
+            >
+              {refreshing ? t('刷新中...', 'Refreshing...') : t('刷新', 'Refresh')}
             </button>
             <span className="bpm-divider" />
             {mobile ? (

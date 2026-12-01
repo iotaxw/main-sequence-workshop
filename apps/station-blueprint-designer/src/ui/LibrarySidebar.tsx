@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useI18n } from '../core/i18n';
 import type { BlueprintCategory, LibraryFileEntry, LibraryFolderEntry, LibraryNode } from '../core/types';
 import { NewBlueprintMenu } from './NewBlueprintMenu';
@@ -10,6 +10,8 @@ interface LibrarySidebarProps {
   driverMode: 'fs-local' | 'virtual-idb' | 'github-private';
   rootLabel: string;
   tree: LibraryNode[];
+  expandedFolders: Record<string, true>;
+  onToggleFolderExpanded: (path: string) => void;
   activeSourcePath: string | null;
   stampingPath: string | null;
   onNewBlueprint: (category?: BlueprintCategory) => void;
@@ -24,6 +26,8 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   driverMode,
   rootLabel,
   tree,
+  expandedFolders,
+  onToggleFolderExpanded,
   activeSourcePath,
   stampingPath,
   onNewBlueprint,
@@ -31,7 +35,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   onOpenFromLibrary,
 }) => {
   const { t } = useI18n();
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   if (!open) {
     return (
@@ -54,26 +57,23 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
     );
   }
 
-  const toggleFolder = (path: string) => {
-    setCollapsed((prev) => ({ ...prev, [path]: !prev[path] }));
-  };
-
   const renderNode = (node: LibraryNode, depth: number): React.ReactNode => {
     if (node.kind === 'folder') {
       const folder = node as LibraryFolderEntry;
-      const isClosed = !!collapsed[folder.path];
+      const isExpanded = Boolean(expandedFolders[folder.path]);
       return (
         <div key={`dir:${folder.path}`} className="lib-folder-group">
           <div
             className="lib-slim-row lib-slim-folder"
             style={{ paddingLeft: 10 + depth * 13 }}
-            onClick={() => toggleFolder(folder.path)}
+            onClick={() => onToggleFolderExpanded(folder.path)}
             title={folder.path}
+            aria-expanded={isExpanded}
           >
-            <span className="lib-caret">{isClosed ? '▸' : '▾'}</span>
+            <span className="lib-caret">{isExpanded ? '▾' : '▸'}</span>
             <span className="lib-slim-name">{folder.name}</span>
           </div>
-          {!isClosed && folder.children.map((child) => renderNode(child, depth + 1))}
+          {isExpanded && folder.children.map((child) => renderNode(child, depth + 1))}
         </div>
       );
     }

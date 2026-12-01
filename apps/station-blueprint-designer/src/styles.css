@@ -1417,6 +1417,17 @@ textarea {
 }
 
 /* Toast (Global Top Layer — ALWAYS above Blueprint Library, Modals & Clean View) */
+@keyframes cad-toast-pop {
+  0% {
+    opacity: 0.92;
+    transform: translateX(-50%) translateY(-5px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
 .cad-toast {
   position: fixed;
   top: 56px;
@@ -1435,6 +1446,7 @@ textarea {
   backdrop-filter: blur(12px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
   transition: top 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cad-toast-pop 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cad-toast.clean-view {
@@ -2778,6 +2790,33 @@ textarea {
 .bpm-folder-row.drop-target {
   outline: 1px dashed var(--line-active);
   background: var(--bg-surface-hover);
+}
+
+.bpm-folder-caret {
+  width: 14px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.bpm-folder-caret:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-bright);
+}
+
+.bpm-folder-caret.spacer {
+  cursor: default;
+  pointer-events: none;
 }
 
 .bpm-folder-name {

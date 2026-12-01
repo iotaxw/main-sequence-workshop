@@ -85,12 +85,17 @@ import {
 } from './groups';
 import { computeShipStats } from './ship-stats';
 import {
+  clearLibraryExpandedFolders,
   clearSavedGitHubConfig,
   clearWorkspaceAutosave,
+  countLibraryFiles,
+  getLibraryScopeKey,
   GitHubPrivateRepoDriver,
+  loadLibraryExpandedFolders,
   loadSavedGitHubConfig,
   loadWorkspaceAutosave,
   saveGitHubConfig,
+  saveLibraryExpandedFolders,
   saveWorkspaceAutosave,
   VirtualFolderDriver,
 } from './library';
@@ -1561,6 +1566,63 @@ describe('VirtualFolderDriver copy-on-write overlay & 5 MB localStorage quota sa
         saveWorkspaceAutosave(tplDoc, '2x2A-标准起步模板.json', false);
         expect(totalChars()).toBeLessThan(1024);
       }
+    } finally {
+      (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+    }
+  });
+
+  it('defaults library folders to all-collapsed, persists per-scope expand state in localStorage, and clears private scopes cleanly', async () => {
+    const mem = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+      removeItem: (k: string) => {
+        mem.delete(k);
+      },
+      clear: () => mem.clear(),
+    };
+    const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    (globalThis as { localStorage?: unknown }).localStorage = mockStorage;
+    try {
+      const builtinScope = getLibraryScopeKey('virtual-idb', '本地蓝图库（内置）');
+      const cloudScope = getLibraryScopeKey('github-private', 'GitHub 私有库 · user/private-repo');
+
+      // Default state: all folders collapsed (empty expanded map)
+      expect(loadLibraryExpandedFolders(builtinScope)).toEqual({});
+      expect(loadLibraryExpandedFolders(cloudScope)).toEqual({});
+
+      // Expand folders independently per library scope
+      saveLibraryExpandedFolders(builtinScope, { '整站方案': true, '产线子蓝图/精炼': true });
+      saveLibraryExpandedFolders(cloudScope, { '星穹总线超市': true, '星穹总线超市/标准枢纽': true });
+
+      expect(loadLibraryExpandedFolders(builtinScope)).toEqual({
+        '整站方案': true,
+        '产线子蓝图/精炼': true,
+      });
+      expect(loadLibraryExpandedFolders(cloudScope)).toEqual({
+        '星穹总线超市': true,
+        '星穹总线超市/标准枢纽': true,
+      });
+
+      // Disconnecting GitHub private cloud clears private scopes without touching built-in layout
+      clearLibraryExpandedFolders('github-private:');
+      expect(loadLibraryExpandedFolders(cloudScope)).toEqual({});
+      expect(loadLibraryExpandedFolders(builtinScope)).toEqual({
+        '整站方案': true,
+        '产线子蓝图/精炼': true,
+      });
+
+      // Collapsing everything removes the empty storage entry
+      saveLibraryExpandedFolders(builtinScope, {});
+      expect(loadLibraryExpandedFolders(builtinScope)).toEqual({});
+      expect(mem.size).toBe(0);
+
+      // countLibraryFiles counts nested files accurately
+      const driver = new VirtualFolderDriver();
+      const tree = await driver.listTree();
+      expect(countLibraryFiles(tree)).toBeGreaterThanOrEqual(1);
     } finally {
       (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
     }

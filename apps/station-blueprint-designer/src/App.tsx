@@ -51,15 +51,20 @@ import {
 } from './core/geometry';
 import {
   BlueprintLibraryDriver,
+  clearLibraryExpandedFolders,
   clearSavedGitHubConfig,
   clearWorkspaceAutosave,
+  countLibraryFiles,
   FileSystemFolderDriver,
+  getLibraryScopeKey,
   GitHubPrivateRepoDriver,
+  loadLibraryExpandedFolders,
   loadSavedGitHubConfig,
   loadWorkspaceAutosave,
   normalizeRelPath,
   sanitizeFileName,
   saveGitHubConfig,
+  saveLibraryExpandedFolders,
   saveWorkspaceAutosave,
   VirtualFolderDriver,
 } from './core/library';
@@ -174,6 +179,35 @@ export const App: React.FC = () => {
     return savedGh ? new GitHubPrivateRepoDriver(savedGh) : new VirtualFolderDriver();
   });
   const [libraryTree, setLibraryTree] = useState<LibraryNode[]>([]);
+  const [libraryRefreshing, setLibraryRefreshing] = useState(false);
+  const libraryScopeKey = getLibraryScopeKey(driver.mode, driver.rootLabel);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, true>>(() =>
+    loadLibraryExpandedFolders(getLibraryScopeKey(driver.mode, driver.rootLabel))
+  );
+  const prevLibraryScopeRef = useRef(libraryScopeKey);
+  useEffect(() => {
+    if (prevLibraryScopeRef.current !== libraryScopeKey) {
+      prevLibraryScopeRef.current = libraryScopeKey;
+      setExpandedFolders(loadLibraryExpandedFolders(libraryScopeKey));
+    }
+  }, [libraryScopeKey]);
+  const toggleLibraryFolderExpanded = useCallback(
+    (path: string) => {
+      const norm = normalizeRelPath(path);
+      if (!norm) return;
+      setExpandedFolders((prev) => {
+        const next: Record<string, true> = { ...prev };
+        if (next[norm]) {
+          delete next[norm];
+        } else {
+          next[norm] = true;
+        }
+        saveLibraryExpandedFolders(libraryScopeKey, next);
+        return next;
+      });
+    },
+    [libraryScopeKey]
+  );
   const [ghModal, setGhModal] = useState<{
     repoSlug: string;
     branch: string;
@@ -252,7 +286,7 @@ export const App: React.FC = () => {
     lastCursorCell: [number, number];
   } | null>(null);
   const [forceReplaceHeld, setForceReplaceHeld] = useState(false);
-  const [toast, setToast] = useState<{ text: string; kind: 'info' | 'warn' | 'error' } | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string; kind: 'info' | 'warn' | 'error' } | null>(null);
 
   const hideHoverTip = useCallback(() => {
     const el = hoverTipRef.current;
@@ -489,6 +523,9 @@ export const App: React.FC = () => {
   const viewportRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   const sceneRef = useRef<CadSceneController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const toastIdRef = useRef(0);
+  const libraryRefreshReqRef = useRef(0);
+  const manualRefreshReqRef = useRef(0);
 
   const stateRef = useRef({
     doc,
@@ -678,7 +715,8 @@ export const App: React.FC = () => {
   const spaceHeldRef = useRef(false);
 
   const showToast = useCallback((text: string, kind: 'info' | 'warn' | 'error' = 'info') => {
-    setToast({ text, kind });
+    const id = ++toastIdRef.current;
+    setToast({ id, text, kind });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
@@ -711,14 +749,49 @@ export const App: React.FC = () => {
   const refreshLibrary = useCallback(
     async (targetDriver?: BlueprintLibraryDriver, notify = false) => {
       const drv = targetDriver ?? driver;
+      const reqId = ++libraryRefreshReqRef.current;
+      if (notify) {
+        manualRefreshReqRef.current = reqId;
+        setLibraryRefreshing(true);
+      }
       try {
         const nodes = await drv.listTree();
+        if (reqId !== libraryRefreshReqRef.current) return;
         setLibraryTree(nodes);
         if (notify) {
-          // Library tree already updates immediately; avoid noisy echo toast
+          const count = countLibraryFiles(nodes);
+          const isEn = stateRef.current.lang === 'en';
+          if (drv.mode === 'github-private') {
+            showToast(
+              isEn
+                ? `Private cloud refreshed (${count} blueprints)`
+                : `已刷新私有云蓝图库（共 ${count} 份蓝图）`
+            );
+          } else if (drv.mode === 'fs-local') {
+            showToast(
+              isEn
+                ? `Local folder refreshed (${count} blueprints)`
+                : `已刷新本地目录（共 ${count} 份蓝图）`
+            );
+          } else {
+            showToast(
+              isEn
+                ? `Library refreshed (${count} blueprints)`
+                : `已刷新蓝图库（共 ${count} 份蓝图）`
+            );
+          }
         }
       } catch (err) {
-        showToast(`读取目录失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        if (reqId !== libraryRefreshReqRef.current) return;
+        const detail = err instanceof Error ? err.message : String(err);
+        showToast(
+          stateRef.current.lang === 'en' ? `Failed to refresh library: ${detail}` : `读取目录失败：${detail}`,
+          'error'
+        );
+      } finally {
+        if (notify && reqId === manualRefreshReqRef.current) {
+          setLibraryRefreshing(false);
+        }
       }
     },
     [driver, showToast]
@@ -2899,6 +2972,7 @@ export const App: React.FC = () => {
   const handleDisconnectGitHubRepo = async () => {
     clearSavedGitHubConfig();
     clearWorkspaceAutosave();
+    clearLibraryExpandedFolders('github-private:');
     const fallback = new VirtualFolderDriver();
     const pubTemplate = DEFAULT_LIBRARY_PRESETS.find((p) => !p.isPrivate);
     const resetDoc = pubTemplate ? pubTemplate.doc : createStarterBlueprint();
@@ -3692,6 +3766,8 @@ export const App: React.FC = () => {
             driverMode={driver.mode}
             rootLabel={driver.rootLabel}
             tree={libraryTree}
+            expandedFolders={expandedFolders}
+            onToggleFolderExpanded={toggleLibraryFolderExpanded}
             activeSourcePath={activeSourcePath}
             stampingPath={stampingLibPath}
             onNewBlueprint={handleNewBlueprint}
@@ -3968,6 +4044,9 @@ export const App: React.FC = () => {
         driver={driver}
         fsSupported={FileSystemFolderDriver.isSupported()}
         tree={libraryTree}
+        expandedFolders={expandedFolders}
+        onToggleFolderExpanded={toggleLibraryFolderExpanded}
+        refreshing={libraryRefreshing}
         theme={theme}
         activeSourcePath={activeSourcePath}
         stampingPath={stampingLibPath}
@@ -4133,7 +4212,12 @@ export const App: React.FC = () => {
       )}
 
       {toast && (
-        <div className={`cad-toast ${toast.kind} ${cleanView ? 'clean-view' : ''}`} role="status" aria-live="polite">
+        <div
+          key={toast.id}
+          className={`cad-toast ${toast.kind} ${cleanView ? 'clean-view' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
           {toast.text}
         </div>
       )}
