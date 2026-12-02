@@ -3746,6 +3746,9 @@
       "shortCode": "TO",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 0
     },
@@ -3768,6 +3771,9 @@
       "shortCode": "NO",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 2
     },
@@ -3790,6 +3796,9 @@
       "shortCode": "CO",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 4
     },
@@ -3812,6 +3821,9 @@
       "shortCode": "IO",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 6
     },
@@ -3823,6 +3835,9 @@
       "shortCode": "WI",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 7
     },
@@ -3834,6 +3849,9 @@
       "shortCode": "SI",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 8
     },
@@ -3845,6 +3863,9 @@
       "shortCode": "GR2",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 9
     },
@@ -3856,6 +3877,9 @@
       "shortCode": "LO",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 10
     },
@@ -3867,6 +3891,9 @@
       "shortCode": "SM",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 11
     },
@@ -3878,6 +3905,9 @@
       "shortCode": "NG",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "tags": [
+        "ore"
+      ],
       "availability": "reachable",
       "nativeOrder": 12
     },
@@ -3955,6 +3985,9 @@
       "shortCode": "DF",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "tags": [
+        "warpfuel"
+      ],
       "availability": "reachable",
       "nativeOrder": 19
     },
@@ -3966,6 +3999,9 @@
       "shortCode": "WF",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "tags": [
+        "warpfuel"
+      ],
       "availability": "reachable",
       "nativeOrder": 20
     },

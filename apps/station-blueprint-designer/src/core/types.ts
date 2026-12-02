@@ -168,6 +168,7 @@ export interface CatalogItemDef {
   shortCode?: string;
   category?: string;
   registryCategory?: string | null;
+  tags?: string[];
   availability?: RecipeAvailability;
   nativeOrder?: number | null;
 }

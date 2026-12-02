@@ -18,6 +18,7 @@ import {
 } from './belt-router';
 import {
   CATALOG,
+  MINEABLE_CATALOG_ITEMS,
   RAW_CATALOG_ITEMS,
   SHIP_MODULES,
   canModuleRotate,
@@ -3334,9 +3335,22 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
       }
     }
 
-    // 2. RAW_CATALOG_ITEMS contains ONLY raw mineable resources & icon URLs respect the 90-PNG boundary
+    // 2. MINEABLE_CATALOG_ITEMS matches WBP_MiningDroneBay native Tag=="ore" filter (exact 10 items, excluding enriched ores & protomatter)
+    expect(MINEABLE_CATALOG_ITEMS.map((it) => it.id)).toEqual([
+      'ITEM_TitaniumOre',
+      'ITEM_NickelOre',
+      'ITEM_CobaltOre',
+      'ITEM_IridiumOre',
+      'ITEM_WaterIce',
+      'ITEM_Silica',
+      'ITEM_Graphite',
+      'ITEM_Lonsdaleite',
+      'ITEM_StrangeMatterCrystal',
+      'ITEM_NitrogenGas',
+    ]);
+    expect(MINEABLE_CATALOG_ITEMS.some((it) => it.id === 'ITEM_EnrichedTitaniumOre')).toBe(false);
+    expect(MINEABLE_CATALOG_ITEMS.some((it) => it.id === 'ITEM_Protomatter')).toBe(false);
     expect(RAW_CATALOG_ITEMS.length).toBe(14);
-    expect(RAW_CATALOG_ITEMS.every((it) => it.category === 'raw')).toBe(true);
     expect(getItemIconUrl('ITEM_TitaniumOre')).toBe('./icons/ITEM_TitaniumOre.png');
     expect(getItemIconUrl('ITEM_RelicCore')).toBeNull();
 

@@ -129,6 +129,7 @@ export interface CatalogItemEntry {
   shortCode?: string;
   availability?: 'reachable' | 'unreachable-ea';
   category?: string;
+  tags?: string[];
   nativeOrder?: number;
 }
 
@@ -168,6 +169,7 @@ export const CATALOG_ITEMS: CatalogItemEntry[] =
           shortCode: it.shortCode,
           availability: it.availability,
           category: it.category,
+          tags: it.tags,
           nativeOrder: it.nativeOrder,
         }))
         .sort((a, b) => (a.nativeOrder ?? 9999) - (b.nativeOrder ?? 9999) || a.nameZh.localeCompare(b.nameZh, 'zh-Hans'))
@@ -175,7 +177,12 @@ export const CATALOG_ITEMS: CatalogItemEntry[] =
         .map(([id, nameZh]) => ({ id, nameZh, nameEn: itemNameEnMap.get(id) ?? humanizeGameId(id) }))
         .sort((a, b) => a.nameZh.localeCompare(b.nameZh, 'zh-Hans'));
 
-/** Raw mineable resources (`category === 'raw'`) for Mining Drone Bay target selection. */
+/** Native Mining Drone Bay targets (`WBP_MiningDroneBay` filters `ITEM_*` strictly by `Tag == "ore"`). */
+export const MINEABLE_CATALOG_ITEMS: CatalogItemEntry[] = CATALOG_ITEMS.filter((it) =>
+  it.tags?.includes('ore')
+);
+
+/** Raw resources (`category === 'raw'`) including enriched ores & protomatter. */
 export const RAW_CATALOG_ITEMS: CatalogItemEntry[] = CATALOG_ITEMS.filter((it) => it.category === 'raw');
 
 /** Reachable in-game items (excludes EA unreachable items unless already present on an imported save). */

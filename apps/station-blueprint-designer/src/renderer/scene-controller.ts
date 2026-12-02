@@ -91,12 +91,6 @@ const SHARED_LABEL_PLANE_GEO = (() => {
   return geo;
 })();
 
-const SHARED_ICON_BADGE_GEO = (() => {
-  const geo = new THREE.PlaneGeometry(1, 1);
-  geo.rotateX(-Math.PI / 2);
-  return geo;
-})();
-
 function packMachineBucketKey(floor: number, chunkKey: number): string {
   return `${floor}|${chunkKey}`;
 }
@@ -106,6 +100,13 @@ const iconBadgeTextureCache = new Map<string, THREE.CanvasTexture>();
 const loadedIconImages = new Map<string, HTMLImageElement>();
 const pendingIconCallbacks = new Map<string, Array<(img: HTMLImageElement) => void>>();
 
+/**
+ * Dyson Sphere Program (DSP)-inspired high-DPI centered circular icon badge (256x256):
+ * - Soft translucent radial backing + crisp hairline ring keeps dark metallic icons razor-sharp
+ *   over CAD wireframes without heavy boxy clutter.
+ * - Rendered on an always-camera-facing THREE.Sprite (depthTest: false, renderOrder: 25) so
+ *   machine roof geometry never slices through the icon and oblique views never cause foreshortening blur.
+ */
 function drawIconBadgeCanvas(
   canvas: HTMLCanvasElement,
   itemId: string,
@@ -114,43 +115,53 @@ function drawIconBadgeCanvas(
 ): void {
   const ctx = canvas.getContext('2d')!;
   const s = canvas.width;
+  const c = s / 2;
   ctx.clearRect(0, 0, s, s);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
-  // Restrained architectural squircle plate (harmonizes with both dark & light CAD themes)
-  const pad = 10;
-  const r = 34;
-  const x0 = pad;
-  const y0 = pad;
-  const w = s - pad * 2;
-  const h = s - pad * 2;
+  const r = s * 0.445;
+
+  // Soft translucent circular radial backing (DSP-style floating hologram disc)
+  const grad = ctx.createRadialGradient(c, c, r * 0.12, c, c, r);
+  if (palette.isLight) {
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
+    grad.addColorStop(0.78, 'rgba(246, 250, 255, 0.88)');
+    grad.addColorStop(1, 'rgba(232, 240, 250, 0.78)');
+  } else {
+    grad.addColorStop(0, 'rgba(13, 21, 34, 0.88)');
+    grad.addColorStop(0.78, 'rgba(9, 15, 25, 0.80)');
+    grad.addColorStop(1, 'rgba(7, 12, 20, 0.62)');
+  }
   ctx.beginPath();
-  ctx.moveTo(x0 + r, y0);
-  ctx.lineTo(x0 + w - r, y0);
-  ctx.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
-  ctx.lineTo(x0 + w, y0 + h - r);
-  ctx.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
-  ctx.lineTo(x0 + r, y0 + h);
-  ctx.quadraticCurveTo(x0, y0 + h, x0, y0 + h - r);
-  ctx.lineTo(x0, y0 + r);
-  ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
-  ctx.closePath();
-
-  ctx.fillStyle = palette.isLight ? 'rgba(250, 252, 255, 0.92)' : 'rgba(10, 15, 24, 0.86)';
+  ctx.arc(c, c, r, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
   ctx.fill();
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = palette.isLight ? 'rgba(84, 102, 126, 0.55)' : 'rgba(118, 146, 178, 0.52)';
+
+  // Crisp delicate outer hairline ring
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = palette.isLight ? 'rgba(66, 88, 118, 0.56)' : 'rgba(168, 204, 240, 0.58)';
   ctx.stroke();
 
   if (img && img.complete && img.naturalWidth > 0) {
-    const imgPad = 24;
-    ctx.drawImage(img, imgPad, imgPad, s - imgPad * 2, s - imgPad * 2);
+    const imgPad = Math.round(s * 0.135);
+    const drawSize = s - imgPad * 2;
+    ctx.save();
+    ctx.filter = palette.isLight ? 'contrast(1.06)' : 'brightness(1.13) contrast(1.12)';
+    ctx.shadowColor = palette.isLight ? 'rgba(15, 25, 42, 0.18)' : 'rgba(0, 0, 0, 0.65)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 2;
+    ctx.drawImage(img, imgPad, imgPad, drawSize, drawSize);
+    ctx.restore();
   } else {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = palette.labelTitleHex;
-    ctx.font = '600 54px "JetBrains Mono", Consolas, sans-serif';
-    ctx.fillText(getItemShortCode(itemId).slice(0, 3), s / 2, s / 2 + 2, s - 40);
+    ctx.font = '600 72px "JetBrains Mono", Consolas, sans-serif';
+    ctx.fillText(getItemShortCode(itemId).slice(0, 3), c, c + 3, s * 0.68);
   }
+  ctx.restore();
 }
 
 function getIconBadgeTexture(
@@ -158,19 +169,19 @@ function getIconBadgeTexture(
   palette: CadThemePalette,
   maxAniso = 8
 ): THREE.CanvasTexture {
-  const key = `${palette.id}||icon||${itemId}`;
+  const key = `${palette.id}||icon-dsp||${itemId}`;
   const cached = iconBadgeTextureCache.get(key);
   if (cached) return cached;
 
   const canvas = document.createElement('canvas');
-  canvas.width = 192;
-  canvas.height = 192;
+  canvas.width = 256;
+  canvas.height = 256;
 
   const existingImg = loadedIconImages.get(itemId) ?? null;
   drawIconBadgeCanvas(canvas, itemId, palette, existingImg);
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = Math.min(8, Math.max(4, maxAniso));
+  tex.anisotropy = Math.min(16, Math.max(4, maxAniso));
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -431,7 +442,8 @@ interface ManagedMaterialEntry {
 }
 
 interface LabelEntry {
-  mesh: THREE.Mesh;
+  obj: THREE.Mesh | THREE.Sprite;
+  isBillboard: boolean;
   roofHeight: number;
   baseOffsetY: number;
   alphaScale: number;
@@ -728,23 +740,41 @@ class FloorRenderBucket {
     alphaScale: number
   ): void {
     const isIcon = kind === 'stationIcon' || kind === 'buildingIcon';
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex,
-      transparent: true,
-      opacity: alphaScale,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(isIcon ? SHARED_ICON_BADGE_GEO : SHARED_LABEL_PLANE_GEO, mat);
-    mesh.scale.set(width, 1, width);
-    mesh.position.set(cx, baseOffsetY + roofHeight, cz);
-    if (kind === 'stationNote') this.stationNotes.add(mesh);
-    else if (kind === 'stationIcon') this.stationIcons.add(mesh);
-    else if (kind === 'buildingIcon') this.buildingIcons.add(mesh);
-    else this.buildingNotes.add(mesh);
-    this.labelEntries.push({ mesh, roofHeight, baseOffsetY, alphaScale });
+    let obj: THREE.Mesh | THREE.Sprite;
+    if (isIcon) {
+      // DSP-style always-camera-facing centered sprite rendered cleanly above building wireframes
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        opacity: alphaScale,
+        depthTest: false,
+        depthWrite: false,
+        sizeAttenuation: true,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(width, width, 1);
+      sprite.position.set(cx, baseOffsetY + roofHeight, cz);
+      sprite.renderOrder = 25;
+      obj = sprite;
+    } else {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: alphaScale,
+        depthTest: false,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(SHARED_LABEL_PLANE_GEO, mat);
+      mesh.scale.set(width, 1, width);
+      mesh.position.set(cx, baseOffsetY + roofHeight, cz);
+      mesh.renderOrder = 24;
+      obj = mesh;
+    }
+    if (kind === 'stationNote') this.stationNotes.add(obj);
+    else if (kind === 'stationIcon') this.stationIcons.add(obj);
+    else if (kind === 'buildingIcon') this.buildingIcons.add(obj);
+    else this.buildingNotes.add(obj);
+    this.labelEntries.push({ obj, isBillboard: isIcon, roofHeight, baseOffsetY, alphaScale });
     const hw = width * 0.5;
     this.expandBounds(cx - hw, baseOffsetY + roofHeight, cz - hw * (isIcon ? 1 : 0.375));
     this.expandBounds(cx + hw, baseOffsetY + roofHeight, cz + hw * (isIcon ? 1 : 0.375));
@@ -905,7 +935,7 @@ class FloorRenderBucket {
       if (opChanged) {
         for (let i = 0; i < this.labelEntries.length; i++) {
           const lbl = this.labelEntries[i];
-          (lbl.mesh.material as THREE.MeshBasicMaterial).opacity = opacity * lbl.alphaScale;
+          (lbl.obj.material as THREE.Material).opacity = opacity * lbl.alphaScale;
         }
       }
       this.appliedOpacity = opacity;
@@ -918,17 +948,20 @@ class FloorRenderBucket {
       this.extrudedAlways.scale.y = yScale;
       for (let i = 0; i < this.labelEntries.length; i++) {
         const lbl = this.labelEntries[i];
-        lbl.mesh.position.y = lbl.baseOffsetY + lbl.roofHeight * yScale;
+        lbl.obj.position.y = lbl.baseOffsetY + lbl.roofHeight * yScale;
       }
     }
 
     if (
-      (showStNotes || showStIcons || showBldIcons || showBldNotes) &&
+      (showStNotes || showBldNotes) &&
       (Number.isNaN(this.appliedLabelYaw) || Math.abs(cameraYaw - this.appliedLabelYaw) > 1e-3)
     ) {
       this.appliedLabelYaw = cameraYaw;
       for (let i = 0; i < this.labelEntries.length; i++) {
-        this.labelEntries[i].mesh.rotation.y = cameraYaw;
+        const lbl = this.labelEntries[i];
+        if (!lbl.isBillboard) {
+          lbl.obj.rotation.y = cameraYaw;
+        }
       }
     }
   }
@@ -936,9 +969,11 @@ class FloorRenderBucket {
   dispose(): void {
     this.isDisposed = true;
     this.root.traverse((obj) => {
-      const geo = (obj as THREE.Mesh).geometry;
-      if (geo && geo !== SHARED_LABEL_PLANE_GEO && geo !== SHARED_ICON_BADGE_GEO) {
-        geo.dispose();
+      if (!(obj as THREE.Sprite).isSprite) {
+        const geo = (obj as THREE.Mesh).geometry;
+        if (geo && geo !== SHARED_LABEL_PLANE_GEO) {
+          geo.dispose();
+        }
       }
       const mat = (obj as THREE.Mesh).material;
       if (Array.isArray(mat)) {
@@ -1841,13 +1876,14 @@ export class CadSceneController {
           const [cx, cz] = getBuildingCenterM(b, def);
           const iconTex = getIconBadgeTexture(badgeItemId, palette, this.maxAniso);
           this.queueTextureWarmup(iconTex);
-          const badgeSize = THREE.MathUtils.clamp(minSpan * 0.44, 1.05, 2.5);
-          bucket.addLabel('buildingIcon', iconTex, badgeSize, cx, cz, 0.11, roofHeight, 0.96);
+          // DSP-style centered billboard icon: crisp, well-proportioned to machine footprint, centered vertically at core height
+          const badgeSize = THREE.MathUtils.clamp(minSpan * 0.54, 1.4, 3.05);
+          bucket.addLabel('buildingIcon', iconTex, badgeSize, cx, cz, 0.22, roofHeight * 0.62, 0.98);
           if (userNote) {
             const noteTex = getLabelTexture(userNote, null, palette, this.maxAniso);
             this.queueTextureWarmup(noteTex);
             const noteW = Math.min(w - 0.35, 3.6);
-            bucket.addLabel('buildingNote', noteTex, noteW, cx, cz + badgeSize * 0.72, 0.12, roofHeight, 0.9);
+            bucket.addLabel('buildingNote', noteTex, noteW, cx, cz + badgeSize * 0.66, 0.14, roofHeight, 0.9);
           }
         } else if (userNote && (minSpan >= 2 || def.kind === 'sign')) {
           const [cx, cz] = getBuildingCenterM(b, def);
@@ -2143,8 +2179,8 @@ export class CadSceneController {
     if (modIconItemId) {
       const iconTex = getIconBadgeTexture(modIconItemId, palette, this.maxAniso);
       this.queueTextureWarmup(iconTex);
-      const badgeSize = Math.min(wM * 0.28, 5.2);
-      bucket.addLabel('stationIcon', iconTex, badgeSize, anchorX, anchorZ, 0.12, labelRoofHeight, 0.95);
+      const badgeSize = THREE.MathUtils.clamp(wM * 0.25, 3.6, 5.4);
+      bucket.addLabel('stationIcon', iconTex, badgeSize, anchorX, anchorZ, 0.3, labelRoofHeight * 0.68, 0.98);
     }
 
     const explicitNote = mod.dockName?.trim() || mod.label?.trim() || null;

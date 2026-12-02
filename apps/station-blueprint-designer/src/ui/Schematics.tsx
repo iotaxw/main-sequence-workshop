@@ -388,21 +388,23 @@ export const EntityGlyph: React.FC<{ id: string; size?: number; rotation?: Rotat
       );
     }
     if (id === 'BPO_Dock_2') {
-      // Verified Industrial Dock 3x2: west indoor bay + chamfered shoulder wings + central stepped freighter docking tube
+      // Verified Industrial Dock 3x2: unified chamfered wide body + single sleek long docking boom
       return (
         <>
-          <polygon points="3.5,4.5 10.5,4.5 12.5,7 12.5,17 10.5,19.5 3.5,19.5" {...s} />
-          <rect x="12.5" y="9.5" width="8" height="5" rx="0.8" {...s} />
-          <line x1="8" y1="5" x2="8" y2="19" {...dim} />
+          <polygon points="3,5 9.5,5 12,7.5 12,16.5 9.5,19 3,19" {...s} />
+          <rect x="12" y="10" width="9" height="4" rx="0.7" {...s} />
+          <line x1="8" y1="5.5" x2="8" y2="18.5" {...dim} />
+          <line x1="12" y1="12" x2="20" y2="12" {...dim} />
         </>
       );
     }
     if (id === 'BPO_ScannerModule') {
       return (
         <>
-          <circle cx="12" cy="12" r="7.5" {...dim} />
-          <path d="M7.5,14.5 A6,6 0 0,1 16.5,9.5" {...s} />
-          <circle cx="12" cy="12" r="1.5" {...s} />
+          <rect x="3.5" y="9.2" width="3.8" height="5.6" rx="0.7" {...dim} />
+          <circle cx="13" cy="12" r="6.8" {...dim} />
+          <path d="M9.5,14.5 A4.5,4.5 0 0,1 16.5,9.5" {...s} />
+          <circle cx="13" cy="12" r="1.4" {...s} />
         </>
       );
     }
@@ -410,25 +412,32 @@ export const EntityGlyph: React.FC<{ id: string; size?: number; rotation?: Rotat
       const mk2 = id.endsWith('_2');
       return (
         <>
-          <rect x="4" y="4.5" width="16" height="15" rx="2" {...s} />
-          <rect x="7.5" y="8" width="9" height="8" rx="1" {...dim} />
+          <polygon points="3.5,6 15,6 20,9.2 20,14.8 15,18 3.5,18" {...s} />
           {mk2 ? (
             <>
-              <line x1="12" y1="8" x2="12" y2="16" {...s} />
-              <line x1="7.5" y1="12" x2="16.5" y2="12" {...s} />
+              <rect x="7" y="7.4" width="3.2" height="2.4" rx="0.5" {...dim} />
+              <rect x="11.6" y="7.4" width="3.2" height="2.4" rx="0.5" {...dim} />
+              <rect x="7" y="14.2" width="3.2" height="2.4" rx="0.5" {...dim} />
+              <rect x="11.6" y="14.2" width="3.2" height="2.4" rx="0.5" {...dim} />
             </>
           ) : (
-            <line x1="12" y1="8.5" x2="12" y2="15.5" {...s} />
+            <>
+              <rect x="9.5" y="7.4" width="3.6" height="2.4" rx="0.5" {...dim} />
+              <rect x="9.5" y="14.2" width="3.6" height="2.4" rx="0.5" {...dim} />
+            </>
           )}
         </>
       );
     }
     if (id === 'BPO_DeepSpaceObservatory') {
+      // Verified sideways-facing 24m parabolic radio telescope dish mounted on -X wall
       return (
         <>
-          <circle cx="12" cy="12" r="7.6" {...s} />
-          <line x1="12" y1="4.4" x2="12" y2="19.6" {...dim} />
-          <circle cx="12" cy="12" r="3" {...dim} />
+          <rect x="3.5" y="4.5" width="4.5" height="15" rx="0.8" {...dim} />
+          <path d="M13.5,4.8 Q9.5,12 13.5,19.2" {...s} />
+          <ellipse cx="14" cy="12" rx="2.4" ry="7.2" {...s} />
+          <line x1="11.6" y1="12" x2="20.5" y2="12" {...s} />
+          <circle cx="20.5" cy="12" r="1.1" {...s} />
         </>
       );
     }

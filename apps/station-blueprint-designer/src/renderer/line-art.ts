@@ -287,6 +287,98 @@ function addVerticalSailBlade(
 }
 
 /**
+ * Adds a vertical hexagonal/tapered diamond photovoltaic sail petal along X (authentic SM2_SolarPanels_03 Mk.3 blade).
+ */
+function addHexagonalSailBlade(
+  target: THREE.Group,
+  cx: number,
+  halfW: number,
+  cz: number,
+  halfZ: number,
+  y0: number,
+  y1: number,
+  fillMat: THREE.Material,
+  primaryPts: number[],
+  detailPts: number[]
+): void {
+  const h = y1 - y0;
+  const tipW = halfW * 0.42;
+  const yLoMid = y0 + h * 0.22;
+  const yHiMid = y1 - h * 0.22;
+  const profile: Array<[number, number]> = [
+    [cx - tipW, y0],
+    [cx + tipW, y0],
+    [cx + halfW, yLoMid],
+    [cx + halfW, yHiMid],
+    [cx + tipW, y1],
+    [cx - tipW, y1],
+    [cx - halfW, yHiMid],
+    [cx - halfW, yLoMid],
+  ];
+
+  // Extrude 2D XY diamond-hex profile along Z (depth = 2 * halfZ)
+  const shape = new THREE.Shape();
+  shape.moveTo(profile[0][0], profile[0][1]);
+  for (let i = 1; i < profile.length; i++) {
+    shape.lineTo(profile[i][0], profile[i][1]);
+  }
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: halfZ * 2, bevelEnabled: false, curveSegments: 1 });
+  geo.translate(0, 0, cz - halfZ);
+  target.add(new THREE.Mesh(geo, fillMat));
+
+  // Primary silhouette outline on both -Z and +Z faces + spine rib
+  for (const sz of [-1, 1]) {
+    const zf = cz + sz * (halfZ + 0.015);
+    for (let i = 0; i < profile.length; i++) {
+      const a = profile[i];
+      const b = profile[(i + 1) % profile.length];
+      pushSeg(primaryPts, a[0], zf, b[0], zf, a[1], b[1]);
+    }
+    // Internal diamond structural ribs
+    pushSeg(detailPts, cx, zf, cx, zf, y0, y1);
+    pushSeg(detailPts, cx - halfW, zf, cx + halfW, zf, yLoMid, yLoMid);
+    pushSeg(detailPts, cx - halfW, zf, cx + halfW, zf, yHiMid, yHiMid);
+  }
+}
+
+/**
+ * Adds a custom 2D XZ polygon prism extruded vertically from y0 to y1 with crisp edges.
+ */
+function addCustomPolygonPrism(
+  target: THREE.Group,
+  loop: Array<[number, number]>,
+  y0: number,
+  y1: number,
+  fillMat: THREE.Material,
+  primaryPts: number[],
+  detailPts: number[],
+  opts: { omitBottom?: boolean; verticalToPrimary?: boolean } = {}
+): void {
+  const shape = new THREE.Shape();
+  shape.moveTo(loop[0][0], -loop[0][1]);
+  for (let i = 1; i < loop.length; i++) {
+    shape.lineTo(loop[i][0], -loop[i][1]);
+  }
+  shape.closePath();
+  const h = Math.max(0.01, y1 - y0);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 1 });
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, fillMat);
+  mesh.position.y = y0;
+  target.add(mesh);
+
+  pushLoop(primaryPts, loop, y1 + 0.004);
+  if (!opts.omitBottom) {
+    pushLoop(detailPts, loop, y0 + 0.002);
+  }
+  const ribTarget = opts.verticalToPrimary ? primaryPts : detailPts;
+  for (const [x, z] of loop) {
+    pushSeg(ribTarget, x, z, x, z, y0, y1);
+  }
+}
+
+/**
  * Adds a true-to-game 16x16m station hull armour cap:
  * - BPO_StationArmour_01 (top/roof, Z in [0, +4m]): raised chamfered convex armored roof plate with structural corner ribs & central boss.
  * - BPO_StationArmour_01B (bottom/belly vertical flip, Z in [-4m, 0]): inverted recessed belly plate with internal X-truss keel ribs.
@@ -1122,27 +1214,32 @@ export function buildMachineLineArt(
     default: {
       if (def.kind === 'research') {
         if (def.id === 'DAT_QuantumSciLab') {
-          // Binary real height 5.39m (9x9) -> 4.65m tallest interior building!
-          roofHeight = 4.65;
-          addChamferPrism(extrudeGroup, hw, hd, 0, 1.15, 0.62, fillBase, primaryPts, detailPts);
-          addPolyDrum(extrudeGroup, minH * 0.74, minH * 0.66, 24, 1.15, 2.95, 0, fillUpper, primaryPts, detailPts, {
+          // Authentic SM_QuantumSciLab: 9x9 horizontal tokamak torus ring + rear vertical cryo gantry arch
+          roofHeight = 4.35;
+          addChamferPrism(extrudeGroup, hw, hd, 0, 0.72, 0.62, fillBase, primaryPts, detailPts);
+          // Toroidal containment ring (outer drum + raised inner hub + 8 radial toroidal coil bands)
+          const rOuter = minH * 0.78;
+          const rInner = minH * 0.42;
+          const yBot = 0.72;
+          const yTop = 2.48;
+          addPolyDrum(extrudeGroup, rOuter, rOuter, 16, yBot, yTop, 0, fillUpper, primaryPts, detailPts, {
             ribCount: 8,
           });
-          addPolyDrum(extrudeGroup, minH * 0.34, minH * 0.24, 12, 2.95, roofHeight, 0, fillBase, primaryPts, detailPts, {
-            ribCount: 6,
-          });
-          for (let i = 0; i < 4; i++) {
-            const a = Math.PI / 4 + (i * Math.PI) / 2;
-            pushSeg(
-              primaryPts,
-              Math.cos(a) * minH * 0.72,
-              Math.sin(a) * minH * 0.72,
-              Math.cos(a) * minH * 0.32,
-              Math.sin(a) * minH * 0.32,
-              1.15,
-              4.15
-            );
+          // Inner recessed plasma core bore outline on top
+          pushPolygon(primaryPts, rInner, 16, yTop + 0.01, 0, 0, 0);
+          pushPolygon(detailPts, (rOuter + rInner) * 0.5, 16, yTop + 0.01, 0, 0, 0);
+          // 8 toroidal magnetic coil ribs wrapping over the torus
+          for (let i = 0; i < 8; i++) {
+            const a = (i * Math.PI) / 4;
+            const ca = Math.cos(a);
+            const sa = Math.sin(a);
+            pushSeg(primaryPts, ca * rInner, sa * rInner, ca * rOuter, sa * rOuter, yTop + 0.015, yTop + 0.015);
+            pushSeg(detailPts, ca * rOuter, sa * rOuter, ca * rOuter, sa * rOuter, yBot, yTop);
           }
+          // Rear angled cryo-feed gantry pylon rising above one side of the torus
+          addRectBlock(extrudeGroup, -hw * 0.58, 0, 0.52, hd * 0.48, yBot, roofHeight, fillBase, primaryPts, detailPts, true);
+          pushSeg(primaryPts, -hw * 0.58, -hd * 0.36, -rInner * 0.85, -hd * 0.2, roofHeight, yTop);
+          pushSeg(primaryPts, -hw * 0.58, hd * 0.36, -rInner * 0.85, hd * 0.2, roofHeight, yTop);
         } else if (def.id === 'DAT_AstroSciLab') {
           // Binary real height 1.48m (5x5) -> 1.38m sleek LOW wide celestial orrery table!
           roofHeight = 1.38;
@@ -1345,7 +1442,6 @@ export function buildStationModuleArt(
 
   const primaryPts: number[] = [];
   const detailPts: number[] = [];
-  const glassPts: number[] = [];
   let roofHeight = 3.2;
 
   let accentColor = palette.linePrimary;
@@ -1420,100 +1516,143 @@ export function buildStationModuleArt(
     }
 
     case 'BPO_CommandModule': {
-      // Verified Build 26885430 SM2_CommandModule_Ext + Glass: circular panoramic bridge rotunda
-      // (radius 5.9m centered at (0,0), Z in [-2.65..+5.1], twin dorsal comms spires up to +8.3m) + west neck (-8..-4.8)
+      // Verified Build 26885430 SM2_CommandModule_Ext: sleek circular panoramic bridge rotunda
+      // Unified single-accent dual-ink palette (NO foreign cyan glass color mixing!)
       roofHeight = 8.4;
-      addWestNeck(3.2, 3.25, 3.2);
-      // Tapered underside keel dome (-2.6.. -0.5)
-      addPolyDrum(extrudeGroup, 3.2, 5.55, 16, -2.6, -0.5, 0, fillBase, primaryPts, detailPts, {
+      addWestNeck(3.2, 3.25, 3.1);
+      // Tapered underside keel dome (-2.5..-0.45)
+      addPolyDrum(extrudeGroup, 3.2, 5.55, 16, -2.5, -0.45, 0, fillBase, primaryPts, detailPts, {
         cx: 0.2,
         ribCount: 8,
       });
-      // Lower armored hull ring (-0.5..+0.75)
-      addPolyDrum(extrudeGroup, 5.85, 5.85, 20, -0.5, 0.75, 0, fillBase, primaryPts, detailPts, {
+      // Lower armored hull ring (-0.45..+0.8)
+      addPolyDrum(extrudeGroup, 5.85, 5.85, 20, -0.45, 0.8, 0, fillBase, primaryPts, detailPts, {
         cx: 0.2,
         ribCount: 10,
       });
-      // 360-degree panoramic command glass drum (+0.75..+3.35)
-      addPolyDrum(extrudeGroup, 5.75, 5.75, 20, 0.75, 3.35, 0, fillUpper, glassPts, glassPts, {
+      // 360-degree recessed dark panoramic bridge window band (+0.8..+3.3) with crisp detail mullions
+      addPolyDrum(extrudeGroup, 5.72, 5.72, 20, 0.8, 3.3, 0, fillUpper, detailPts, detailPts, {
         cx: 0.2,
         ribCount: 10,
       });
-      // Sculpted domed dorsal bridge roof (+3.35..+4.95)
-      addPolyDrum(extrudeGroup, 5.75, 4.15, 20, 3.35, 4.95, 0, fillBase, primaryPts, detailPts, {
+      // Sculpted domed dorsal bridge roof (+3.3..+4.85)
+      addPolyDrum(extrudeGroup, 5.85, 4.2, 20, 3.3, 4.85, 0, fillBase, primaryPts, detailPts, {
         cx: 0.2,
         ribCount: 10,
       });
-      // Central sensor dome + interior holotable crown ring (+4.95..+5.75)
-      addPolyDrum(extrudeGroup, 1.45, 1.05, 12, 4.95, 5.75, 0, fillUpper, primaryPts, detailPts, {
+      // Central upper sensor platform & holotable crown (+4.85..+5.55)
+      addPolyDrum(extrudeGroup, 2.35, 1.95, 16, 4.85, 5.55, 0, fillUpper, primaryPts, detailPts, {
         cx: 0.2,
-        ribCount: 6,
+        ribCount: 8,
       });
-      // Twin slender orbital comms antennae spires on top of the command rotunda
-      pushSeg(primaryPts, -0.65, -0.65, -0.65, -0.65, 5.2, roofHeight);
-      pushSeg(primaryPts, -0.25, 0.7, -0.25, 0.7, 5.2, roofHeight - 0.9);
+      // Left miniature dorsal comms dish & right tall vertical orbital antenna mast (exact BPO_CommandModule.png layout)
+      addPolyDrum(extrudeGroup, 0.28, 0.72, 8, 5.55, 6.45, 0, fillBase, primaryPts, detailPts, {
+        cx: -0.55,
+        cz: -0.95,
+        ribCount: 4,
+      });
+      pushSeg(primaryPts, -0.25, 0.95, -0.25, 0.95, 5.55, roofHeight);
+      pushSeg(detailPts, 0.15, 0.95, 0.15, 0.95, 5.55, roofHeight - 1.1);
       break;
     }
 
     case 'BPO_ScannerModule': {
-      // Shares 14.09x12.18m command-chassis base with underside keel + dorsal parabolic deep-space radar array for unmistakable CAD separation
-      roofHeight = 10.8;
-      addWestNeck(2.2, 3.4, 2.6);
-      addChamferPrism(extrudeGroup, 5.0, 4.4, -2.2, 0, 1.4, fillBase, primaryPts, detailPts, { cx: -1.3 });
-      addChamferPrism(extrudeGroup, 6.1, 5.3, 0, 3.6, 1.8, fillBase, primaryPts, detailPts, { cx: -1.0 });
-      addChamferPrism(extrudeGroup, 4.5, 4.8, 3.6, 5.8, 1.5, fillUpper, primaryPts, detailPts, { cx: 0.2 });
-      // Raised rotary sensor pedestal + large parabolic radar dish (6.0..8.8)
-      addPolyDrum(extrudeGroup, 1.9, 4.35, 16, 5.8, 8.5, 0, fillUpper, primaryPts, detailPts, {
-        cx: 0.6,
+      // Verified Build 26885430: shares circular panoramic bridge rotunda hull with elevated deep-space scanner dish crown
+      roofHeight = 10.6;
+      addWestNeck(3.2, 3.25, 3.1);
+      addPolyDrum(extrudeGroup, 3.2, 5.55, 16, -2.5, -0.45, 0, fillBase, primaryPts, detailPts, {
+        cx: 0.2,
         ribCount: 8,
       });
-      // Receiver tripod & deep-space emitter spire
-      pushSeg(primaryPts, 0.6, 0, 0.6, 0, 8.5, roofHeight);
+      addPolyDrum(extrudeGroup, 5.85, 5.85, 20, -0.45, 0.8, 0, fillBase, primaryPts, detailPts, {
+        cx: 0.2,
+        ribCount: 10,
+      });
+      addPolyDrum(extrudeGroup, 5.72, 5.72, 20, 0.8, 3.3, 0, fillUpper, detailPts, detailPts, {
+        cx: 0.2,
+        ribCount: 10,
+      });
+      addPolyDrum(extrudeGroup, 5.85, 4.2, 20, 3.3, 4.85, 0, fillBase, primaryPts, detailPts, {
+        cx: 0.2,
+        ribCount: 10,
+      });
+      // Elevated rotary sensor pedestal + parabolic scanner dish crown (+4.85..+8.3)
+      addPolyDrum(extrudeGroup, 1.65, 3.85, 16, 4.85, 8.2, 0, fillUpper, primaryPts, detailPts, {
+        cx: 0.2,
+        ribCount: 8,
+      });
+      pushSeg(primaryPts, 0.2, 0, 0.2, 0, 8.2, roofHeight);
       for (const [ox, oz] of [
-        [-2.7, 0],
-        [2.7, 0],
-        [0, -2.7],
-        [0, 2.7],
+        [-2.4, 0],
+        [2.4, 0],
+        [0, -2.4],
+        [0, 2.4],
       ]) {
-        pushSeg(detailPts, 0.6 + ox, oz, 0.6, 0, 8.5, roofHeight - 0.25);
+        pushSeg(detailPts, 0.2 + ox, oz, 0.2, 0, 8.2, roofHeight - 0.25);
       }
       break;
     }
 
     case 'BPO_MiningDroneBayBlock':
     case 'BPO_MiningDroneBayBlock_2': {
-      // Binary real SM2_DroneBay_01 = 15.98x14.7x7.23m (2 sloped roof hatches); _02 = 21.98x14.7x7.23m (+6m forward extension, 4 hatches in 2x2!)
+      // Verified Build 26885430 SM2_DroneBay_01/02: low-profile sleek beveled trapezoidal carapace
+      // with recessed flank drone launch bays (Mk.1: 2 bays, Mk.2: 4 bays in 2x2) + twin forward guidance antennae
       const mk2 = def.id.endsWith('_2');
-      roofHeight = 6.9;
-      const bodyHalfX = mk2 ? 10.75 : 7.75;
-      const bodyCx = mk2 ? 2.85 : -0.05;
-      const bodyHalfZ = 7.05;
+      roofHeight = 6.1;
+      const rearX = -7.9;
+      const frontX = mk2 ? 13.7 : 7.8;
+      const shoulderX = mk2 ? 9.8 : 4.1;
+      const rearHalfZ = 7.15;
+      const prowHalfZ = 3.85;
 
-      // Full-width armored drone hangar hull (y in [-0.6..+4.2])
-      addChamferPrism(extrudeGroup, bodyHalfX, bodyHalfZ, -0.6, 4.2, 1.35, fillBase, primaryPts, detailPts, {
-        cx: bodyCx,
+      // Low-profile beveled trapezoidal hull carapace (-0.6..+4.15)
+      const hullLoop: Array<[number, number]> = [
+        [rearX, -rearHalfZ + 1.4],
+        [rearX + 2.4, -rearHalfZ],
+        [shoulderX, -rearHalfZ],
+        [frontX, -prowHalfZ],
+        [frontX, prowHalfZ],
+        [shoulderX, rearHalfZ],
+        [rearX + 2.4, rearHalfZ],
+        [rearX, rearHalfZ - 1.4],
+      ];
+      addCustomPolygonPrism(extrudeGroup, hullLoop, -0.6, 4.15, fillBase, primaryPts, detailPts);
+
+      // Sleek raised central spine superstructure (+4.15..+5.05)
+      const spineRear = -5.2;
+      const spineFront = mk2 ? 10.6 : 4.8;
+      const spineCx = (spineRear + spineFront) / 2;
+      const spineHx = (spineFront - spineRear) / 2;
+      addChamferPrism(extrudeGroup, spineHx, 2.75, 4.15, 5.05, 0.85, fillUpper, primaryPts, detailPts, {
+        cx: spineCx,
       });
-      // Sloped upper launch deck superstructure (y in [4.2..6.5])
-      addChamferPrism(extrudeGroup, bodyHalfX - 1.6, bodyHalfZ - 1.0, 4.2, 6.5, 1.15, fillUpper, primaryPts, detailPts, {
-        cx: bodyCx - 0.6,
+      // Compact dorsal telemetry pod (+5.05..+6.1)
+      addChamferPrism(extrudeGroup, 1.05, 0.95, 5.05, 5.65, 0.2, fillBase, primaryPts, detailPts, {
+        cx: spineCx - 0.6,
       });
-      // Forward panoramic bay control glass prow (+X)
-      const prowX = bodyCx + bodyHalfX;
-      for (const gz of [-4.2, -2.1, 0, 2.1, 4.2]) {
-        pushSeg(detailPts, prowX + 0.02, gz, prowX + 0.02, gz, 0.8, 3.8);
+      pushSeg(primaryPts, spineCx - 0.6, 0, spineCx - 0.6, 0, 5.65, roofHeight);
+
+      // Compact forward panoramic window framing on prow (+X)
+      const winX = frontX + 0.03;
+      pushSeg(detailPts, winX, -2.5, winX, 2.5, 2.55, 2.55);
+      pushSeg(detailPts, winX, -2.5, winX, 2.5, 0.65, 0.65);
+      for (const gz of [-2.5, -0.85, 0.85, 2.5]) {
+        pushSeg(detailPts, winX, gz, winX, gz, 0.65, 2.55);
       }
-      pushSeg(primaryPts, prowX + 0.02, -5.2, prowX + 0.02, 5.2, 3.8, 3.8);
-      pushSeg(primaryPts, prowX + 0.02, -5.2, prowX + 0.02, 5.2, 0.8, 0.8);
+      // Twin slender forward guidance antennae protruding +2.4m ahead of the prow
+      for (const sz of [-1, 1]) {
+        pushSeg(primaryPts, frontX - 0.3, sz * 2.55, frontX + 2.35, sz * 2.55, 2.9, 2.9);
+      }
 
-      // Sloped dorsal drone launch hatches (Mk.1: 2 bays at x=0; Mk.2: 4 bays in 2x2 at x=-0.2 & +5.8, z=±4.15)
-      const hatchXs = mk2 ? [-0.2, 5.8] : [0.2];
+      // Recessed angled flank drone launch hatches (Mk.1: 2 bays at x=0; Mk.2: 4 bays at x=-0.1 & +5.9, z=±5.15)
+      const hatchXs = mk2 ? [-0.1, 5.9] : [0.0];
       for (const hxPos of hatchXs) {
         for (const sz of [-1, 1]) {
-          addChamferPrism(extrudeGroup, 1.45, 1.4, 6.5, roofHeight, 0.22, fillBase, primaryPts, detailPts, {
+          addChamferPrism(extrudeGroup, 1.38, 1.32, 3.6, 4.32, 0.3, fillUpper, primaryPts, detailPts, {
             cx: hxPos,
-            cz: sz * 4.15,
+            cz: sz * 5.2,
           });
-          pushChevron(detailPts, hxPos, sz * 4.15, 1.45, roofHeight + 0.03);
+          pushChevron(detailPts, hxPos, sz * 5.2, 1.35, 4.36);
         }
       }
       break;
@@ -1543,138 +1682,187 @@ export function buildStationModuleArt(
     }
 
     case 'BPO_SolarPanelBlock': {
-      // Binary real SM2_SolarPanels_02 (Mk.1, 1x1x1): 16.0 x 14.69 x 3.85m — LOW HORIZONTAL twin photovoltaic wings!
-      roofHeight = 3.15;
-      const wingY = 1.95;
-      // Central X structural truss spine connecting W (-8) and E (+8)
-      addChamferPrism(extrudeGroup, hw - 0.12, 1.25, -0.65, 2.25, 0.25, fillBase, primaryPts, detailPts);
-      // Dorsal spine ridge
-      addRectBlock(extrudeGroup, 0, 0, hw - 0.6, 0.55, 2.25, roofHeight, fillUpper, primaryPts, detailPts);
+      // Verified Build 26885430 SM2_SolarPanels_02 (Mk.1, 1x1x1): twin -X/+X end frames clamping 4 parallel horizontal PV louver blades!
+      roofHeight = 3.1;
+      const wingY = 1.65;
+      // Twin structural end yoke beams along -X and +X
+      addChamferPrism(extrudeGroup, 0.85, 7.1, -0.55, 2.35, 0.25, fillBase, primaryPts, detailPts, { cx: -7.1 });
+      addChamferPrism(extrudeGroup, 0.85, 7.1, -0.55, 2.35, 0.25, fillBase, primaryPts, detailPts, { cx: 7.1 });
+      // Central structural spine linking the two end frames
+      addRectBlock(extrudeGroup, 0, 0, 6.25, 0.72, -0.35, 1.95, fillBase, primaryPts, detailPts);
 
-      // Wide horizontal cantilevered photovoltaic wings on -Z and +Z (total lateral span 14.5m!)
-      const wingSpanX = lw - 1.9;
-      const wingDepthZ = 5.35;
-      const wingOffsetZ = 1.9 + wingDepthZ / 2;
-      for (const sz of [-1, 1]) {
-        // Outrigger struts connecting central spine to horizontal wing
-        for (const sx of [-4.2, 0, 4.2]) {
-          pushSeg(detailPts, sx, sz * 1.25, sx, sz * 1.92, 1.35, wingY);
+      // 4 distinct parallel horizontal photovoltaic louver blades (exact SM2_SolarPanels_02 top-down silhouette!)
+      const bladeSpanHx = 6.1;
+      const bladeHalfZ = 1.12;
+      for (const bz of [-5.25, -1.78, 1.78, 5.25]) {
+        addRectBlock(
+          extrudeGroup,
+          0,
+          bz,
+          bladeSpanHx,
+          bladeHalfZ,
+          wingY - 0.14,
+          wingY + 0.14,
+          fillUpper,
+          primaryPts,
+          detailPts
+        );
+        // Fine PV cell divider ribs along X
+        for (const gx of [-3.05, 0, 3.05]) {
+          pushSeg(detailPts, gx, bz - bladeHalfZ, gx, bz + bladeHalfZ, wingY + 0.16, wingY + 0.16);
         }
-        // Thin horizontal photovoltaic wing slab
-        addRectBlock(extrudeGroup, 0, sz * wingOffsetZ, wingSpanX / 2, wingDepthZ / 2, wingY - 0.16, wingY + 0.16, fillUpper, primaryPts, detailPts);
-        // Fine PV cell sub-grid
-        for (let c = 1; c < 4; c++) {
-          const lx = -wingSpanX / 2 + (wingSpanX * c) / 4;
-          pushSeg(detailPts, lx, sz * (wingOffsetZ - wingDepthZ / 2), lx, sz * (wingOffsetZ + wingDepthZ / 2), wingY + 0.18);
-        }
-        pushSeg(detailPts, -wingSpanX / 2, sz * wingOffsetZ, wingSpanX / 2, sz * wingOffsetZ, wingY + 0.18);
       }
       break;
     }
 
     case 'BPO_SolarPanelBlock_02': {
-      // Binary real SM2_SolarPanels_01 (Mk.2, 1x1x2): 16.0 x 6.71 x 23.93m (Z in [-10.7..+13.2])!
-      // RAZOR-THIN, SKY-PIERCING VERTICAL GIANT SAIL cutting straight through top AND bottom!
+      // Verified Build 26885430 SM2_SolarPanels_01 (Mk.2, 1x1x2): 4 distinct pairs (upper + lower) of narrow vertical rectangular solar wing columns!
       const sailTopY = 13.2;
       const sailBotY = -10.6;
       roofHeight = sailTopY + 0.25;
 
-      // Slim central X structural spine (-8..+8)
-      addChamferPrism(extrudeGroup, hw - 0.12, 1.15, -0.7, 2.2, 0.25, fillBase, primaryPts, detailPts);
-      // Narrow ±3.25m lateral stabilizer outriggers (real width 6.71m) with tension cables up & down to the vertical mast!
-      addChamferPrism(extrudeGroup, 1.15, 3.25, 0.05, 1.45, 0.3, fillBase, primaryPts, detailPts);
-      for (const sz of [-1, 1]) {
-        pushSeg(detailPts, 0, sz * 3.15, 0, sz * 0.65, 1.45, 7.8);
-        pushSeg(detailPts, 0, sz * 3.15, 0, sz * 0.65, 0.05, -5.8);
-        pushSeg(detailPts, -0.7, sz * 3.0, -5.8, sz * 0.24, 1.45, 5.2);
-        pushSeg(detailPts, 0.7, sz * 3.0, 5.8, sz * 0.24, 1.45, 5.2);
+      // Central X structural truss spine (-8..+8) + twin end stabilizer collars
+      addChamferPrism(extrudeGroup, hw - 0.12, 1.05, -0.75, 2.15, 0.22, fillBase, primaryPts, detailPts);
+      for (const ox of [-7.35, 7.35]) {
+        addChamferPrism(extrudeGroup, 0.52, 3.15, -0.1, 1.55, 0.2, fillBase, primaryPts, detailPts, { cx: ox });
       }
-
-      // Central reinforced vertical keel mast piercing from -10.6m to +13.2m
-      addRectBlock(extrudeGroup, 0, 0, 0.62, 0.68, sailBotY, sailTopY, fillBase, primaryPts, detailPts, true);
-
-      // Twin razor-thin (0.44m thick!) upper & lower vertical photovoltaic sail blades flanking the mast
-      addVerticalSailBlade(extrudeGroup, -7.45, -0.72, 0, 0.22, 2.25, sailTopY, fillUpper, primaryPts, detailPts, 3, 5);
-      addVerticalSailBlade(extrudeGroup, 0.72, 7.45, 0, 0.22, 2.25, sailTopY, fillUpper, primaryPts, detailPts, 3, 5);
-      addVerticalSailBlade(extrudeGroup, -7.45, -0.72, 0, 0.22, sailBotY, -0.75, fillUpper, primaryPts, detailPts, 3, 4);
-      addVerticalSailBlade(extrudeGroup, 0.72, 7.45, 0, 0.22, sailBotY, -0.75, fillUpper, primaryPts, detailPts, 3, 4);
+      // 4 distinct upper & lower narrow vertical rectangular solar columns (exact SM2_SolarPanels_01 silhouette!)
+      const colXs = [-5.4, -1.8, 1.8, 5.4];
+      for (const cxCol of colXs) {
+        addRectBlock(extrudeGroup, cxCol, 0, 0.42, 0.55, -1.05, 2.45, fillBase, primaryPts, detailPts);
+        addVerticalSailBlade(extrudeGroup, cxCol - 1.32, cxCol + 1.32, 0, 0.2, 2.45, sailTopY, fillUpper, primaryPts, detailPts, 2, 5);
+        addVerticalSailBlade(extrudeGroup, cxCol - 1.32, cxCol + 1.32, 0, 0.2, sailBotY, -1.05, fillUpper, primaryPts, detailPts, 2, 4);
+      }
       break;
     }
 
     case 'BPO_SolarPanelBlock_03': {
-      // Binary real SM2_SolarPanels_03 (Mk.3, 2x1x2): 32.0 x 6.71 x 37.74m (Z in [-17.6..+20.1])!
-      // COLOSSAL 32m-WIDE, 37.7m-TALL DUAL-BAY RAZOR-THIN VERTICAL GIANT SAIL!
+      // Verified Build 26885430 SM2_SolarPanels_03 (Mk.3, 2x1x2): 4 distinct pairs (upper + lower) of iconic hexagonal tapered diamond golden sails!
       const sailTopY = 20.0;
       const sailBotY = -17.5;
       roofHeight = sailTopY + 0.35;
 
-      // Full 32m X structural spine (-16..+16)
-      addChamferPrism(extrudeGroup, hw - 0.12, 1.25, -0.8, 2.4, 0.28, fillBase, primaryPts, detailPts);
-
-      // Twin pairs of narrow ±3.3m lateral stabilizer outriggers at x = -8 and x = +8 (real width 6.71m)
-      for (const ox of [-8.0, 8.0]) {
-        addChamferPrism(extrudeGroup, 1.25, 3.3, 0.0, 1.6, 0.32, fillBase, primaryPts, detailPts, { cx: ox });
-        for (const sz of [-1, 1]) {
-          pushSeg(detailPts, ox, sz * 3.2, ox, sz * 0.26, 1.6, 12.2);
-          pushSeg(detailPts, ox, sz * 3.2, ox, sz * 0.26, 0.0, -9.8);
-          pushSeg(detailPts, ox, sz * 3.2, 0, sz * 0.72, 1.6, 14.5);
-          pushSeg(detailPts, ox, sz * 3.2, 0, sz * 0.72, 0.0, -12.0);
-        }
+      // Full 32m X structural truss spine (-16..+16) + twin outer stabilizer collars
+      addChamferPrism(extrudeGroup, hw - 0.12, 1.15, -0.85, 2.35, 0.25, fillBase, primaryPts, detailPts);
+      for (const ox of [-15.2, 0, 15.2]) {
+        addChamferPrism(extrudeGroup, 0.58, 3.2, -0.15, 1.75, 0.22, fillBase, primaryPts, detailPts, { cx: ox });
       }
-
-      // Three towering vertical keel masts (center + twin outer frame towers) from -17.5m to +20.0m
-      for (const mx of [-15.1, 0, 15.1]) {
-        const mHx = mx === 0 ? 0.72 : 0.52;
-        const mHz = mx === 0 ? 0.76 : 0.62;
-        addRectBlock(extrudeGroup, mx, 0, mHx, mHz, sailBotY, sailTopY, fillBase, primaryPts, detailPts, true);
+      // 4 distinct pairs of iconic hexagonal diamond vertical solar sails along X (exact SM2_SolarPanels_03 silhouette!)
+      const petalXs = [-10.8, -3.6, 3.6, 10.8];
+      for (const px of petalXs) {
+        addRectBlock(extrudeGroup, px, 0, 0.55, 0.62, -1.15, 2.65, fillBase, primaryPts, detailPts);
+        addHexagonalSailBlade(extrudeGroup, px, 2.85, 0, 0.22, 2.65, sailTopY, fillUpper, primaryPts, detailPts);
+        addHexagonalSailBlade(extrudeGroup, px, 2.85, 0, 0.22, sailBotY, -1.15, fillUpper, primaryPts, detailPts);
       }
-
-      // Dual-bay colossal razor-thin (0.48m thick!) upper & lower vertical sail blades!
-      addVerticalSailBlade(extrudeGroup, -14.48, -0.82, 0, 0.24, 2.45, sailTopY, fillUpper, primaryPts, detailPts, 5, 7);
-      addVerticalSailBlade(extrudeGroup, 0.82, 14.48, 0, 0.24, 2.45, sailTopY, fillUpper, primaryPts, detailPts, 5, 7);
-      addVerticalSailBlade(extrudeGroup, -14.48, -0.82, 0, 0.24, sailBotY, -0.85, fillUpper, primaryPts, detailPts, 5, 6);
-      addVerticalSailBlade(extrudeGroup, 0.82, 14.48, 0, 0.24, sailBotY, -0.85, fillUpper, primaryPts, detailPts, 5, 6);
       break;
     }
 
     case 'BPO_DeepSpaceObservatory': {
-      // Binary real SM2_DeepSpaceObservatory_Ext: 33.5 x 32.02 x 26.45m (Z in [-3.6..+22.8]), plus 2-story 14.5m tall panoramic -X glass gallery!
+      // Verified Build 26885430 SM2_DeepSpaceObservatory_Ext:
+      // 2-story rectangular panoramic base wall on -X + central gimbal arm + GIANT 24m sideways-facing parabolic radio telescope dish tilted +22° toward +X + forward tripod feed horn!
       roofHeight = 22.8;
-      // 2-story panoramic observation gallery wall along -X (X in [-15.8..-10.1], Z in [-14.8..+14.8], Y in [-0.2..+14.4])
-      addChamferPrism(extrudeGroup, 2.85, 14.9, -0.2, 14.4, 0.8, fillBase, primaryPts, detailPts, {
-        cx: -13.0,
+
+      // 1. 2-story rectangular docking/observation base gallery on -X (X in [-15.9..-8.2], Z in [-14.8..+14.8], Y in [-0.4..+14.4])
+      addChamferPrism(extrudeGroup, 3.85, 14.8, -0.4, 14.4, 1.1, fillBase, primaryPts, detailPts, {
+        cx: -12.05,
         verticalToPrimary: true,
       });
-      // Vertical panoramic glass mullions along the -X interior-facing gallery facade (x = -10.1)
+      // Mid-story deck division & panoramic window mullions on the +X gallery face
+      pushSeg(primaryPts, -8.2, -13.6, -8.2, 13.6, 7.0, 7.0);
       for (let gz = -12; gz <= 12; gz += 4) {
-        pushSeg(detailPts, -10.1, gz, -10.1, gz, 0.6, 13.8);
+        pushSeg(detailPts, -8.2, gz, -8.2, gz, 0.6, 13.8);
       }
-      pushSeg(primaryPts, -10.1, -14.4, -10.1, 14.4, 7.2, 7.2);
 
-      // Underside counterweight stabilizer keel (y in [-3.5..0])
-      addPolyDrum(extrudeGroup, 8.8, 11.4, 16, -3.5, 0, 0, fillBase, primaryPts, detailPts, {
-        cx: 1.8,
-        ribCount: 8,
-      });
-      // Massive lower observatory drum (0..7.4)
-      addPolyDrum(extrudeGroup, 13.4, 12.6, 16, 0, 7.4, 0, fillBase, primaryPts, detailPts, {
-        cx: 1.8,
-        ribCount: 8,
-      });
-      // Elevated rotating optical turret drum (7.4..15.2)
-      addPolyDrum(extrudeGroup, 12.2, 11.0, 16, 7.4, 15.2, 0, fillUpper, primaryPts, detailPts, {
-        cx: 1.8,
-        ribCount: 8,
-      });
-      // Towering geodesic observatory dome crown (15.2..22.8)
-      addPolyDrum(extrudeGroup, 11.0, 4.2, 16, 15.2, roofHeight, 0, fillBase, primaryPts, detailPts, {
-        cx: 1.8,
-        ribCount: 8,
-      });
-      // Prominent deep-space optical telescope barrel protruding outward from the dome slit (+X)
-      addRectBlock(extrudeGroup, 10.6, 0, 4.8, 1.75, 14.4, 18.6, fillUpper, primaryPts, detailPts, true);
-      pushSeg(primaryPts, 5.8, -1.75, 15.4, -1.75, 16.5, 19.6);
-      pushSeg(primaryPts, 5.8, 1.75, 15.4, 1.75, 16.5, 19.6);
+      // 2. Central armored gimbal mount & azimuth yoke extending from base wall toward dish vertex
+      addChamferPrism(extrudeGroup, 3.6, 3.4, 4.2, 10.4, 0.85, fillUpper, primaryPts, detailPts, { cx: -4.6 });
+      addChamferPrism(extrudeGroup, 2.4, 2.2, 5.4, 9.8, 0.5, fillBase, primaryPts, detailPts, { cx: 0.2 });
+
+      // 3. Giant 24m parabolic radio dish facing +X tilted +22 deg upward!
+      const tilt = (22 * Math.PI) / 180;
+      const dirX = Math.cos(tilt);
+      const dirY = Math.sin(tilt);
+      // Local orthogonal dish frame: u lies in XY plane perpendicular to dir, v lies along Z
+      const uX = -dirY;
+      const uY = dirX;
+      const pivX = 2.6;
+      const pivY = 8.4;
+
+      const dishPt = (r: number, theta: number, extraDepth = 0): [number, number, number] => {
+        // Parabolic bowl curves forward along +dir as radius grows
+        const d = 0.03 * r * r + extraDepth;
+        const cu = Math.cos(theta) * r;
+        const cv = Math.sin(theta) * r;
+        return [pivX + dirX * d + uX * cu, pivY + dirY * d + uY * cu, cv];
+      };
+
+      // Matte dark parabolic occlusion dish cone behind the wireframes so background geometry never bleeds through
+      const dishSegs = 20;
+      const rOuter = 12.0;
+      const rMid = 7.4;
+      const rHub = 2.6;
+      const bowlPos: number[] = [];
+      for (let i = 0; i < dishSegs; i++) {
+        const a0 = (i / dishSegs) * Math.PI * 2;
+        const a1 = ((i + 1) / dishSegs) * Math.PI * 2;
+        const pCenter = dishPt(0, 0, -0.15);
+        const pMid0 = dishPt(rMid, a0, -0.12);
+        const pMid1 = dishPt(rMid, a1, -0.12);
+        const pOut0 = dishPt(rOuter, a0, -0.12);
+        const pOut1 = dishPt(rOuter, a1, -0.12);
+        bowlPos.push(
+          pCenter[0], pCenter[1], pCenter[2], pMid0[0], pMid0[1], pMid0[2], pMid1[0], pMid1[1], pMid1[2],
+          pMid0[0], pMid0[1], pMid0[2], pOut0[0], pOut0[1], pOut0[2], pOut1[0], pOut1[1], pOut1[2],
+          pMid0[0], pMid0[1], pMid0[2], pOut1[0], pOut1[1], pOut1[2], pMid1[0], pMid1[1], pMid1[2]
+        );
+      }
+      const bowlGeo = new THREE.BufferGeometry();
+      bowlGeo.setAttribute('position', new THREE.Float32BufferAttribute(bowlPos, 3));
+      const bowlMat = createOcclusionMat(
+        isGhost ? ghostTint : isSelected ? palette.bodyFillSelected : palette.bodyFillUpper,
+        opacity,
+        isGhost
+      );
+      bowlMat.side = THREE.DoubleSide;
+      extrudeGroup.add(new THREE.Mesh(bowlGeo, bowlMat));
+
+      // Dish concentric rings + radial structural ribs
+      for (let i = 0; i < dishSegs; i++) {
+        const a0 = (i / dishSegs) * Math.PI * 2;
+        const a1 = ((i + 1) / dishSegs) * Math.PI * 2;
+        const o0 = dishPt(rOuter, a0);
+        const o1 = dishPt(rOuter, a1);
+        const m0 = dishPt(rMid, a0);
+        const m1 = dishPt(rMid, a1);
+        const h0 = dishPt(rHub, a0);
+        const h1 = dishPt(rHub, a1);
+        // Outer parabolic rim in bold primary ink
+        pushSeg(primaryPts, o0[0], o0[2], o1[0], o1[2], o0[1], o1[1]);
+        // Mid & hub structural rings in refined detail ink
+        pushSeg(detailPts, m0[0], m0[2], m1[0], m1[2], m0[1], m1[1]);
+        pushSeg(detailPts, h0[0], h0[2], h1[0], h1[2], h0[1], h1[1]);
+        // Radial structural ribs every 2nd segment (10 clean ribs)
+        if (i % 2 === 0) {
+          pushSeg(detailPts, h0[0], h0[2], o0[0], o0[2], h0[1], o0[1]);
+        }
+      }
+
+      // 4. Prominent central forward receiver feed mast + 4-leg tripod pointing straight out along +dir (+X/+22 deg)
+      const feedBase = dishPt(0, 0, 0);
+      const feedTip = dishPt(0, 0, 12.2);
+      pushSeg(primaryPts, feedBase[0], feedBase[2], feedTip[0], feedTip[2], feedBase[1], feedTip[1]);
+      // Receiver feed emitter collar ring at tip
+      for (let i = 0; i < 8; i++) {
+        const a0 = (i / 8) * Math.PI * 2;
+        const a1 = ((i + 1) / 8) * Math.PI * 2;
+        const f0 = dishPt(1.05, a0, 11.4);
+        const f1 = dishPt(1.05, a1, 11.4);
+        pushSeg(primaryPts, f0[0], f0[2], f1[0], f1[2], f0[1], f1[1]);
+      }
+      for (let i = 0; i < 4; i++) {
+        const a = Math.PI / 4 + (i * Math.PI) / 2;
+        const legBase = dishPt(rMid, a);
+        pushSeg(detailPts, legBase[0], legBase[2], feedTip[0], feedTip[2], legBase[1], feedTip[1]);
+      }
       break;
     }
 
@@ -1682,10 +1870,10 @@ export function buildStationModuleArt(
     case 'BPO_ShipyardCore_02':
     case 'BPO_ShipyardSide': {
       // Verified Build 26885430 SM2_ShipyardCore_01/02 & Side_01 (Z in [-4.85..+11.15]):
-      // Modular pressurized drydock observation gallery (X in [-hw..-hw+9.0], panoramic +X cyan glass)
-      // + tall vertical overhead & underslung laser-projector pylons (Y in [-4.85..+11.15], gusseted back to -hw)
+      // Modular pressurized drydock observation gallery (X in [-hw..-hw+9.0])
+      // + tall vertical overhead & underslung laser-projector portal H-frame gantry beams (Y in [-4.85..+11.15])
       // + central stepped forward docking probe on Core 1 (+8m) and Core 2 (+8m centered, real length 24m).
-      // ShipyardSide ends cleanly at X = +1.1m with NO forward probe arms!
+      // Unified single-accent dual-ink palette (NO foreign cyan glass color clash!)
       const isBig = def.id === 'BPO_ShipyardCore_02';
       const isSide = def.id === 'BPO_ShipyardSide';
       const topY = 11.15;
@@ -1700,62 +1888,66 @@ export function buildStationModuleArt(
         cx: galCx,
       });
 
-      // Panoramic cyan observation glass bay along +X face of the drydock gallery
+      // Panoramic observation window framing along +X face of drydock gallery (clean detailPts mullions)
       const glassX = galMaxX + 0.04;
       const glassSpans: Array<[number, number]> = isSide
-        ? [[-hd + 0.5, hd - 0.5]]
+        ? [[-hd + 0.6, hd - 0.6]]
         : [
-            [-hd + 0.5, -3.55],
-            [3.55, hd - 0.5],
+            [-hd + 0.6, -3.55],
+            [3.55, hd - 0.6],
           ];
       for (const [z0, z1] of glassSpans) {
-        pushSeg(glassPts, glassX, z0, glassX, z1, 3.25, 3.25);
-        pushSeg(glassPts, glassX, z0, glassX, z1, -0.55, -0.55);
-        pushSeg(glassPts, glassX, z0, glassX, z0, -0.55, 3.25);
-        pushSeg(glassPts, glassX, z1, glassX, z1, -0.55, 3.25);
+        pushSeg(detailPts, glassX, z0, glassX, z1, 3.25, 3.25);
+        pushSeg(detailPts, glassX, z0, glassX, z1, -0.55, -0.55);
+        pushSeg(detailPts, glassX, z0, glassX, z0, -0.55, 3.25);
+        pushSeg(detailPts, glassX, z1, glassX, z1, -0.55, 3.25);
         const span = z1 - z0;
         const step = span > 8 ? 3.2 : 2.2;
         for (let gz = z0 + step; gz < z1 - 0.6; gz += step) {
-          pushSeg(glassPts, glassX, gz, glassX, gz, -0.55, 3.25);
+          pushSeg(detailPts, glassX, gz, glassX, gz, -0.55, 3.25);
         }
       }
 
       // Vertical overhead (+4..+11.15) & underslung (-4.85..-1.6) laser-projector gantry pylons
-      const pylonX = galMaxX - 2.2; // pakX = -1.2 -> centered -1.2 (1x1) or -9.2 (2x2)
+      const pylonX = galMaxX - 2.2;
       const pylonZs = isBig ? [-13.2, -5.8, 5.8, 13.2] : [-5.6, 5.6];
       for (const pz of pylonZs) {
         // Upper gantry mast + top laser projector head
-        addRectBlock(extrudeGroup, pylonX, pz, 0.95, 1.15, 4.0, topY - 1.55, fillUpper, primaryPts, detailPts, true);
-        addChamferPrism(extrudeGroup, 1.45, 1.45, topY - 1.55, topY, 0.25, fillBase, primaryPts, detailPts, {
+        addRectBlock(extrudeGroup, pylonX, pz, 0.9, 1.05, 4.0, topY - 1.55, fillUpper, primaryPts, detailPts, true);
+        addChamferPrism(extrudeGroup, 1.4, 1.4, topY - 1.55, topY, 0.25, fillBase, primaryPts, detailPts, {
           cx: pylonX,
           cz: pz,
         });
-        // Triangular rear brace gusset connecting upper pylon back to -hw gallery roof
-        pushSeg(primaryPts, pylonX - 0.95, pz, galMinX + 0.6, pz, topY - 2.1, 4.0);
-        pushSeg(detailPts, pylonX - 0.95, pz - 0.85, galMinX + 0.6, pz - 0.85, topY - 2.8, 4.0);
-        pushSeg(detailPts, pylonX - 0.95, pz + 0.85, galMinX + 0.6, pz + 0.85, topY - 2.8, 4.0);
+        // Rear structural brace gusset
+        pushSeg(primaryPts, pylonX - 0.9, pz, galMinX + 0.6, pz, topY - 2.1, 4.0);
+        pushSeg(detailPts, pylonX - 0.9, pz - 0.8, galMinX + 0.6, pz - 0.8, topY - 2.8, 4.0);
+        pushSeg(detailPts, pylonX - 0.9, pz + 0.8, galMinX + 0.6, pz + 0.8, topY - 2.8, 4.0);
 
         // Lower underslung keel pylon + bottom projector head
-        addRectBlock(extrudeGroup, pylonX, pz, 0.95, 1.15, botY + 1.45, -1.6, fillUpper, primaryPts, detailPts, true);
-        addChamferPrism(extrudeGroup, 1.45, 1.45, botY, botY + 1.45, 0.25, fillBase, primaryPts, detailPts, {
+        addRectBlock(extrudeGroup, pylonX, pz, 0.9, 1.05, botY + 1.45, -1.6, fillUpper, primaryPts, detailPts, true);
+        addChamferPrism(extrudeGroup, 1.4, 1.4, botY, botY + 1.45, 0.25, fillBase, primaryPts, detailPts, {
           cx: pylonX,
           cz: pz,
         });
       }
 
+      // Authentic horizontal top & bottom portal gantry crossbeams spanning between pylons (H-frame drydock gantry!)
+      const beamHalfZ = pylonZs[pylonZs.length - 1] - 1.1;
+      addRectBlock(extrudeGroup, pylonX, 0, 0.72, beamHalfZ, topY - 1.35, topY - 0.2, fillUpper, primaryPts, detailPts);
+      addRectBlock(extrudeGroup, pylonX, 0, 0.72, beamHalfZ, botY + 0.2, botY + 1.3, fillUpper, primaryPts, detailPts);
+
       // Central stepped forward docking probe (Core 1: X in [-1.5..+8]; Core 2: X in [-9.5..+8], real length 24m)
       if (!isSide) {
         const probeStartX = galMaxX - 1.5;
-        const probeEndX = isBig ? 8.0 : hw; // Core 2 pakMaxX=+16 -> centered localX=+8
+        const probeEndX = isBig ? 8.0 : hw;
         const probeBodyEndX = probeEndX - 0.7;
         const probeHalfX = (probeBodyEndX - probeStartX) / 2;
         const probeCx = (probeStartX + probeBodyEndX) / 2;
-        addChamferPrism(extrudeGroup, probeHalfX, 3.0, -2.15, 3.95, 0.6, fillUpper, primaryPts, detailPts, {
+        addChamferPrism(extrudeGroup, probeHalfX, 2.95, -2.1, 3.9, 0.6, fillUpper, primaryPts, detailPts, {
           cx: probeCx,
         });
-        // Dorsal spine rail & beveled forward airlock docking collar
-        addRectBlock(extrudeGroup, probeCx, 0, probeHalfX - 0.3, 1.1, 3.95, 4.45, fillBase, primaryPts, detailPts);
-        addChamferPrism(extrudeGroup, 0.35, 2.6, -1.6, 3.4, 0.55, fillBase, primaryPts, detailPts, {
+        addRectBlock(extrudeGroup, probeCx, 0, probeHalfX - 0.3, 1.05, 3.9, 4.4, fillBase, primaryPts, detailPts);
+        addChamferPrism(extrudeGroup, 0.35, 2.55, -1.6, 3.4, 0.55, fillBase, primaryPts, detailPts, {
           cx: probeEndX - 0.35,
         });
       }
@@ -1792,17 +1984,6 @@ export function buildStationModuleArt(
       )
     );
   }
-  if (glassPts.length > 0) {
-    extrudeGroup.add(
-      buildLineSegments(
-        glassPts,
-        isGhost ? ghostTint : isSelected ? palette.lineSelected : palette.researchTint,
-        isGhost ? opacity * 0.72 : opacity,
-        1.1,
-        'primary'
-      )
-    );
-  }
 
   root.add(extrudeGroup);
   return { root, extrudeGroup, roofHeight };
@@ -1811,10 +1992,11 @@ export function buildStationModuleArt(
 /**
  * Verified Build 26885430 architectural 3D/2D structure for BPO_Dock_2 (Industrial Dock 3x2, pakX in [-16..+32]).
  * Centered local space (`localX = pakX - 8`): X in [-24, +24], Z in [-16, +16].
+ * Faithful to in-game BPO_Dock_2.png silhouette:
  * - West 1x2 indoor factory bay: X in [-24, -8] (handled by slab + buildable floor surface)
- * - Mid panoramic observation wings: X in [-8, +0.9], Z in [±5.5, ±15.9] with chamfered cyan glass prows
- * - East central stepped industrial freighter docking tube: X in [-6, +24], Z in [-3.15, +3.15] + beveled collar at +24m
- * - Subtle dashed 3x2 collision clearance outline framing the open freighter approach envelope
+ * - Flush integrated 45-degree chamfered panoramic front bulkhead nose: X in [-8, +0.9], Z in [-15.85, +15.85], Y in [-0.45, +4.45]
+ * - Single sleek continuous octagonal freighter docking boom: X in [+0.9, +24.0], halfZ = 2.65m, dorsal guide spine & front airlock collar
+ * - Zero visual clutter: berth clearance dashed outline shown ONLY when selected or ghost-placing!
  */
 export function buildIndustrialDockGantryArt(
   mod: PlacedModule,
@@ -1846,57 +2028,76 @@ export function buildIndustrialDockGantryArt(
 
   const primaryPts: number[] = [];
   const detailPts: number[] = [];
-  const glassPts: number[] = [];
   const dashedPts: number[] = [];
-  const roofHeight = 7.15;
+  const roofHeight = 4.55;
 
-  // 1. Mid transition bulkhead & twin chamfered panoramic control wings (pakX in [0..+8.9] -> localX in [-8..+0.9])
+  // 1. Flush integrated chamfered panoramic front bulkhead nose (localX in [-8.0..+0.85], Z in [-15.85..+15.85])
+  // Smooth 45-degree beveled front corners matching in-game BPO_Dock_2's unified wide body (NO detached tall boxy ears!)
+  const noseLoop: Array<[number, number]> = [
+    [-8.0, -15.85],
+    [-3.15, -15.85],
+    [0.85, -12.35],
+    [0.85, 12.35],
+    [-3.15, 15.85],
+    [-8.0, 15.85],
+  ];
+  addCustomPolygonPrism(extrudeGroup, noseLoop, -0.45, 4.35, fillBase, primaryPts, detailPts);
+
+  // Subtle recessed panoramic corner window framing along the left & right front bays (clean detailPts mullions, zero color clash)
   for (const sz of [-1, 1]) {
-    // Structural shoulder bay framing the indoor-to-berth bulkhead
-    addChamferPrism(extrudeGroup, 4.1, 5.1, -0.5, 6.85, 1.85, fillBase, primaryPts, detailPts, {
-      cx: -3.7,
-      cz: sz * 10.75,
-    });
-    // Forward angled cyan observation glass bay along X in [-6..+0.9], Z in [±5.8..±15.8]
-    const gx0 = -5.6;
-    const gx1 = 0.85;
-    const gzIn = sz * 5.8;
-    const gzMid = sz * 12.6;
-    const gzOut = sz * 15.8;
-    const yLo = 0.35;
-    const yHi = 6.2;
-    pushSeg(glassPts, gx1, gzIn, gx1, gzMid, yHi, yHi);
-    pushSeg(glassPts, gx1, gzIn, gx1, gzMid, yLo, yLo);
-    pushSeg(glassPts, gx1, gzMid, gx0 + 2.1, gzOut, yHi, yHi);
-    pushSeg(glassPts, gx1, gzMid, gx0 + 2.1, gzOut, yLo, yLo);
-    pushSeg(glassPts, gx1, gzIn, gx1, gzIn, yLo, yHi);
-    pushSeg(glassPts, gx1, gzMid, gx1, gzMid, yLo, yHi);
-    pushSeg(glassPts, gx0 + 2.1, gzOut, gx0 + 2.1, gzOut, yLo, yHi);
-    pushSeg(glassPts, gx1, sz * 9.2, gx1, sz * 9.2, yLo, yHi);
-  }
-  // Central overhead bulkhead bridge spanning between the two observation wings
-  addRectBlock(extrudeGroup, -4.4, 0, 3.4, 5.5, 3.6, roofHeight, fillUpper, primaryPts, detailPts);
-
-  // 2. Central stepped industrial freighter docking tunnel (pakX in [+2..+32] -> localX in [-6..+24])
-  // Root collar stepping out from the bulkhead (localX in [-6..+4], halfZ = 4.3m)
-  addChamferPrism(extrudeGroup, 5.0, 4.3, -2.2, 4.35, 0.8, fillBase, primaryPts, detailPts, { cx: -1.0 });
-  // Long forward freighter docking tube (localX in [+4..+23.2], halfZ = 3.1m)
-  addChamferPrism(extrudeGroup, 9.6, 3.1, -2.55, 4.2, 0.65, fillUpper, primaryPts, detailPts, { cx: 13.6 });
-  // Upper & lower dorsal keel rails along the docking tube
-  addRectBlock(extrudeGroup, 13.4, 0, 9.0, 1.15, 4.2, 4.65, fillBase, primaryPts, detailPts);
-  addRectBlock(extrudeGroup, 13.4, 0, 9.0, 1.15, -2.7, -2.3, fillBase, primaryPts, detailPts);
-  // Forward beveled industrial airlock docking ring (localX in [+23.2..+24.0])
-  addChamferPrism(extrudeGroup, 0.4, 2.75, -1.75, 3.6, 0.6, fillBase, primaryPts, detailPts, { cx: 23.6 });
-  // Structural rib rings along the central docking corridor
-  for (const rx of [6.8, 11.4, 16.0, 20.4]) {
-    pushSeg(detailPts, rx, -3.1, rx, -3.1, -2.5, 4.2);
-    pushSeg(detailPts, rx, 3.1, rx, 3.1, -2.5, 4.2);
+    const yLo = 0.65;
+    const yHi = 3.55;
+    const fx = 0.88;
+    const zIn = sz * 4.35;
+    const zMid = sz * 12.25;
+    const zOut = sz * 15.75;
+    const xOut = -3.1;
+    // Front panoramic glass frame + 45-deg corner wrap
+    pushSeg(detailPts, fx, zIn, fx, zMid, yHi, yHi);
+    pushSeg(detailPts, fx, zIn, fx, zMid, yLo, yLo);
+    pushSeg(detailPts, fx, zMid, xOut, zOut, yHi, yHi);
+    pushSeg(detailPts, fx, zMid, xOut, zOut, yLo, yLo);
+    pushSeg(detailPts, fx, zIn, fx, zIn, yLo, yHi);
+    pushSeg(detailPts, fx, zMid, fx, zMid, yLo, yHi);
+    pushSeg(detailPts, xOut, zOut, xOut, zOut, yLo, yHi);
+    pushSeg(detailPts, fx, sz * 8.3, fx, sz * 8.3, yLo, yHi);
   }
 
-  // 3. Restrained dashed berth-envelope clearance outline (east 2x2 collision footprint: X in [+1..+24], Z in [-16..+16])
-  pushSeg(dashedPts, 1.0, -15.85, 23.85, -15.85, 0.08, 0.08);
-  pushSeg(dashedPts, 23.85, -15.85, 23.85, 15.85, 0.08, 0.08);
-  pushSeg(dashedPts, 23.85, 15.85, 1.0, 15.85, 0.08, 0.08);
+  // Sleek central bridge shoulder fairing joining bulkhead to the docking boom (localX in [-2.6..+1.35])
+  addChamferPrism(extrudeGroup, 1.98, 4.05, -0.75, 4.55, 0.7, fillUpper, primaryPts, detailPts, { cx: -0.62 });
+
+  // 2. Single sleek continuous octagonal-beveled industrial freighter docking boom (localX in [+1.35..+23.25])
+  const boomStart = 1.35;
+  const boomEnd = 23.25;
+  const boomCx = (boomStart + boomEnd) / 2;
+  const boomHx = (boomEnd - boomStart) / 2;
+  addChamferPrism(extrudeGroup, boomHx, 2.65, -1.45, 3.35, 0.55, fillUpper, primaryPts, detailPts, { cx: boomCx });
+
+  // Integrated slender central dorsal guide rail & front latch cap (authentic BPO_Dock_2.png spine silhouette)
+  addRectBlock(extrudeGroup, 11.4, 0, 9.8, 0.82, 3.35, 3.92, fillBase, primaryPts, detailPts);
+  addChamferPrism(extrudeGroup, 1.55, 1.02, 3.35, 4.22, 0.25, fillBase, primaryPts, detailPts, { cx: 20.4 });
+  addRectBlock(extrudeGroup, 12.2, 0, 9.6, 0.85, -1.8, -1.45, fillBase, primaryPts, detailPts);
+
+  // Clean front beveled airlock docking collar at +24m (+23.25..+24.0)
+  addChamferPrism(extrudeGroup, 0.38, 2.35, -1.15, 3.05, 0.5, fillBase, primaryPts, detailPts, { cx: 23.62 });
+  // Compact recessed airlock gate outline on front tip face
+  pushSeg(detailPts, 24.02, -1.05, 24.02, 1.05, 2.15, 2.15);
+  pushSeg(detailPts, 24.02, -1.05, 24.02, 1.05, -0.25, -0.25);
+  pushSeg(detailPts, 24.02, -1.05, 24.02, -1.05, -0.25, 2.15);
+  pushSeg(detailPts, 24.02, 1.05, 24.02, 1.05, -0.25, 2.15);
+
+  // Subtle fuselage bulkhead rib seams along the docking boom
+  for (const rx of [6.2, 11.8, 17.4]) {
+    pushSeg(detailPts, rx, -2.65, rx, -2.65, -1.45, 3.35);
+    pushSeg(detailPts, rx, 2.65, rx, 2.65, -1.45, 3.35);
+  }
+
+  // 3. Restrained berth clearance dashed envelope shown ONLY when selected or ghost-placing (clean overview!)
+  if (isSelected || isGhost) {
+    pushSeg(dashedPts, 1.0, -15.85, 23.85, -15.85, 0.08, 0.08);
+    pushSeg(dashedPts, 23.85, -15.85, 23.85, 15.85, 0.08, 0.08);
+    pushSeg(dashedPts, 23.85, 15.85, 1.0, 15.85, 0.08, 0.08);
+  }
 
   const primaryColor = isGhost ? ghostTint : isSelected ? palette.lineSelected : palette.linePrimary;
   if (primaryPts.length > 0) {
@@ -1912,17 +2113,6 @@ export function buildIndustrialDockGantryArt(
         isGhost ? opacity * 0.65 : opacity,
         0.9,
         'detail'
-      )
-    );
-  }
-  if (glassPts.length > 0) {
-    extrudeGroup.add(
-      buildLineSegments(
-        glassPts,
-        isGhost ? ghostTint : isSelected ? palette.lineSelected : palette.researchTint,
-        isGhost ? opacity * 0.72 : opacity,
-        1.1,
-        'primary'
       )
     );
   }

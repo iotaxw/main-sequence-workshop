@@ -11,7 +11,7 @@ import {
   getRecipeDef,
   getRecipeName,
   getRecipesForCrafter,
-  RAW_CATALOG_ITEMS,
+  MINEABLE_CATALOG_ITEMS,
   REACHABLE_CATALOG_ITEMS,
 } from '../core/catalog';
 import { matchesBuildingSelectFilter, type ModuleConfigPatch } from '../core/commands';
@@ -851,16 +851,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         : [];
     const curObsRecipe = singleModule.recipeId ? getRecipeDef(singleModule.recipeId) : null;
 
-    // Raw mineable resources only (from unified ms-game-data catalog), keeping any legacy value visible
+    // Native mineable resources (`WBP_MiningDroneBay` filters strictly by `Tag == "ore"`), keeping any legacy value visible
     const miningOptions =
-      singleModule.miningItem && !RAW_CATALOG_ITEMS.some((it) => it.id === singleModule.miningItem)
+      singleModule.miningItem && !MINEABLE_CATALOG_ITEMS.some((it) => it.id === singleModule.miningItem)
         ? [
-            ...RAW_CATALOG_ITEMS,
+            ...MINEABLE_CATALOG_ITEMS,
             ...(CATALOG_ITEMS.find((it) => it.id === singleModule.miningItem)
               ? [CATALOG_ITEMS.find((it) => it.id === singleModule.miningItem)!]
               : []),
           ]
-        : RAW_CATALOG_ITEMS;
+        : MINEABLE_CATALOG_ITEMS;
 
     const updateDockSlot = (portIndex: number, nextItemId: string, nextMode?: 'unload' | 'load') => {
       const existing = (singleModule.dockPorts ?? []).filter((p) => p.portIndex !== portIndex);
