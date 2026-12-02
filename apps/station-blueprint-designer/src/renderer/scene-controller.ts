@@ -869,17 +869,17 @@ class FloorRenderBucket {
   ): void {
     const effDetailLod = isFocus ? detailLod : 0.0;
     const effMicroLod = isFocus ? microLod : 0.0;
-    // Unified Distance-Graded Semantic Overlay LOD:
-    // - Macro overview (>165m station / >85m ship): 0 text, 0 badges (pure architectural silhouettes)
-    // - Mid distance: icon badges on machines/containers/functional modules + explicit user module notes
-    // - Close distance (<=44m building view): icon badges + explicit user building/signpost notes
+    // Unified Distance-Graded Semantic Overlay LOD (harmonized with 95m/140m Building<->Station thresholds):
+    // - Macro overview (>240m station / >85m ship): 0 text, 0 badges (pure architectural silhouettes)
+    // - Mid distance: DSP-style centered icon badges throughout Building View (<=148m) & Station mid-range (<=220m) + explicit module notes
+    // - Close distance (<=72m building view): icon badges + explicit user building/signpost notes
     const focusVisible = isFocus && opacity >= 0.45;
-    const showStNotes = focusVisible && viewMode === 'station' && cameraDist <= (isShip ? 85 : 165);
+    const showStNotes = focusVisible && viewMode === 'station' && cameraDist <= (isShip ? 85 : 240);
     const showStIcons =
       focusVisible &&
-      ((viewMode === 'station' && cameraDist <= 155) || (viewMode === 'building' && cameraDist <= 96));
-    const showBldIcons = focusVisible && viewMode === 'building' && cameraDist <= 96;
-    const showBldNotes = focusVisible && viewMode === 'building' && cameraDist <= 44;
+      ((viewMode === 'station' && cameraDist <= 220) || (viewMode === 'building' && cameraDist <= 148));
+    const showBldIcons = focusVisible && viewMode === 'building' && cameraDist <= 148;
+    const showBldNotes = focusVisible && viewMode === 'building' && cameraDist <= 72;
 
     if (this.appliedViewMode !== viewMode) {
       this.appliedViewMode = viewMode;
@@ -2614,13 +2614,13 @@ export class CadSceneController {
   }
 
   private computeDistanceLod(dist = this.rig.currentDistance): number {
-    // True workload LOD: fades smoothly to 0 by 210m so far detail lines stop submitting completely
-    return THREE.MathUtils.clamp(1.0 - (dist - 62) / 148, 0.0, 1.0);
+    // True workload LOD: stays crisp across the full Building View workspace (<=105m), fades cleanly to 0 by 260m
+    return THREE.MathUtils.clamp(1.0 - (dist - 105) / 155, 0.0, 1.0);
   }
 
   private computeMicroLod(dist = this.rig.currentDistance): number {
-    // Belt speed chevrons: crisp up to 34m, cleanly zeroed past 68m
-    return THREE.MathUtils.clamp(1.0 - (dist - 34) / 34, 0.0, 1.0);
+    // Belt speed chevrons: crisp up to 42m, cleanly zeroed past 88m
+    return THREE.MathUtils.clamp(1.0 - (dist - 42) / 46, 0.0, 1.0);
   }
 
   /**

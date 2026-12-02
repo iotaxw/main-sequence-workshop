@@ -32,8 +32,8 @@ const SHIP_PITCH_SNAP_RADS = [
 
 export const MIN_DISTANCE = 9;
 export const MAX_DISTANCE = 1200;
-export const ZOOM_ENTER_BUILDING = 44; // Crossing below enters Building View
-export const ZOOM_EXIT_TO_STATION = 62; // Crossing above returns to Station Overview (hysteresis!)
+export const ZOOM_ENTER_BUILDING = 95; // Zooming in below 95m (~2x2 modules visible) enters Building View
+export const ZOOM_EXIT_TO_STATION = 140; // Zooming out above 140m (~3x3 modules visible) returns to Station Overview (45m hysteresis!)
 
 export interface CameraSnapshot {
   targetX: number;
@@ -170,7 +170,7 @@ export class CadCameraRig {
   setViewMode(mode: ViewMode, animateDistance = false): void {
     this.viewMode = mode;
     if (animateDistance) {
-      this.targetDistance = mode === 'building' ? 28 : 88;
+      this.targetDistance = mode === 'building' ? 48 : 175;
       if (mode === 'building' && this.targetPitch < (48 * Math.PI) / 180) {
         // When entering building view, tilt nicely toward the floor
         this.targetPitch = PITCH_SNAP_PRESETS[1].rad;
@@ -300,12 +300,14 @@ export class CadCameraRig {
       this.targetPitch = THREE.MathUtils.lerp(this.targetPitch, (64 * Math.PI) / 180, 0.08);
     }
 
-    // Hysteresis view-mode switching (disabled for ship blueprints which have no interior building layer)
+    // Directional hysteresis view-mode switching (disabled for ship blueprints which have no interior building layer):
+    // - Only enter Building View while zooming IN (never while zooming out from a small station!)
+    // - Only exit to Station Overview while zooming OUT (never while zooming in!)
     if (!this.lockStationView) {
-      if (this.viewMode === 'station' && nextDist < ZOOM_ENTER_BUILDING) {
+      if (this.viewMode === 'station' && nextDist < prevDist && nextDist < ZOOM_ENTER_BUILDING) {
         this.viewMode = 'building';
         this.onAutoViewModeChange?.('building');
-      } else if (this.viewMode === 'building' && nextDist > ZOOM_EXIT_TO_STATION) {
+      } else if (this.viewMode === 'building' && nextDist > prevDist && nextDist > ZOOM_EXIT_TO_STATION) {
         this.viewMode = 'station';
         this.onAutoViewModeChange?.('station');
       }
