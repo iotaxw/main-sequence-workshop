@@ -7,13 +7,17 @@ use std::collections::{BTreeMap, HashMap};
 /// Deterministic 100% coverage gate:
 /// - Every single Station Module in Build 26639889 catalog (27/27) across all 4 rotations (108 placements)
 /// - Every single Interior Buildable in Build 26639889 catalog (36/36) across all 4 rotations (144 placements)
-/// - Every single Recipe (83/83) & Item (81/81) native-name bijectivity
+/// - Every single Automated Recipe (65/65: [reachable, unreachable-ea] x [automated]) & Registered Item (71/71) native-name bijectivity
 /// - Lossless 2-hop GVAS .sav <-> Canonical round-trip with ZERO warnings!
 #[test]
 fn exhaustive_100_percent_module_buildable_recipe_item_coverage() {
     let cat = catalog();
-    assert_eq!(cat.modules_by_id.len(), 27, "expected all 27 Build 26639889 station modules");
-    assert_eq!(cat.buildables_by_id.len(), 36, "expected all 36 Build 26639889 buildables");
+    assert_eq!(cat.build_id, GAME_BUILD_ID, "catalog build_id must match GAME_BUILD_ID");
+    assert!(is_compatible_build_id("26639889"), "Build 26639889 must stay declared compatible");
+    assert_eq!(cat.modules_by_id.len(), 27, "expected all 27 station modules");
+    assert_eq!(cat.buildables_by_id.len(), 36, "expected all 36 buildables");
+    assert_eq!(cat.recipe_canonical_to_native.len(), 65, "expected 65 automated recipes ([reachable, unreachable-ea] x [automated])");
+    assert_eq!(cat.item_canonical_to_native.len(), 71, "expected 71 registered items from unified master DB");
 
     // 1. 100% Recipe & Item bijectivity + audited typo overrides
     assert_eq!(recipe_canonical_to_native("REC_MageticCoils"), "magneticcoils");

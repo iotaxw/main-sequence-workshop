@@ -69,7 +69,25 @@ export function createCrispLineMaterial(opts: CrispLineOptions): LineMaterial {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uEdgeRatio = { value: edgeRatio };
 
-    // 1. Safe zero-length guard + exact screen-space segment length (CSS px) for analytical Nyquist prefilter
+    // 1. Projective view-space depth pull-forward along camera ray:
+    //    Scaling view-space (x,y,z) toward the camera preserves exact screen-space XY projection (x/z invariant!)
+    //    while eliminating self-occlusion of coplanar vertical edges, chamfer corners, glass mullions, and antenna
+    //    roots against solid matte occlusion prisms (back-facing occluded edges remain cleanly hidden behind solids).
+    shader.vertexShader = shader.vertexShader.replace(
+      'vec4 clipStart = projectionMatrix * start;\n\t\t\tvec4 clipEnd = projectionMatrix * end;',
+      `if ( perspective ) {
+				float _sDist = max( -start.z, 0.05 );
+				float _eDist = max( -end.z, 0.05 );
+				float _sBias = clamp( _sDist * 0.0028, 0.025, 0.28 );
+				float _eBias = clamp( _eDist * 0.0028, 0.025, 0.28 );
+				start.xyz *= max( 0.05, 1.0 - _sBias / _sDist );
+				end.xyz   *= max( 0.05, 1.0 - _eBias / _eDist );
+			}
+			vec4 clipStart = projectionMatrix * start;
+			vec4 clipEnd = projectionMatrix * end;`
+    );
+
+    // 2. Safe zero-length guard + exact screen-space segment length (CSS px) for analytical Nyquist prefilter
     shader.vertexShader = 'varying float vSegLenPx;\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace(
       'dir = normalize( dir );',
@@ -111,7 +129,7 @@ export function createCrispLineMaterial(opts: CrispLineOptions): LineMaterial {
 					alpha *= _cov;`
     );
   };
-  mat.customProgramCacheKey = () => (opts.dashed ? 'crisp-cad-line-dashed-v4' : 'crisp-cad-line-v4');
+  mat.customProgramCacheKey = () => (opts.dashed ? 'crisp-cad-line-dashed-v5' : 'crisp-cad-line-v5');
 
   return mat;
 }

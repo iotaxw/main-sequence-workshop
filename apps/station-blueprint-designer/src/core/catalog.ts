@@ -1,8 +1,29 @@
-import rawCatalog from '../data/catalog-26639889.json';
+import rawCatalog from '../data/catalog.json';
 import type { Lang } from './i18n';
 import type { BuildableDef, GameCatalog, RecipeDef, StationModuleDef } from './types';
 
 export const CATALOG: GameCatalog = rawCatalog as unknown as GameCatalog;
+
+export type CompatIdKind = 'items' | 'recipes' | 'buildables' | 'modules';
+
+export function isCompatibleBuildId(buildId: string): boolean {
+  if (buildId === CATALOG.game.buildId) return true;
+  return CATALOG.game.compatibleBuildIds?.includes(buildId) ?? false;
+}
+
+export function resolveCompatId(kind: CompatIdKind, id: string): string {
+  const table = CATALOG.compat?.idMigrations?.[kind];
+  if (!table) return id;
+  let current = id;
+  const visited = new Set<string>([current]);
+  while (Object.prototype.hasOwnProperty.call(table, current)) {
+    const next = table[current];
+    if (!next || visited.has(next)) break;
+    visited.add(next);
+    current = next;
+  }
+  return current;
+}
 
 const moduleMap = new Map<string, StationModuleDef>();
 for (const m of CATALOG.stationModules) {
@@ -80,14 +101,24 @@ export function humanizeGameId(rawId: string): string {
 
 const recipeMap = new Map<string, RecipeDef>();
 const recipesByCrafter = new Map<string, RecipeDef[]>();
-const itemNameMap = new Map<string, string>();
+const itemNameZhMap = new Map<string, string>();
+const itemNameEnMap = new Map<string, string>();
+
+if (Array.isArray(CATALOG.items) && CATALOG.items.length > 0) {
+  for (const it of CATALOG.items) {
+    itemNameZhMap.set(it.id, it.nameZh);
+    itemNameEnMap.set(it.id, it.nameEn);
+  }
+}
+
 for (const r of CATALOG.recipes) {
   recipeMap.set(r.id, r);
   const list = recipesByCrafter.get(r.crafterId) ?? [];
   list.push(r);
   recipesByCrafter.set(r.crafterId, list);
   for (const x of [...r.inputs, ...r.outputs]) {
-    if (!itemNameMap.has(x.itemId)) itemNameMap.set(x.itemId, x.nameZh);
+    if (!itemNameZhMap.has(x.itemId)) itemNameZhMap.set(x.itemId, x.nameZh);
+    if (!itemNameEnMap.has(x.itemId)) itemNameEnMap.set(x.itemId, humanizeGameId(x.itemId));
   }
 }
 
@@ -95,22 +126,83 @@ export interface CatalogItemEntry {
   id: string;
   nameZh: string;
   nameEn: string;
+  shortCode?: string;
+  availability?: 'reachable' | 'unreachable-ea';
+  category?: string;
+  nativeOrder?: number;
 }
 
-export const CATALOG_ITEMS: CatalogItemEntry[] = Array.from(itemNameMap.entries())
-  .map(([id, nameZh]) => ({ id, nameZh, nameEn: humanizeGameId(id) }))
-  .sort((a, b) => a.nameZh.localeCompare(b.nameZh, 'zh-Hans'));
+/**
+ * Items in `CATALOG.items` that are NOT part of the 90 authorized public PNG icon set
+ * (never fire a 404 request; UI & canvas badges render a crisp vector/monogram fallback).
+ */
+const ITEMS_WITHOUT_PUBLIC_PNG = new Set<string>(['ITEM_RelicCore']);
+
+const itemIconSet = new Set<string>();
+if (Array.isArray(CATALOG.items)) {
+  for (const it of CATALOG.items) {
+    if (!ITEMS_WITHOUT_PUBLIC_PNG.has(it.id)) {
+      itemIconSet.add(it.id);
+    }
+  }
+}
+
+export function getItemIconUrl(itemId: string | null | undefined): string | null {
+  if (!itemId) return null;
+  return itemIconSet.has(itemId) ? `./icons/${itemId}.png` : null;
+}
+
+export function getItemShortCode(itemId: string): string {
+  const it = CATALOG.items?.find((x) => x.id === itemId);
+  if (it?.shortCode) return it.shortCode;
+  return humanizeGameId(itemId).slice(0, 3).toUpperCase();
+}
+
+export const CATALOG_ITEMS: CatalogItemEntry[] =
+  Array.isArray(CATALOG.items) && CATALOG.items.length > 0
+    ? CATALOG.items
+        .map((it) => ({
+          id: it.id,
+          nameZh: it.availability === 'unreachable-ea' ? `${it.nameZh} (不可达)` : it.nameZh,
+          nameEn: it.availability === 'unreachable-ea' ? `${it.nameEn} (N/A)` : it.nameEn,
+          shortCode: it.shortCode,
+          availability: it.availability,
+          category: it.category,
+          nativeOrder: it.nativeOrder,
+        }))
+        .sort((a, b) => (a.nativeOrder ?? 9999) - (b.nativeOrder ?? 9999) || a.nameZh.localeCompare(b.nameZh, 'zh-Hans'))
+    : Array.from(itemNameZhMap.entries())
+        .map(([id, nameZh]) => ({ id, nameZh, nameEn: itemNameEnMap.get(id) ?? humanizeGameId(id) }))
+        .sort((a, b) => a.nameZh.localeCompare(b.nameZh, 'zh-Hans'));
+
+/** Raw mineable resources (`category === 'raw'`) for Mining Drone Bay target selection. */
+export const RAW_CATALOG_ITEMS: CatalogItemEntry[] = CATALOG_ITEMS.filter((it) => it.category === 'raw');
+
+/** Reachable in-game items (excludes EA unreachable items unless already present on an imported save). */
+export const REACHABLE_CATALOG_ITEMS: CatalogItemEntry[] = CATALOG_ITEMS.filter(
+  (it) => it.availability !== 'unreachable-ea'
+);
 
 export function getItemNameZh(itemId: string): string {
-  return itemNameMap.get(itemId) ?? getBuildableDef(itemId)?.nameZh ?? itemId;
+  return itemNameZhMap.get(itemId) ?? getBuildableDef(itemId)?.nameZh ?? itemId;
 }
 
 export function getItemName(itemId: string, lang: Lang): string {
-  return lang === 'en' ? humanizeGameId(itemId) : getItemNameZh(itemId);
+  if (lang === 'en') {
+    return itemNameEnMap.get(itemId) ?? getBuildableDef(itemId)?.nameEn ?? humanizeGameId(itemId);
+  }
+  return getItemNameZh(itemId);
 }
 
 export function getRecipeName(recipe: RecipeDef, lang: Lang): string {
-  return lang === 'en' ? humanizeGameId(recipe.id) : recipe.nameZh;
+  if (lang === 'en') {
+    if (recipe.nameEn && !recipe.nameEn.startsWith('REC_')) {
+      return recipe.nameEn;
+    }
+    const base = humanizeGameId(recipe.id);
+    return recipe.availability === 'unreachable-ea' ? `${base} (N/A)` : base;
+  }
+  return recipe.nameZh;
 }
 
 export function getModuleName(def: StationModuleDef, lang: Lang): string {

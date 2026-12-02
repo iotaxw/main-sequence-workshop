@@ -28,6 +28,7 @@ interface ToolActionBarProps {
   badge?: string;
   tone?: 'default' | 'accent' | 'danger';
   hints: KeyHintItem[];
+  extra?: React.ReactNode;
 }
 
 export const ToolActionBar: React.FC<ToolActionBarProps> = ({
@@ -35,6 +36,7 @@ export const ToolActionBar: React.FC<ToolActionBarProps> = ({
   badge,
   tone = 'default',
   hints,
+  extra,
 }) => (
   <div className={`cad-tool-banner tone-${tone}`} role="status" aria-live="off">
     <span className="cad-op-mode">
@@ -42,6 +44,12 @@ export const ToolActionBar: React.FC<ToolActionBarProps> = ({
       <span className="cad-op-title">{mode}</span>
       {badge && <span className="cad-op-tag">{badge}</span>}
     </span>
+    {extra && (
+      <>
+        <span className="cad-op-sep" aria-hidden="true" />
+        {extra}
+      </>
+    )}
     {hints.length > 0 && (
       <>
         <span className="cad-op-sep" aria-hidden="true" />

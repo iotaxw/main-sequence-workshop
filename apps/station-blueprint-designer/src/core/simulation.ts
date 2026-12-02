@@ -2504,6 +2504,135 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
     }
   }
 
+  // 8B. Static Graph Unconditional Multi-Source Reachability Audit:
+  //     Ignores balancer priority gating, cold-start zero-flow, and upstream starvation so ANY topological
+  //     side-merge / overflow contamination (e.g. a priority-balancer overflow arm accidentally T-merging into
+  //     another strain's reseed loop!) is deterministically caught in O(V+E) regardless of runtime regime.
+  const staticNodeItems = new Map<string, Set<string>>();
+  const staticQueue: Array<{ id: string; item: string }> = [];
+  const seedStatic = (id: string, item: string) => {
+    let set = staticNodeItems.get(id);
+    if (!set) {
+      set = new Set<string>();
+      staticNodeItems.set(id, set);
+    }
+    if (!set.has(item)) {
+      set.add(item);
+      staticQueue.push({ id, item });
+    }
+  };
+
+  // Seed 1: All configured machines & virtual observatories (ignoring dynamic efficiency / zero flow)
+  for (const b of simNodes) {
+    const def = defById.get(b.id);
+    if (!def || (def.kind !== 'crafter' && def.kind !== 'research') || !b.recipeId) continue;
+    const rec = getRecipeDef(b.recipeId);
+    if (!rec || rec.outputs.length === 0) continue;
+    const pMap = crafterPortOutputItem.get(b.id);
+    for (const oe of outEdges.get(b.id) ?? []) {
+      const bound = pMap?.get(oe.portIndex ?? -1);
+      if (bound) {
+        seedStatic(oe.toId, bound);
+      } else if (oe.filterItem) {
+        seedStatic(oe.toId, oe.filterItem);
+      } else if (rec.outputs.length === 1) {
+        seedStatic(oe.toId, rec.outputs[0].itemId);
+      } else {
+        for (const o of rec.outputs) seedStatic(oe.toId, o.itemId);
+      }
+    }
+  }
+  // Seed 2: All identified external entries (dock / doorway / wall-stub)
+  for (const [eid, itemId] of entryItem.entries()) {
+    if (itemId) seedStatic(eid, itemId);
+  }
+  // Seed 3: Explicit single-item filtered containers
+  for (const b of doc.buildings) {
+    const def = defById.get(b.id);
+    if (def?.kind === 'container' && b.filterItems && b.filterItems.length === 1) {
+      for (const oe of outEdges.get(b.id) ?? []) {
+        seedStatic(oe.toId, b.filterItems[0]);
+      }
+    }
+  }
+
+  // Index elevator shaft column membership for unconditional cross-deck propagation
+  const elevColByInBid = new Map<string, string[]>();
+  for (const [colKey, ins] of elevInByCol.entries()) {
+    for (const rec of ins) {
+      const arr = elevColByInBid.get(rec.bid);
+      if (arr) arr.push(colKey);
+      else elevColByInBid.set(rec.bid, [colKey]);
+    }
+  }
+  const staticElevColItems = new Map<string, Set<string>>();
+
+  // Unconditional BFS label propagation (balancers propagate BOTH priority & overflow arms unconditionally!)
+  for (let qi = 0; qi < staticQueue.length; qi++) {
+    const { id, item } = staticQueue[qi];
+    const def = defById.get(id);
+    if (!def) continue;
+    if (def.kind === 'crafter' || def.kind === 'research' || def.kind === 'reactor') continue;
+    if (def.kind === 'container') {
+      const b = buildingById.get(id);
+      if (b?.filterItems && b.filterItems.length > 0 && !b.filterItems.includes(item)) continue;
+      // Pass through single-item buffer containers cleanly; stop on multi-item hubs
+      if ((staticNodeItems.get(id)?.size ?? 0) > 1) continue;
+    }
+    for (const oe of outEdges.get(id) ?? []) {
+      if (oe.filterItem && oe.filterItem !== item) continue;
+      seedStatic(oe.toId, item);
+    }
+    const cols = elevColByInBid.get(id);
+    if (cols) {
+      for (const colKey of cols) {
+        let cset = staticElevColItems.get(colKey);
+        if (!cset) {
+          cset = new Set<string>();
+          staticElevColItems.set(colKey, cset);
+        }
+        if (!cset.has(item)) {
+          cset.add(item);
+          for (const outRec of elevOutByCol.get(colKey) ?? []) {
+            if (outRec.filterItem && outRec.filterItem !== item) continue;
+            seedStatic(outRec.bid, item);
+          }
+        }
+      }
+    }
+  }
+
+  // Flag static-reachable mixed elevator shafts (even if one feeding branch is currently 0-flow/cold-start)
+  for (const [colKey, cset] of staticElevColItems.entries()) {
+    if (cset.size <= 1) continue;
+    const names = Array.from(cset).map(getItemNameZh).join(' + ');
+    for (const inRec of elevInByCol.get(colKey) ?? []) {
+      const eb = buildingById.get(inRec.bid);
+      if (!eb) continue;
+      pushIssue(
+        'error',
+        'elevator-mixed-shaft',
+        `电梯井静态潜在混料 (${eb.x},${eb.y})：同井柱可达多种物品（${names}），稳态/溢流期将堵死实机 ItemColumns`,
+        eb.floor,
+        eb.x,
+        eb.y,
+        eb.id
+      );
+    }
+  }
+
+  // Precompute static-mixed logistics nodes so we ONLY flag the exact static merge origin (首个静态混合位)!
+  const staticMixedLogisticsIds = new Set<string>();
+  for (const b of doc.buildings) {
+    const def = defById.get(b.id);
+    if (!def) continue;
+    if (def.kind === 'belt' || def.kind === 'underground' || def.kind === 'splitter' || def.kind === 'balancer') {
+      if ((staticNodeItems.get(b.id)?.size ?? 0) > 1) {
+        staticMixedLogisticsIds.add(b.id);
+      }
+    }
+  }
+
   for (const b of doc.buildings) {
     const def = defById.get(b.id);
     if (!def) continue;
@@ -2572,6 +2701,8 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
 
       const hasPortFilter = b.portFilters && Object.keys(b.portFilters).length > 0;
       const upstreamAlreadyMixed = (inEdges.get(b.id) ?? []).some((ie) => mixedLogisticsIds.has(ie.fromId));
+      const staticItems = staticNodeItems.get(b.id);
+      const upstreamAlreadyStaticMixed = (inEdges.get(b.id) ?? []).some((ie) => staticMixedLogisticsIds.has(ie.fromId));
       if (nonZeroItems.length > 1 && !upstreamAlreadyMixed && def.kind === 'belt') {
         pushIssue(
           'warn',
@@ -2587,6 +2718,22 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
           'warn',
           'mixed-item-belt',
           `分流器混料位 (${b.x},${b.y}) 未配置过滤：${nonZeroItems.map(getItemNameZh).join(' + ')}`,
+          b.floor,
+          b.x,
+          b.y,
+          b.id
+        );
+      } else if (
+        staticItems &&
+        staticItems.size > 1 &&
+        !upstreamAlreadyStaticMixed &&
+        (def.kind === 'belt' || def.kind === 'balancer' || (def.kind === 'splitter' && !hasPortFilter))
+      ) {
+        const sNames = Array.from(staticItems).map(getItemNameZh).join(' + ');
+        pushIssue(
+          'warn',
+          'mixed-item-belt',
+          `静态潜在混料位 (${b.x},${b.y})（纯图论可达，含优先平衡器溢流/冷启动支路）：${sNames}`,
           b.floor,
           b.x,
           b.y,

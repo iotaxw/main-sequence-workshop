@@ -156,15 +156,45 @@ export interface BuildableDef {
   sourceAsset: string;
 }
 
+export type RecipeAvailability = 'reachable' | 'unreachable-ea';
+export type CraftingCategory = 'automated' | 'handcraft-only';
+export type UnlockSource = 'starter' | 'tech-tree' | 'side-unlock' | 'none';
+
+export interface CatalogItemDef {
+  id: string;
+  nativeName?: string;
+  nameEn: string;
+  nameZh: string;
+  shortCode?: string;
+  category?: string;
+  registryCategory?: string | null;
+  availability?: RecipeAvailability;
+  nativeOrder?: number | null;
+}
+
 export interface RecipeDef {
   id: string;
+  nativeName?: string;
   crafterId: string;
   nameEn: string;
   nameZh: string;
   shortCode: string;
   durationSeconds?: number;
+  availability?: RecipeAvailability;
+  craftingCategory?: CraftingCategory;
+  canWorkbenchHandcraft?: boolean;
+  unlockSource?: UnlockSource;
   inputs: Array<{ itemId: string; nameZh: string; quantity?: number }>;
   outputs: Array<{ itemId: string; nameZh: string; quantity?: number; isByproduct?: boolean }>;
+}
+
+export interface GameCatalogCompat {
+  idMigrations?: {
+    items?: Record<string, string>;
+    recipes?: Record<string, string>;
+    buildables?: Record<string, string>;
+    modules?: Record<string, string>;
+  };
 }
 
 export interface GameCatalog {
@@ -173,12 +203,18 @@ export interface GameCatalog {
     id: string;
     buildId: string;
     engineVersion: string;
-    extractedAt: string;
-    source: string;
+    compatibleBuildIds?: string[];
+    extractedAt?: string;
+    source?: string;
+    rawLibrary?: string;
+    masterSource?: string;
+    recipeScope?: string;
   };
+  compat?: GameCatalogCompat;
   stationModules: StationModuleDef[];
   shipModules?: StationModuleDef[];
   buildables: BuildableDef[];
+  items?: CatalogItemDef[];
   recipes: RecipeDef[];
 }
 

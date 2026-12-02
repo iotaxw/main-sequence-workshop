@@ -871,6 +871,69 @@ export function mirrorSelectionInPlaceCmd(
  * Multi-layer Box Selection (shapez 2 style!)
  * `boxMinX..boxMaxY` in world meters.
  */
+export type BuildingSelectFilter = 'all' | 'machines' | 'logistics';
+
+export function matchesBuildingSelectFilter(
+  def: { kind: string },
+  filter: BuildingSelectFilter = 'all'
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'machines') {
+    return def.kind === 'crafter' || def.kind === 'research' || def.kind === 'reactor';
+  }
+  return (
+    def.kind === 'belt' ||
+    def.kind === 'underground' ||
+    def.kind === 'splitter' ||
+    def.kind === 'balancer' ||
+    def.kind === 'container'
+  );
+}
+
+/**
+ * Select all buildings of the exact same `type` (and matching `recipeId` when configured)
+ * inside the same containing station module (or same floor if standalone) as `seedBuildingId`.
+ */
+export function selectSameMachinesInModule(doc: BlueprintDocument, seedBuildingId: string): string[] {
+  const bIdx = getBuildingSpatialIndex(doc.buildings);
+  const seed = bIdx.buildingById.get(seedBuildingId);
+  if (!seed) return [];
+  const seedDef = getBuildableDef(seed.type);
+  if (!seedDef) return [seed.id];
+
+  const [sw, sd] = getBuildingSizeCells(seedDef, seed.rotation);
+  const scx = seed.x + sw / 2;
+  const scy = seed.y + sd / 2;
+  const floorMods = getModuleSpatialIndex(doc.modules).modulesByFloor.get(seed.floor) ?? [];
+  let hostBounds: [number, number, number, number] | null = null;
+  for (const m of floorMods) {
+    const mDef = getModuleDef(m.type);
+    if (!mDef) continue;
+    const [x0, y0, x1, y1] = getModuleBoundsM(m, mDef);
+    if (scx >= x0 && scx <= x1 && scy >= y0 && scy <= y1) {
+      hostBounds = [x0, y0, x1, y1];
+      break;
+    }
+  }
+
+  const floorBlds = bIdx.buildingsByFloor.get(seed.floor) ?? [];
+  const matched: string[] = [];
+  for (const b of floorBlds) {
+    if (b.type !== seed.type) continue;
+    if (seed.recipeId && b.recipeId !== seed.recipeId) continue;
+    if (hostBounds) {
+      const def = getBuildableDef(b.type);
+      if (!def) continue;
+      const [bw, bd] = getBuildingSizeCells(def, b.rotation);
+      const cx = b.x + bw / 2;
+      const cy = b.y + bd / 2;
+      if (cx < hostBounds[0] || cx > hostBounds[2] || cy < hostBounds[1] || cy > hostBounds[3]) continue;
+    }
+    matched.push(b.id);
+  }
+  return matched.length > 0 ? matched : [seed.id];
+}
+
 export function boxSelectEntities(
   doc: BlueprintDocument,
   box: { minX: number; minY: number; maxX: number; maxY: number },
@@ -879,9 +942,10 @@ export function boxSelectEntities(
     focusFloor: number;
     hideAbove: boolean;
     layerMode: SelectionLayerMode;
+    buildingFilter?: BuildingSelectFilter;
   }
 ): SelectionState {
-  const { viewMode, focusFloor, hideAbove, layerMode } = options;
+  const { viewMode, focusFloor, hideAbove, layerMode, buildingFilter = 'all' } = options;
 
   const isShip = doc.category === 'ship';
   const floorAllowed = (floor: number, span = 1): boolean => {
@@ -944,7 +1008,7 @@ export function boxSelectEntities(
       for (let i = 0; i < list.length; i++) {
         const b = list[i];
         const def = getBuildableDef(b.type);
-        if (!def) continue;
+        if (!def || !matchesBuildingSelectFilter(def, buildingFilter)) continue;
         const [w, d] = getBuildingSizeCells(def, b.rotation);
         if (b.x + w >= box.minX && b.x <= box.maxX && b.y + d >= box.minY && b.y <= box.maxY) {
           buildingIds.push(b.id);

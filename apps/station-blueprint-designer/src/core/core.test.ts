@@ -18,9 +18,11 @@ import {
 } from './belt-router';
 import {
   CATALOG,
+  RAW_CATALOG_ITEMS,
   SHIP_MODULES,
   canModuleRotate,
   getBuildableDef,
+  getItemIconUrl,
   getItemName,
   getModuleDef,
   getModuleMirrorId,
@@ -29,7 +31,7 @@ import {
   getRecipesForCrafter,
   isModuleRotationSymmetric,
 } from './catalog';
-import { createStarterBlueprint, deserializeBlueprint, serializeBlueprint } from './codec';
+import { createStarterBlueprint, deserializeBlueprint, deserializeBlueprintObject, serializeBlueprint } from './codec';
 import { checkBlueprintWorkbench } from './workbench-check';
 import {
   boxSelectEntities,
@@ -47,6 +49,7 @@ import {
   placeModuleCmd,
   redoHistory,
   rotateBlueprint,
+  selectSameMachinesInModule,
   stampBlueprintCmd,
   undoHistory,
   updateBuildingConfigCmd,
@@ -198,13 +201,33 @@ function computeLegacyUndergroundLinksForTest(doc: ReturnType<typeof createEmpty
   return links;
 }
 
-describe('Build 26639889 catalog verification', () => {
+describe('Unified Build 26885430 catalog verification', () => {
   it('includes all extracted station modules, buildables, and recipes with binary-verified dimensions', () => {
-    expect(CATALOG.game.buildId).toBe('26639889');
+    expect(CATALOG.game.buildId).toBe('26885430');
+    expect(CATALOG.game.compatibleBuildIds).toContain('26639889');
     expect(CATALOG.stationModules.length).toBeGreaterThanOrEqual(27);
     expect(getModuleDef('BPO_StationArmour_01B')?.blockBoundsM?.minZ).toBeLessThan(0);
     expect(CATALOG.buildables.length).toBeGreaterThanOrEqual(33);
-    expect(CATALOG.recipes.length).toBeGreaterThanOrEqual(80);
+    // Unified master DB projection: [reachable, unreachable-ea (tagged)] x [automated] = 65 recipes + 71 registered items
+    expect(CATALOG.items?.length).toBe(71);
+    expect(CATALOG.recipes.length).toBe(65);
+    expect(CATALOG.recipes.every((r) => r.craftingCategory === 'automated')).toBe(true);
+    const unreachableRecipes = CATALOG.recipes.filter((r) => r.availability === 'unreachable-ea');
+    expect(unreachableRecipes.map((r) => r.id).sort()).toEqual([
+      'REC_CobaltSynthesis',
+      'REC_GraphiteSynthesis',
+      'REC_RepairKitElectric',
+      'REC_RepairKitHull',
+      'REC_ServoPlates',
+    ]);
+    for (const r of unreachableRecipes) {
+      expect(getRecipeName(r, 'zh')).toContain('(不可达)');
+      expect(getRecipeName(r, 'en')).toContain('(N/A)');
+    }
+    // Non-production legacy & handcraft-only Armoury recipes are excluded
+    for (const excludedId of ['REC_Assembler', 'REC_Thruster', 'REC_UpgradesShipSpeed_1', 'REC_BackpackMk1', 'REC_Exosuit']) {
+      expect(getRecipeDef(excludedId)).toBeUndefined();
+    }
 
     // Binary-verified 7x7 bounds for Supercomputer & Growth Chamber
     expect(getBuildableDef('DAT_Supercomputer')?.size).toEqual([7, 7]);
@@ -219,6 +242,44 @@ describe('Build 26639889 catalog verification', () => {
     expect(modB?.floors[1].shape).toBe('ring');
 
     // Recipes linked to crafter types
+    expect(CATALOG.recipes.length).toBeGreaterThanOrEqual(65);
+  });
+
+  it('loads Build 26639889 blueprints without spurious Build mismatch warnings while still flagging unknown Builds', () => {
+    const legacyRes = deserializeBlueprintObject({
+      format: 'station-blueprint-designer',
+      formatVersion: 2,
+      id: 'bp_legacy_26639889',
+      name: 'Legacy 26639889 Blueprint',
+      gameData: { buildId: '26639889', catalogVersion: 1 },
+      modules: [{ id: 'm1', type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }],
+      buildings: [],
+    });
+    expect(legacyRes.ok).toBe(true);
+    if (legacyRes.ok) {
+      expect(legacyRes.warnings).toEqual([]);
+      expect(legacyRes.doc.gameData.buildId).toBe('26639889');
+    }
+
+    const unknownRes = deserializeBlueprintObject({
+      format: 'station-blueprint-designer',
+      formatVersion: 2,
+      id: 'bp_unknown_build',
+      name: 'Unknown Build Blueprint',
+      gameData: { buildId: '99999999', catalogVersion: 1 },
+      modules: [{ id: 'm1', type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }],
+      buildings: [],
+    });
+    expect(unknownRes.ok).toBe(true);
+    if (unknownRes.ok) {
+      expect(unknownRes.warnings.some((w) => w.includes('99999999'))).toBe(true);
+    }
+  });
+});
+
+// Keep original assertions below:
+describe('Unified Build 26885430 catalog craft links', () => {
+  it('links recipes to crafter types', () => {
     expect(getRecipesForCrafter('CRAFT_Assembler').length).toBeGreaterThan(5);
   });
 
@@ -3256,5 +3317,67 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
         expect(hasDashedCollision, `${def.id} should include dashed collision footprint hint`).toBe(true);
       }
     }
+  });
+
+  it('enforces C++ port-toggle truth on reactors/labs, restricts MiningDroneBay to raw resources, and supports machine-only box selection', () => {
+    // 1. ReactorObject & all 7 ResearcherObject labs have fixed input-only ports (configurablePorts === false)
+    const reactor = getBuildableDef('DAT_ReactorMachine')!;
+    expect(reactor.configurablePorts).toBe(false);
+    expect(reactor.ports.length).toBe(8);
+    expect(reactor.ports.every((p) => p.role === 'in')).toBe(true);
+
+    for (const b of CATALOG.buildables) {
+      if (b.kind === 'research') {
+        expect(b.configurablePorts, b.id).toBe(false);
+      } else if (b.kind === 'crafter' || b.kind === 'container' || b.kind === 'splitter') {
+        expect(b.configurablePorts, b.id).toBe(true);
+      }
+    }
+
+    // 2. RAW_CATALOG_ITEMS contains ONLY raw mineable resources & icon URLs respect the 90-PNG boundary
+    expect(RAW_CATALOG_ITEMS.length).toBe(14);
+    expect(RAW_CATALOG_ITEMS.every((it) => it.category === 'raw')).toBe(true);
+    expect(getItemIconUrl('ITEM_TitaniumOre')).toBe('./icons/ITEM_TitaniumOre.png');
+    expect(getItemIconUrl('ITEM_RelicCore')).toBeNull();
+
+    // 3. Machine-only boxSelectEntities filter & selectSameMachinesInModule
+    let doc = createEmptyBlueprint('机器筛选测试');
+    doc = placeModuleCmd(doc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    doc = placeModuleCmd(doc, { type: 'BPO_Station_02A', gx: 2, gy: 0, floor: 0, rotation: 0 }).doc;
+    const r1 = placeBuildingCmd(doc, { type: 'DAT_Refinery', x: 4, y: 4, floor: 0, rotation: 0, recipeId: 'REC_TitaniumPlates' });
+    doc = r1.doc;
+    const r2 = placeBuildingCmd(doc, { type: 'DAT_Refinery', x: 10, y: 4, floor: 0, rotation: 0, recipeId: 'REC_TitaniumPlates' });
+    doc = r2.doc;
+    const r3 = placeBuildingCmd(doc, { type: 'DAT_Refinery', x: 36, y: 4, floor: 0, rotation: 0, recipeId: 'REC_TitaniumPlates' });
+    doc = r3.doc;
+    const b1 = placeBuildingCmd(doc, { type: 'DAT_ConveyorBelt3', x: 7, y: 5, floor: 0, rotation: 0 });
+    doc = b1.doc;
+
+    const fullBox = { minX: 0, minY: 0, maxX: 60, maxY: 20 };
+    const b1Id = b1.addedBuildingIds![0];
+    const r1Id = r1.addedBuildingIds![0];
+    const r2Id = r2.addedBuildingIds![0];
+    const machinesOnly = boxSelectEntities(doc, fullBox, {
+      viewMode: 'building',
+      focusFloor: 0,
+      hideAbove: true,
+      layerMode: 'focus',
+      buildingFilter: 'machines',
+    });
+    expect(machinesOnly.buildingIds.length).toBe(3);
+    expect(machinesOnly.buildingIds).not.toContain(b1Id);
+
+    const logisticsOnly = boxSelectEntities(doc, fullBox, {
+      viewMode: 'building',
+      focusFloor: 0,
+      hideAbove: true,
+      layerMode: 'focus',
+      buildingFilter: 'logistics',
+    });
+    expect(logisticsOnly.buildingIds).toEqual([b1Id]);
+
+    // selectSameMachinesInModule stays strictly inside module 1 (excludes r3 in neighboring module 2)
+    const sameInMod = selectSameMachinesInModule(doc, r1Id);
+    expect(sameInMod.sort()).toEqual([r1Id, r2Id].sort());
   });
 });

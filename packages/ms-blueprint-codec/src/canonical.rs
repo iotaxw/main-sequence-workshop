@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 pub const CANONICAL_FORMAT: &str = "station-blueprint-designer";
 pub const CANONICAL_FORMAT_VERSION: i64 = 2;
-pub const GAME_BUILD_ID: &str = "26639889";
+pub const GAME_BUILD_ID: &str = "26885430";
 pub const CATALOG_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

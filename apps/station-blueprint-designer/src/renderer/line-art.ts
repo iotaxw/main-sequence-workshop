@@ -137,8 +137,8 @@ function createOcclusionMat(color: number, opacity: number, isGhost: boolean): T
     transparent: isGhost || opacity < 0.99,
     opacity: isGhost ? opacity * 0.08 : opacity * 0.98,
     polygonOffset: true,
-    polygonOffsetFactor: 2,
-    polygonOffsetUnits: 3,
+    polygonOffsetFactor: 3,
+    polygonOffsetUnits: 6,
     depthWrite: !isGhost && opacity >= 0.95,
   });
 }
@@ -374,7 +374,8 @@ function buildFlushPortMarker(
   enabled: boolean,
   opacity: number,
   palette: CadThemePalette,
-  compact = false
+  compact = false,
+  colorOverride?: number
 ): THREE.Object3D {
   const pts: number[] = [];
   const along = compact ? 0.145 : 0.27;
@@ -414,7 +415,7 @@ function buildFlushPortMarker(
 
   const segs = buildLineSegments(
     pts,
-    enabled ? palette.portActiveLine : palette.portDisabledLine,
+    colorOverride ?? (enabled ? palette.portActiveLine : palette.portDisabledLine),
     opacity,
     compact ? 0.95 : 1.08,
     'detail'
@@ -1227,7 +1228,8 @@ export function buildMachineLineArt(
   root.add(extrudeGroup);
 
   const isLogistics = def.kind === 'splitter' || def.kind === 'balancer';
-  if (def.configurablePorts || isLogistics) {
+  const isFixedInputMachine = def.kind === 'reactor' || def.kind === 'research';
+  if (def.configurablePorts || isLogistics || isFixedInputMachine) {
     const worldPorts = getBuildingWorldPorts(b, def);
     const markerOp = isGhost ? opacity * 0.82 : opacity;
     for (const wp of worldPorts) {
@@ -1237,8 +1239,8 @@ export function buildMachineLineArt(
       const isPriorityOut = isLogistics && b.priorityOut === idx;
       const hasFilter = isLogistics && Boolean(b.portFilters?.[idx]);
 
-      // Only draw enable/disable port slots for ports that are genuinely toggleable!
-      // (Never draws port-config slots on fixed always-on Splitter input or Balancer lanes!)
+      // Toggleable ports (crafter, container, splitter outputs): emerald on / crimson off.
+      // Fixed input-only machine ports (reactor, research labs): identical flush rectangle in subtle teal-cyan.
       if (canToggle) {
         root.add(
           buildFlushPortMarker(
@@ -1250,6 +1252,20 @@ export function buildMachineLineArt(
             markerOp,
             palette,
             isLogistics
+          )
+        );
+      } else if (isFixedInputMachine && wp.port.role === 'in') {
+        root.add(
+          buildFlushPortMarker(
+            wp.worldX,
+            floorY + 0.025,
+            wp.worldY,
+            wp.side,
+            true,
+            markerOp,
+            palette,
+            false,
+            palette.portFixedInputLine
           )
         );
       }
@@ -1329,6 +1345,7 @@ export function buildStationModuleArt(
 
   const primaryPts: number[] = [];
   const detailPts: number[] = [];
+  const glassPts: number[] = [];
   let roofHeight = 3.2;
 
   let accentColor = palette.linePrimary;
@@ -1403,25 +1420,38 @@ export function buildStationModuleArt(
     }
 
     case 'BPO_CommandModule': {
-      // Binary real SM2_CommandModule_Ext: 14.09x12.18x10.97m (Z in [-2.65..+8.32]), panoramic wrap-around bridge glass & central 3.17m holotable!
-      roofHeight = 10.4;
-      addWestNeck(2.2, 3.8, 2.8);
-      // Underside hull keel (-2.4..0)
-      addChamferPrism(extrudeGroup, 5.2, 4.6, -2.4, 0, 1.5, fillBase, primaryPts, detailPts, { cx: -1.2 });
-      // Main armored bridge hull (0..3.6)
-      addChamferPrism(extrudeGroup, 6.5, 5.75, 0, 3.6, 1.9, fillBase, primaryPts, detailPts, { cx: -0.9 });
-      // Wrap-around panoramic glass command deck (3.6..5.8)
-      addChamferPrism(extrudeGroup, 5.1, 5.65, 3.6, 5.8, 1.7, fillUpper, primaryPts, detailPts, { cx: 0.5 });
-      for (const gz of [-3.2, -1.6, 0, 1.6, 3.2]) {
-        pushSeg(detailPts, 5.6, gz, 5.6, gz, 3.6, 5.8);
-      }
-      // Sculpted dorsal CIC crown (5.8..8.3)
-      addChamferPrism(extrudeGroup, 4.2, 4.1, 5.8, 8.3, 1.25, fillBase, primaryPts, detailPts, { cx: -1.4 });
-      // Central 3.17x3.17m Holotable marker on crown for crisp 2D/3D bridge identity
-      pushPolygon(detailPts, 1.65, 8, 8.34, Math.PI / 8, -0.8, 0);
-      // Twin slender orbital comms antennae spires
-      pushSeg(primaryPts, -2.8, -1.4, -2.8, -1.4, 8.3, roofHeight);
-      pushSeg(primaryPts, -2.8, 1.4, -2.8, 1.4, 8.3, roofHeight - 0.8);
+      // Verified Build 26885430 SM2_CommandModule_Ext + Glass: circular panoramic bridge rotunda
+      // (radius 5.9m centered at (0,0), Z in [-2.65..+5.1], twin dorsal comms spires up to +8.3m) + west neck (-8..-4.8)
+      roofHeight = 8.4;
+      addWestNeck(3.2, 3.25, 3.2);
+      // Tapered underside keel dome (-2.6.. -0.5)
+      addPolyDrum(extrudeGroup, 3.2, 5.55, 16, -2.6, -0.5, 0, fillBase, primaryPts, detailPts, {
+        cx: 0.2,
+        ribCount: 8,
+      });
+      // Lower armored hull ring (-0.5..+0.75)
+      addPolyDrum(extrudeGroup, 5.85, 5.85, 20, -0.5, 0.75, 0, fillBase, primaryPts, detailPts, {
+        cx: 0.2,
+        ribCount: 10,
+      });
+      // 360-degree panoramic command glass drum (+0.75..+3.35)
+      addPolyDrum(extrudeGroup, 5.75, 5.75, 20, 0.75, 3.35, 0, fillUpper, glassPts, glassPts, {
+        cx: 0.2,
+        ribCount: 10,
+      });
+      // Sculpted domed dorsal bridge roof (+3.35..+4.95)
+      addPolyDrum(extrudeGroup, 5.75, 4.15, 20, 3.35, 4.95, 0, fillBase, primaryPts, detailPts, {
+        cx: 0.2,
+        ribCount: 10,
+      });
+      // Central sensor dome + interior holotable crown ring (+4.95..+5.75)
+      addPolyDrum(extrudeGroup, 1.45, 1.05, 12, 4.95, 5.75, 0, fillUpper, primaryPts, detailPts, {
+        cx: 0.2,
+        ribCount: 6,
+      });
+      // Twin slender orbital comms antennae spires on top of the command rotunda
+      pushSeg(primaryPts, -0.65, -0.65, -0.65, -0.65, 5.2, roofHeight);
+      pushSeg(primaryPts, -0.25, 0.7, -0.25, 0.7, 5.2, roofHeight - 0.9);
       break;
     }
 
@@ -1490,26 +1520,25 @@ export function buildStationModuleArt(
     }
 
     case 'BPO_Dock': {
-      // Binary real SM2_Dock_01_Ext: 16.0x11.16x7.21m (Z in [-2.68..+4.52]): streamlined 16m docking tunnel + forward airlock ring + guide fins
-      roofHeight = 4.65;
-      // Underside hull keel (-2.6..0)
-      addChamferPrism(extrudeGroup, 7.6, 4.4, -2.6, 0, 1.1, fillBase, primaryPts, detailPts);
-      // Streamlined main docking corridor spanning full 16m length (-7.9..+7.3)
-      addChamferPrism(extrudeGroup, 7.6, 5.35, 0, 3.6, 1.35, fillBase, primaryPts, detailPts, { cx: -0.25 });
-      // Upper ribbed corridor canopy (3.6..4.65)
-      addChamferPrism(extrudeGroup, 6.2, 3.5, 3.6, roofHeight, 0.9, fillUpper, primaryPts, detailPts, { cx: -0.6 });
-      // Structural hull ribs along corridor
-      for (const rx of [-4.5, -1.5, 1.5, 4.2]) {
-        pushSeg(detailPts, rx, -5.36, rx, -3.5, 3.6, roofHeight);
-        pushSeg(detailPts, rx, 5.36, rx, 3.5, 3.6, roofHeight);
+      // Verified Build 26885430 SM2_Dock_01_Ext (16.0x11.2x7.2m, Z in [-2.68..+4.52]):
+      // Stepped T-shaped docking housing: wide rear transfer hall (-8..0m, Y=±5.55m) + narrow central forward airlock probe (0..+8m, Y=±3.0m)
+      roofHeight = 4.55;
+      // Rear wide docking housing (-8..0m)
+      addChamferPrism(extrudeGroup, 3.95, 5.55, -2.4, 4.1, 0.85, fillBase, primaryPts, detailPts, { cx: -4.0 });
+      // Upper/lower keel structural rail spanning housing to probe root
+      addRectBlock(extrudeGroup, -0.8, 0, 5.2, 1.25, 4.1, roofHeight, fillUpper, primaryPts, detailPts);
+      addRectBlock(extrudeGroup, -0.8, 0, 5.2, 1.25, -2.65, -2.0, fillUpper, primaryPts, detailPts);
+      // Forward central stepped airlock tunnel (0..+7.3m, halfZ=3.0m)
+      addChamferPrism(extrudeGroup, 3.65, 3.0, -2.1, 3.9, 0.65, fillUpper, primaryPts, detailPts, { cx: 3.65 });
+      // Forward docking airlock collar face at +X (+7.3..+8.0m)
+      addChamferPrism(extrudeGroup, 0.35, 2.55, -1.55, 3.35, 0.55, fillBase, primaryPts, detailPts, { cx: 7.65 });
+      // Subtle docking centerline & shoulder structural ribs
+      pushSeg(detailPts, -7.8, 0, 7.8, 0, 4.12, 4.12);
+      for (const rx of [-5.8, -2.2, 2.0, 5.2]) {
+        const hz = rx < 0 ? 5.55 : 3.0;
+        pushSeg(detailPts, rx, -hz, rx, -hz, -2.1, 3.9);
+        pushSeg(detailPts, rx, hz, rx, hz, -2.1, 3.9);
       }
-      // Forward circular docking airlock collar + twin approach guide clamps (+X)
-      addPolyDrum(extrudeGroup, 2.25, 2.05, 12, 0.6, 3.9, 0, fillUpper, primaryPts, detailPts, {
-        cx: 6.5,
-        ribCount: 6,
-      });
-      addRectBlock(extrudeGroup, 6.9, -3.3, 1.0, 0.45, 0.8, 3.2, fillUpper, primaryPts, detailPts);
-      addRectBlock(extrudeGroup, 6.9, 3.3, 1.0, 0.45, 0.8, 3.2, fillUpper, primaryPts, detailPts);
       break;
     }
 
@@ -1652,46 +1681,83 @@ export function buildStationModuleArt(
     case 'BPO_ShipyardCore':
     case 'BPO_ShipyardCore_02':
     case 'BPO_ShipyardSide': {
-      // Binary real Shipyard heights = 16.0m (Z in [-4.85..+11.15]): tall vertical drydock bulkhead + front glass + BOTH upper gantries & lower keel cradles!
+      // Verified Build 26885430 SM2_ShipyardCore_01/02 & Side_01 (Z in [-4.85..+11.15]):
+      // Modular pressurized drydock observation gallery (X in [-hw..-hw+9.0], panoramic +X cyan glass)
+      // + tall vertical overhead & underslung laser-projector pylons (Y in [-4.85..+11.15], gusseted back to -hw)
+      // + central stepped forward docking probe on Core 1 (+8m) and Core 2 (+8m centered, real length 24m).
+      // ShipyardSide ends cleanly at X = +1.1m with NO forward probe arms!
       const isBig = def.id === 'BPO_ShipyardCore_02';
       const isSide = def.id === 'BPO_ShipyardSide';
       const topY = 11.15;
-      const botY = -4.65;
-      roofHeight = topY + 0.25;
+      const botY = -4.85;
+      roofHeight = topY + 0.2;
 
-      const spineHalfX = isSide ? 2.4 : 2.5;
-      const spineX = -hw + spineHalfX + 0.2;
-      // Full 16m-tall drydock bulkhead spine along -X
-      addChamferPrism(extrudeGroup, spineHalfX, hd - 0.45, botY, topY, 0.55, fillBase, primaryPts, detailPts, {
-        cx: spineX,
-        verticalToPrimary: true,
+      // Gallery wall spans X in [-hw .. -hw + 9.0] (i.e. [-8..+1] for 1x1, [-16..-7] for 2x2)
+      const galMinX = -hw;
+      const galMaxX = -hw + 9.0;
+      const galCx = (galMinX + galMaxX) / 2;
+      addChamferPrism(extrudeGroup, 4.45, hd - 0.15, -1.6, 4.0, 0.45, fillBase, primaryPts, detailPts, {
+        cx: galCx,
       });
-      // Panoramic drydock control window mullions along +X face of the bulkhead
-      const glassX = spineX + spineHalfX + 0.04;
-      const mullionStep = isBig ? 4.5 : 3.4;
-      for (let gz = -hd + 3.0; gz <= hd - 3.0; gz += mullionStep) {
-        pushSeg(detailPts, glassX, gz, glassX, gz, 0.4, 6.2);
+
+      // Panoramic cyan observation glass bay along +X face of the drydock gallery
+      const glassX = galMaxX + 0.04;
+      const glassSpans: Array<[number, number]> = isSide
+        ? [[-hd + 0.5, hd - 0.5]]
+        : [
+            [-hd + 0.5, -3.55],
+            [3.55, hd - 0.5],
+          ];
+      for (const [z0, z1] of glassSpans) {
+        pushSeg(glassPts, glassX, z0, glassX, z1, 3.25, 3.25);
+        pushSeg(glassPts, glassX, z0, glassX, z1, -0.55, -0.55);
+        pushSeg(glassPts, glassX, z0, glassX, z0, -0.55, 3.25);
+        pushSeg(glassPts, glassX, z1, glassX, z1, -0.55, 3.25);
+        const span = z1 - z0;
+        const step = span > 8 ? 3.2 : 2.2;
+        for (let gz = z0 + step; gz < z1 - 0.6; gz += step) {
+          pushSeg(glassPts, glassX, gz, glassX, gz, -0.55, 3.25);
+        }
       }
-      pushSeg(primaryPts, glassX, -hd + 1.2, glassX, hd - 1.2, 6.2, 6.2);
-      pushSeg(primaryPts, glassX, -hd + 1.2, glassX, hd - 1.2, 0.4, 0.4);
 
-      // Upper overhead gantry arms + symmetric lower keel cradle arms framing the open ship-build space (+X)
-      const armReach = isSide ? 4.4 : isBig ? 18.2 : 10.6;
-      const armCx = spineX + spineHalfX + armReach / 2;
-      const armHalfZ = isBig ? 1.45 : 1.05;
-      const zOffsets = isBig ? [-hd + 2.4, 0, hd - 2.4] : [-hd + 2.0, hd - 2.0];
-      const tipX = spineX + spineHalfX + armReach - 0.65;
+      // Vertical overhead (+4..+11.15) & underslung (-4.85..-1.6) laser-projector gantry pylons
+      const pylonX = galMaxX - 2.2; // pakX = -1.2 -> centered -1.2 (1x1) or -9.2 (2x2)
+      const pylonZs = isBig ? [-13.2, -5.8, 5.8, 13.2] : [-5.6, 5.6];
+      for (const pz of pylonZs) {
+        // Upper gantry mast + top laser projector head
+        addRectBlock(extrudeGroup, pylonX, pz, 0.95, 1.15, 4.0, topY - 1.55, fillUpper, primaryPts, detailPts, true);
+        addChamferPrism(extrudeGroup, 1.45, 1.45, topY - 1.55, topY, 0.25, fillBase, primaryPts, detailPts, {
+          cx: pylonX,
+          cz: pz,
+        });
+        // Triangular rear brace gusset connecting upper pylon back to -hw gallery roof
+        pushSeg(primaryPts, pylonX - 0.95, pz, galMinX + 0.6, pz, topY - 2.1, 4.0);
+        pushSeg(detailPts, pylonX - 0.95, pz - 0.85, galMinX + 0.6, pz - 0.85, topY - 2.8, 4.0);
+        pushSeg(detailPts, pylonX - 0.95, pz + 0.85, galMinX + 0.6, pz + 0.85, topY - 2.8, 4.0);
 
-      for (const oz of zOffsets) {
-        // Upper overhead gantry beam (9.4..11.15)
-        addRectBlock(extrudeGroup, armCx, oz, armReach / 2, armHalfZ, topY - 1.75, topY, fillUpper, primaryPts, detailPts);
-        // Lower keel cradle beam (-4.65..-2.95)
-        addRectBlock(extrudeGroup, armCx, oz, armReach / 2, armHalfZ, botY, botY + 1.7, fillUpper, primaryPts, detailPts);
-        // Outer vertical calibration end-stanchion connecting upper & lower gantry tips
-        addRectBlock(extrudeGroup, tipX, oz, 0.65, armHalfZ * 0.85, botY + 1.7, topY - 1.75, fillBase, primaryPts, detailPts, true);
-        // Diagonal structural truss gussets at the root
-        pushSeg(detailPts, spineX + spineHalfX, oz, spineX + spineHalfX + armReach * 0.45, oz, topY - 4.2, topY - 1.75);
-        pushSeg(detailPts, spineX + spineHalfX, oz, spineX + spineHalfX + armReach * 0.45, oz, botY + 4.1, botY + 1.7);
+        // Lower underslung keel pylon + bottom projector head
+        addRectBlock(extrudeGroup, pylonX, pz, 0.95, 1.15, botY + 1.45, -1.6, fillUpper, primaryPts, detailPts, true);
+        addChamferPrism(extrudeGroup, 1.45, 1.45, botY, botY + 1.45, 0.25, fillBase, primaryPts, detailPts, {
+          cx: pylonX,
+          cz: pz,
+        });
+      }
+
+      // Central stepped forward docking probe (Core 1: X in [-1.5..+8]; Core 2: X in [-9.5..+8], real length 24m)
+      if (!isSide) {
+        const probeStartX = galMaxX - 1.5;
+        const probeEndX = isBig ? 8.0 : hw; // Core 2 pakMaxX=+16 -> centered localX=+8
+        const probeBodyEndX = probeEndX - 0.7;
+        const probeHalfX = (probeBodyEndX - probeStartX) / 2;
+        const probeCx = (probeStartX + probeBodyEndX) / 2;
+        addChamferPrism(extrudeGroup, probeHalfX, 3.0, -2.15, 3.95, 0.6, fillUpper, primaryPts, detailPts, {
+          cx: probeCx,
+        });
+        // Dorsal spine rail & beveled forward airlock docking collar
+        addRectBlock(extrudeGroup, probeCx, 0, probeHalfX - 0.3, 1.1, 3.95, 4.45, fillBase, primaryPts, detailPts);
+        addChamferPrism(extrudeGroup, 0.35, 2.6, -1.6, 3.4, 0.55, fillBase, primaryPts, detailPts, {
+          cx: probeEndX - 0.35,
+        });
       }
       break;
     }
@@ -1726,16 +1792,29 @@ export function buildStationModuleArt(
       )
     );
   }
+  if (glassPts.length > 0) {
+    extrudeGroup.add(
+      buildLineSegments(
+        glassPts,
+        isGhost ? ghostTint : isSelected ? palette.lineSelected : palette.researchTint,
+        isGhost ? opacity * 0.72 : opacity,
+        1.1,
+        'primary'
+      )
+    );
+  }
 
   root.add(extrudeGroup);
   return { root, extrudeGroup, roofHeight };
 }
 
 /**
- * Sculpted architectural 3D/2D gantry & freighter berth structure for BPO_Dock_2 (Industrial Dock 3x2).
- * Local centered space: X in [-24, +24], Z in [-16, +16].
- * - West 1x2 indoor factory bay: X in [-24, -8] (handled by slab + floor surface)
- * - East 2x2 open freighter hangar: X in [-8, +24] (twin overhead gantry arms, clamp pylons, cargo bulkhead, berth centerline)
+ * Verified Build 26885430 architectural 3D/2D structure for BPO_Dock_2 (Industrial Dock 3x2, pakX in [-16..+32]).
+ * Centered local space (`localX = pakX - 8`): X in [-24, +24], Z in [-16, +16].
+ * - West 1x2 indoor factory bay: X in [-24, -8] (handled by slab + buildable floor surface)
+ * - Mid panoramic observation wings: X in [-8, +0.9], Z in [±5.5, ±15.9] with chamfered cyan glass prows
+ * - East central stepped industrial freighter docking tube: X in [-6, +24], Z in [-3.15, +3.15] + beveled collar at +24m
+ * - Subtle dashed 3x2 collision clearance outline framing the open freighter approach envelope
  */
 export function buildIndustrialDockGantryArt(
   mod: PlacedModule,
@@ -1767,39 +1846,57 @@ export function buildIndustrialDockGantryArt(
 
   const primaryPts: number[] = [];
   const detailPts: number[] = [];
-  const roofHeight = 5.4;
+  const glassPts: number[] = [];
+  const dashedPts: number[] = [];
+  const roofHeight = 7.15;
 
-  // Bulkhead docking interface collar separating west indoor bay (x=-8) from east open freighter berth
-  addRectBlock(extrudeGroup, -7.8, -11.4, 1.1, 3.6, 0, 4.4, fillBase, primaryPts, detailPts);
-  addRectBlock(extrudeGroup, -7.8, 11.4, 1.1, 3.6, 0, 4.4, fillBase, primaryPts, detailPts);
-  // Central airlock transfer threshold along x=-8
-  addRectBlock(extrudeGroup, -7.8, 0, 0.85, 5.2, 0, 1.6, fillUpper, primaryPts, detailPts);
-
-  // Twin long open freighter docking gantry arms extending into open space (+X from -8 to +23.4)
+  // 1. Mid transition bulkhead & twin chamfered panoramic control wings (pakX in [0..+8.9] -> localX in [-8..+0.9])
   for (const sz of [-1, 1]) {
-    const armZ = sz * 13.6;
-    // Lower docking pier deck
-    addRectBlock(extrudeGroup, 7.7, armZ, 15.6, 1.75, 0, 1.4, fillBase, primaryPts, detailPts);
-    // Raised overhead gantry girder beam
-    addRectBlock(extrudeGroup, 6.2, armZ, 13.4, 1.05, 1.4, roofHeight, fillUpper, primaryPts, detailPts);
-    // Forward mooring clamp head at x=+21.2
-    addChamferPrism(extrudeGroup, 2.0, 2.1, 0, 3.8, 0.65, fillUpper, primaryPts, detailPts, {
-      cx: 21.2,
-      cz: armZ - sz * 0.3,
+    // Structural shoulder bay framing the indoor-to-berth bulkhead
+    addChamferPrism(extrudeGroup, 4.1, 5.1, -0.5, 6.85, 1.85, fillBase, primaryPts, detailPts, {
+      cx: -3.7,
+      cz: sz * 10.75,
     });
-    // Mid-berth cargo transfer stanchion ribs
-    for (const bx of [-1.5, 6.5, 14.5]) {
-      pushSeg(detailPts, bx, armZ - sz * 1.75, bx, armZ - sz * 3.1, 1.35, 1.35);
-      pushSeg(detailPts, bx, armZ - sz * 3.1, bx, armZ - sz * 3.1, 0.2, 1.35);
-    }
+    // Forward angled cyan observation glass bay along X in [-6..+0.9], Z in [±5.8..±15.8]
+    const gx0 = -5.6;
+    const gx1 = 0.85;
+    const gzIn = sz * 5.8;
+    const gzMid = sz * 12.6;
+    const gzOut = sz * 15.8;
+    const yLo = 0.35;
+    const yHi = 6.2;
+    pushSeg(glassPts, gx1, gzIn, gx1, gzMid, yHi, yHi);
+    pushSeg(glassPts, gx1, gzIn, gx1, gzMid, yLo, yLo);
+    pushSeg(glassPts, gx1, gzMid, gx0 + 2.1, gzOut, yHi, yHi);
+    pushSeg(glassPts, gx1, gzMid, gx0 + 2.1, gzOut, yLo, yLo);
+    pushSeg(glassPts, gx1, gzIn, gx1, gzIn, yLo, yHi);
+    pushSeg(glassPts, gx1, gzMid, gx1, gzMid, yLo, yHi);
+    pushSeg(glassPts, gx0 + 2.1, gzOut, gx0 + 2.1, gzOut, yLo, yHi);
+    pushSeg(glassPts, gx1, sz * 9.2, gx1, sz * 9.2, yLo, yHi);
+  }
+  // Central overhead bulkhead bridge spanning between the two observation wings
+  addRectBlock(extrudeGroup, -4.4, 0, 3.4, 5.5, 3.6, roofHeight, fillUpper, primaryPts, detailPts);
+
+  // 2. Central stepped industrial freighter docking tunnel (pakX in [+2..+32] -> localX in [-6..+24])
+  // Root collar stepping out from the bulkhead (localX in [-6..+4], halfZ = 4.3m)
+  addChamferPrism(extrudeGroup, 5.0, 4.3, -2.2, 4.35, 0.8, fillBase, primaryPts, detailPts, { cx: -1.0 });
+  // Long forward freighter docking tube (localX in [+4..+23.2], halfZ = 3.1m)
+  addChamferPrism(extrudeGroup, 9.6, 3.1, -2.55, 4.2, 0.65, fillUpper, primaryPts, detailPts, { cx: 13.6 });
+  // Upper & lower dorsal keel rails along the docking tube
+  addRectBlock(extrudeGroup, 13.4, 0, 9.0, 1.15, 4.2, 4.65, fillBase, primaryPts, detailPts);
+  addRectBlock(extrudeGroup, 13.4, 0, 9.0, 1.15, -2.7, -2.3, fillBase, primaryPts, detailPts);
+  // Forward beveled industrial airlock docking ring (localX in [+23.2..+24.0])
+  addChamferPrism(extrudeGroup, 0.4, 2.75, -1.75, 3.6, 0.6, fillBase, primaryPts, detailPts, { cx: 23.6 });
+  // Structural rib rings along the central docking corridor
+  for (const rx of [6.8, 11.4, 16.0, 20.4]) {
+    pushSeg(detailPts, rx, -3.1, rx, -3.1, -2.5, 4.2);
+    pushSeg(detailPts, rx, 3.1, rx, 3.1, -2.5, 4.2);
   }
 
-  // Subtle open ship-berth approach centerline & docking stop bar inside the empty 32x24m freighter bay
-  pushSeg(detailPts, -5.0, 0, 21.5, 0, 0.08, 0.08);
-  pushSeg(detailPts, -5.0, -5.5, -5.0, 5.5, 0.08, 0.08);
-  pushSeg(detailPts, 7.5, -3.2, 7.5, 3.2, 0.08, 0.08);
-  pushChevron(detailPts, 15.5, 0, 3.2, 0.08);
-  pushChevron(detailPts, 2.5, 0, 3.2, 0.08);
+  // 3. Restrained dashed berth-envelope clearance outline (east 2x2 collision footprint: X in [+1..+24], Z in [-16..+16])
+  pushSeg(dashedPts, 1.0, -15.85, 23.85, -15.85, 0.08, 0.08);
+  pushSeg(dashedPts, 23.85, -15.85, 23.85, 15.85, 0.08, 0.08);
+  pushSeg(dashedPts, 23.85, 15.85, 1.0, 15.85, 0.08, 0.08);
 
   const primaryColor = isGhost ? ghostTint : isSelected ? palette.lineSelected : palette.linePrimary;
   if (primaryPts.length > 0) {
@@ -1816,6 +1913,30 @@ export function buildIndustrialDockGantryArt(
         0.9,
         'detail'
       )
+    );
+  }
+  if (glassPts.length > 0) {
+    extrudeGroup.add(
+      buildLineSegments(
+        glassPts,
+        isGhost ? ghostTint : isSelected ? palette.lineSelected : palette.researchTint,
+        isGhost ? opacity * 0.72 : opacity,
+        1.1,
+        'primary'
+      )
+    );
+  }
+  if (dashedPts.length > 0) {
+    extrudeGroup.add(
+      createCrispLineSegments(dashedPts, {
+        color: isGhost ? ghostTint : isSelected ? palette.lineSelected : palette.lineDetail,
+        opacity: isGhost ? opacity * 0.45 : opacity * 0.72,
+        widthPx: 0.95,
+        dashed: true,
+        dashSize: 1.2,
+        gapSize: 0.85,
+        lodTier: 'detail',
+      })
     );
   }
 

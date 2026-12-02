@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const CATALOG_JSON: &str = include_str!("../data/catalog-26639889.json");
+const CATALOG_JSON: &str = include_str!("../data/catalog.json");
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CatalogConnector {
@@ -140,6 +140,13 @@ pub struct CatalogBuildable {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct CatalogItem {
+    pub id: String,
+    #[serde(default, rename = "nativeName")]
+    pub native_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct CatalogRecipeIo {
     #[serde(rename = "itemId")]
     pub item_id: String,
@@ -148,15 +155,49 @@ pub struct CatalogRecipeIo {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CatalogRecipe {
     pub id: String,
+    #[serde(default, rename = "nativeName")]
+    pub native_name: Option<String>,
     pub inputs: Vec<CatalogRecipeIo>,
     pub outputs: Vec<CatalogRecipeIo>,
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+struct RawCatalogGame {
+    #[serde(default, rename = "buildId")]
+    build_id: String,
+    #[serde(default, rename = "compatibleBuildIds")]
+    compatible_build_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct CatalogIdMigrations {
+    #[serde(default)]
+    pub items: HashMap<String, String>,
+    #[serde(default)]
+    pub recipes: HashMap<String, String>,
+    #[serde(default)]
+    pub buildables: HashMap<String, String>,
+    #[serde(default)]
+    pub modules: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+struct RawCatalogCompat {
+    #[serde(default, rename = "idMigrations")]
+    id_migrations: CatalogIdMigrations,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct RawCatalog {
+    #[serde(default)]
+    game: RawCatalogGame,
+    #[serde(default)]
+    compat: RawCatalogCompat,
     #[serde(rename = "stationModules")]
     station_modules: Vec<CatalogModule>,
     buildables: Vec<CatalogBuildable>,
+    #[serde(default)]
+    items: Vec<CatalogItem>,
     recipes: Vec<CatalogRecipe>,
 }
 
@@ -183,6 +224,9 @@ pub struct DefaultMachineTemplate {
 }
 
 pub struct CatalogIndex {
+    pub build_id: String,
+    pub compatible_build_ids: Vec<String>,
+    pub id_migrations: CatalogIdMigrations,
     pub modules_by_id: HashMap<String, CatalogModule>,
     pub module_id_by_class_name: HashMap<String, String>,
     pub buildables_by_id: HashMap<String, CatalogBuildable>,
@@ -199,70 +243,9 @@ pub fn catalog() -> &'static CatalogIndex {
     CATALOG_INDEX.get_or_init(build_catalog_index)
 }
 
-const RECIPE_SPECIAL_OVERRIDES: &[(&str, &str)] = &[
-    // Audited across 100% of all 83 recipes in Build 26639889 PAKs!
-    ("REC_MageticCoils", "magneticcoils"),
-    ("REC_MagneticCoilsAlt1", "magneticcoils2"),
-    ("REC_ReinforcedPlates", "reinforcedplate"),
-    ("REC_ReinforcedPlatesAlt", "reinforcedplatealt"),
-    ("REC_Enzyme", "Enzyme"),
-    ("REC_BackpackMk1", "backpack1"),
-    ("REC_BackpackMk2", "backpack2"),
-    ("REC_BackpackMk3", "backpack3"),
-    ("REC_ExoskeletonMk1", "exoskeleton1"),
-    ("REC_ExoskeletonMk2", "exoskeleton2"),
-    ("REC_ExoskeletonMk3", "exoskeleton3"),
-    ("REC_JetpackMk1", "jetpack1"),
-    ("REC_JetpackMk2", "jetpack2"),
-    ("REC_JetpackMk3", "jetpack3"),
-    ("REC_SpacesuitMk1", "spacesuit1"),
-    ("REC_SpacesuitMk2", "spacesuit2"),
-    ("REC_SpacesuitMk3", "spacesuit3"),
-    ("REC_Battery_01", "battery1"),
-    ("REC_Battery_02", "battery2"),
-    ("REC_FuelCell_01", "fuelcell1"),
-];
-
-const ITEM_SPECIAL_OVERRIDES: &[(&str, &str)] = &[
-    // Audited across 100% of all 81 items in Build 26639889 PAKs!
-    ("ITEM_ReinforcedPlates", "reinforcedplate"),
-    ("ITEM_AdvancedPlates", "Advancedplates"),
-    ("ITEM_AlphaProtein", "AlphaProtein"),
-    ("ITEM_BetaProtein", "BetaProtein"),
-    ("ITEM_Biolattice", "Biolattice"),
-    ("ITEM_ChitinComposite", "ChitinComposite"),
-    ("ITEM_EmptySimulationMatrix", "EmptySimulationMatrix"),
-    ("ITEM_EncodedSimulationMatrix", "EncodedSimulationMatrix"),
-    ("ITEM_Enzyme", "Enzyme"),
-    ("ITEM_StellarSurveyData", "StellarSurveyData"),
-    ("ITEM_Xenoarchaea", "Xenoarchaea"),
-    ("ITEM_BackpackMk1", "backpack1"),
-    ("ITEM_BackpackMk2", "backpack2"),
-    ("ITEM_BackpackMk3", "backpack3"),
-    ("ITEM_ExoskeletonMk1", "exoskeleton1"),
-    ("ITEM_ExoskeletonMk2", "exoskeleton2"),
-    ("ITEM_ExoskeletonMk3", "exoskeleton3"),
-    ("ITEM_Battery_01", "battery1"),
-    ("ITEM_Battery_02", "battery2"),
-    ("ITEM_FuelCell_01", "fuelcell1"),
-    ("ITEM_Relic_01", "relic1"),
-    ("ITEM_Relic_02", "relic2"),
-    ("ITEM_Relic_03", "relic3"),
-    ("ITEM_Relic_04", "relic4"),
-    ("ITEM_Relic_05", "relic5"),
-    ("DAT_ConveyorBelt", "conveyor1"),
-    ("DAT_Splitter", "splitter1"),
-    ("DAT_Container", "container1"),
-    ("DAT_Refinery", "Refinery"),
-    ("DAT_Assembler", "Assembler"),
-    ("DAT_EnrichmentChamber", "EnrichmentChamber"),
-    ("DAT_MatSciLab", "matscilab"),
-    ("DAT_CompSciLab", "compscilab"),
-];
-
 fn build_catalog_index() -> CatalogIndex {
     let raw: RawCatalog =
-        serde_json::from_str(CATALOG_JSON).expect("embedded catalog-26639889.json must be valid");
+        serde_json::from_str(CATALOG_JSON).expect("embedded catalog.json must be valid");
 
     let mut modules_by_id = HashMap::new();
     let mut module_id_by_class_name = HashMap::new();
@@ -282,45 +265,56 @@ fn build_catalog_index() -> CatalogIndex {
         buildables_by_id.insert(b.id.clone(), b);
     }
 
+    // Native recipe & item mappings are driven directly by unified `packages/ms-game-data`
+    // projections (`[reachable, unreachable-ea] x [automated]` + all registered `DAT_ItemRegistry` items).
     let mut recipe_native_to_canonical = HashMap::new();
     let mut recipe_canonical_to_native = HashMap::new();
     let mut item_native_to_canonical = HashMap::new();
     let mut item_canonical_to_native = HashMap::new();
 
+    for it in &raw.items {
+        let native = it.native_name.clone().unwrap_or_else(|| {
+            it.id
+                .strip_prefix("ITEM_")
+                .or_else(|| it.id.strip_prefix("DAT_"))
+                .unwrap_or(&it.id)
+                .to_ascii_lowercase()
+        });
+        item_native_to_canonical.insert(native.to_ascii_lowercase(), it.id.clone());
+        item_canonical_to_native.insert(it.id.clone(), native);
+    }
+
     for r in &raw.recipes {
-        let default_native =
+        let native = r.native_name.clone().unwrap_or_else(|| {
             r.id.strip_prefix("REC_")
                 .unwrap_or(&r.id)
-                .to_ascii_lowercase();
-        recipe_native_to_canonical.insert(default_native.clone(), r.id.clone());
-        recipe_canonical_to_native.insert(r.id.clone(), default_native);
+                .to_ascii_lowercase()
+        });
+        recipe_native_to_canonical.insert(native.to_ascii_lowercase(), r.id.clone());
+        recipe_canonical_to_native.insert(r.id.clone(), native);
 
         for io in r.inputs.iter().chain(r.outputs.iter()) {
-            let default_item_native = io
-                .item_id
-                .strip_prefix("ITEM_")
-                .or_else(|| io.item_id.strip_prefix("DAT_"))
-                .unwrap_or(&io.item_id)
-                .to_ascii_lowercase();
-            item_native_to_canonical
-                .entry(default_item_native.clone())
-                .or_insert_with(|| io.item_id.clone());
-            item_canonical_to_native
-                .entry(io.item_id.clone())
-                .or_insert(default_item_native);
+            if !item_canonical_to_native.contains_key(&io.item_id) {
+                let default_item_native = io
+                    .item_id
+                    .strip_prefix("ITEM_")
+                    .or_else(|| io.item_id.strip_prefix("DAT_"))
+                    .unwrap_or(&io.item_id)
+                    .to_ascii_lowercase();
+                item_native_to_canonical
+                    .entry(default_item_native.clone())
+                    .or_insert_with(|| io.item_id.clone());
+                item_canonical_to_native
+                    .entry(io.item_id.clone())
+                    .or_insert(default_item_native);
+            }
         }
     }
 
-    for &(canon, native) in RECIPE_SPECIAL_OVERRIDES {
-        recipe_native_to_canonical.insert(native.to_ascii_lowercase(), canon.to_owned());
-        recipe_canonical_to_native.insert(canon.to_owned(), native.to_owned());
-    }
-    for &(canon, native) in ITEM_SPECIAL_OVERRIDES {
-        item_native_to_canonical.insert(native.to_ascii_lowercase(), canon.to_owned());
-        item_canonical_to_native.insert(canon.to_owned(), native.to_owned());
-    }
-
     CatalogIndex {
+        build_id: raw.game.build_id,
+        compatible_build_ids: raw.game.compatible_build_ids,
+        id_migrations: raw.compat.id_migrations,
         modules_by_id,
         module_id_by_class_name,
         buildables_by_id,
@@ -332,36 +326,71 @@ fn build_catalog_index() -> CatalogIndex {
     }
 }
 
+fn resolve_migration<'a>(table: &'a HashMap<String, String>, id: &'a str) -> &'a str {
+    let mut current = id;
+    for _ in 0..8 {
+        match table.get(current) {
+            Some(next) if next != current => current = next.as_str(),
+            _ => break,
+        }
+    }
+    current
+}
+
+pub fn is_compatible_build_id(build_id: &str) -> bool {
+    let cat = catalog();
+    build_id == cat.build_id || cat.compatible_build_ids.iter().any(|b| b == build_id)
+}
+
+pub fn resolve_compat_module_id<'a>(id: &'a str) -> &'a str {
+    resolve_migration(&catalog().id_migrations.modules, id)
+}
+
+pub fn resolve_compat_buildable_id<'a>(id: &'a str) -> &'a str {
+    resolve_migration(&catalog().id_migrations.buildables, id)
+}
+
+pub fn resolve_compat_recipe_id<'a>(id: &'a str) -> &'a str {
+    resolve_migration(&catalog().id_migrations.recipes, id)
+}
+
+pub fn resolve_compat_item_id<'a>(id: &'a str) -> &'a str {
+    resolve_migration(&catalog().id_migrations.items, id)
+}
+
 pub fn extract_class_short_name(class_path: &str) -> &str {
     class_path.rsplit('.').next().unwrap_or(class_path)
 }
 
 pub fn module_class_path(module_id: &str) -> String {
-    if let Some(def) = catalog().modules_by_id.get(module_id) {
+    let resolved = resolve_compat_module_id(module_id);
+    if let Some(def) = catalog().modules_by_id.get(resolved) {
         format!("{}.{}_C", def.source_asset, def.id)
     } else {
-        format!("/Game/Blueprints/BuildingBlocks/{module_id}.{module_id}_C")
+        format!("/Game/Blueprints/BuildingBlocks/{resolved}.{resolved}_C")
     }
 }
 
 pub fn buildable_class_path(buildable_id: &str) -> String {
-    if let Some(def) = catalog().buildables_by_id.get(buildable_id) {
+    let resolved = resolve_compat_buildable_id(buildable_id);
+    if let Some(def) = catalog().buildables_by_id.get(resolved) {
         let obj = &def.object_class;
-        match buildable_id {
+        match resolved {
             "DAT_Chair" | "DAT_CoffeeTable" | "DAT_Plant_01" => {
                 format!("/Game/Blueprints/Decorations/{obj}.{obj}_C")
             }
             _ => format!("/Game/Blueprints/Machines/{obj}.{obj}_C"),
         }
     } else {
-        format!("/Game/Blueprints/Machines/{buildable_id}.{buildable_id}_C")
+        format!("/Game/Blueprints/Machines/{resolved}.{resolved}_C")
     }
 }
 
 pub fn machine_config_kind(buildable_id: &str) -> MachineConfigKind {
+    let resolved = resolve_compat_buildable_id(buildable_id);
     match catalog()
         .buildables_by_id
-        .get(buildable_id)
+        .get(resolved)
         .map(|b| b.kind.as_str())
     {
         Some("crafter") => MachineConfigKind::Assembler,
@@ -393,12 +422,13 @@ pub fn recipe_canonical_to_native(canonical: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if let Some(found) = catalog().recipe_canonical_to_native.get(trimmed) {
+    let resolved = resolve_compat_recipe_id(trimmed);
+    if let Some(found) = catalog().recipe_canonical_to_native.get(resolved) {
         return found.clone();
     }
-    trimmed
+    resolved
         .strip_prefix("REC_")
-        .unwrap_or(trimmed)
+        .unwrap_or(resolved)
         .to_ascii_lowercase()
 }
 
@@ -421,13 +451,14 @@ pub fn item_canonical_to_native(canonical: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if let Some(found) = catalog().item_canonical_to_native.get(trimmed) {
+    let resolved = resolve_compat_item_id(trimmed);
+    if let Some(found) = catalog().item_canonical_to_native.get(resolved) {
         return found.clone();
     }
-    trimmed
+    resolved
         .strip_prefix("ITEM_")
-        .or_else(|| trimmed.strip_prefix("DAT_"))
-        .unwrap_or(trimmed)
+        .or_else(|| resolved.strip_prefix("DAT_"))
+        .unwrap_or(resolved)
         .to_ascii_lowercase()
 }
 

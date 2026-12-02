@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { getMatchingUndergroundType, type BeltCellSpec } from '../core/belt-router';
-import { getBuildableDef, getItemNameZh, getModuleDef, getRecipeDef } from '../core/catalog';
+import { getBuildableDef, getItemIconUrl, getItemShortCode, getModuleDef, getRecipeDef } from '../core/catalog';
 import { getBlueprintBoundsM, validateStampBlueprintPlacement } from '../core/commands';
 import {
   areWorldConnectorsMated,
@@ -31,7 +31,6 @@ import {
   validateModulePlacement,
   type WorldConnector,
 } from '../core/geometry';
-import { getShortLabel } from '../core/groups';
 import type {
   ActiveTool,
   BlueprintCategory,
@@ -92,11 +91,123 @@ const SHARED_LABEL_PLANE_GEO = (() => {
   return geo;
 })();
 
+const SHARED_ICON_BADGE_GEO = (() => {
+  const geo = new THREE.PlaneGeometry(1, 1);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+})();
+
 function packMachineBucketKey(floor: number, chunkKey: number): string {
   return `${floor}|${chunkKey}`;
 }
 
 const labelTextureCache = new Map<string, THREE.CanvasTexture>();
+const iconBadgeTextureCache = new Map<string, THREE.CanvasTexture>();
+const loadedIconImages = new Map<string, HTMLImageElement>();
+const pendingIconCallbacks = new Map<string, Array<(img: HTMLImageElement) => void>>();
+
+function drawIconBadgeCanvas(
+  canvas: HTMLCanvasElement,
+  itemId: string,
+  palette: CadThemePalette,
+  img: HTMLImageElement | null
+): void {
+  const ctx = canvas.getContext('2d')!;
+  const s = canvas.width;
+  ctx.clearRect(0, 0, s, s);
+
+  // Restrained architectural squircle plate (harmonizes with both dark & light CAD themes)
+  const pad = 10;
+  const r = 34;
+  const x0 = pad;
+  const y0 = pad;
+  const w = s - pad * 2;
+  const h = s - pad * 2;
+  ctx.beginPath();
+  ctx.moveTo(x0 + r, y0);
+  ctx.lineTo(x0 + w - r, y0);
+  ctx.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+  ctx.lineTo(x0 + w, y0 + h - r);
+  ctx.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
+  ctx.lineTo(x0 + r, y0 + h);
+  ctx.quadraticCurveTo(x0, y0 + h, x0, y0 + h - r);
+  ctx.lineTo(x0, y0 + r);
+  ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
+  ctx.closePath();
+
+  ctx.fillStyle = palette.isLight ? 'rgba(250, 252, 255, 0.92)' : 'rgba(10, 15, 24, 0.86)';
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = palette.isLight ? 'rgba(84, 102, 126, 0.55)' : 'rgba(118, 146, 178, 0.52)';
+  ctx.stroke();
+
+  if (img && img.complete && img.naturalWidth > 0) {
+    const imgPad = 24;
+    ctx.drawImage(img, imgPad, imgPad, s - imgPad * 2, s - imgPad * 2);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = palette.labelTitleHex;
+    ctx.font = '600 54px "JetBrains Mono", Consolas, sans-serif';
+    ctx.fillText(getItemShortCode(itemId).slice(0, 3), s / 2, s / 2 + 2, s - 40);
+  }
+}
+
+function getIconBadgeTexture(
+  itemId: string,
+  palette: CadThemePalette,
+  maxAniso = 8
+): THREE.CanvasTexture {
+  const key = `${palette.id}||icon||${itemId}`;
+  const cached = iconBadgeTextureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 192;
+
+  const existingImg = loadedIconImages.get(itemId) ?? null;
+  drawIconBadgeCanvas(canvas, itemId, palette, existingImg);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = Math.min(8, Math.max(4, maxAniso));
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  iconBadgeTextureCache.set(key, tex);
+
+  const url = !existingImg ? getItemIconUrl(itemId) : null;
+  if (url && typeof Image !== 'undefined') {
+    const onReady = (img: HTMLImageElement) => {
+      drawIconBadgeCanvas(canvas, itemId, palette, img);
+      tex.needsUpdate = true;
+    };
+    const queue = pendingIconCallbacks.get(itemId);
+    if (queue) {
+      queue.push(onReady);
+    } else {
+      pendingIconCallbacks.set(itemId, [onReady]);
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        loadedIconImages.set(itemId, img);
+        const cbs = pendingIconCallbacks.get(itemId);
+        pendingIconCallbacks.delete(itemId);
+        if (cbs) {
+          for (const cb of cbs) cb(img);
+        }
+      };
+      img.onerror = () => {
+        pendingIconCallbacks.delete(itemId);
+      };
+      img.src = url;
+    }
+  }
+
+  return tex;
+}
 
 function getLabelTexture(
   title: string,
@@ -339,8 +450,10 @@ class FloorRenderBucket {
   readonly flatStation = new THREE.Group();
   readonly flatBuilding = new THREE.Group();
   readonly extrudedAlways = new THREE.Group();
-  readonly stationLabels = new THREE.Group();
-  readonly buildingLabels = new THREE.Group();
+  readonly stationNotes = new THREE.Group();
+  readonly stationIcons = new THREE.Group();
+  readonly buildingIcons = new THREE.Group();
+  readonly buildingNotes = new THREE.Group();
 
   readonly materials: ManagedMaterialEntry[] = [];
   readonly labelEntries: LabelEntry[] = [];
@@ -360,8 +473,10 @@ class FloorRenderBucket {
   private appliedOpacity = -1;
   private appliedViewMode: ViewMode | null = null;
   private appliedIsFocus: boolean | null = null;
-  private appliedShowStLabels: boolean | null = null;
-  private appliedShowBldLabels: boolean | null = null;
+  private appliedShowStNotes: boolean | null = null;
+  private appliedShowStIcons: boolean | null = null;
+  private appliedShowBldIcons: boolean | null = null;
+  private appliedShowBldNotes: boolean | null = null;
   private appliedDetailLod = -1;
   private appliedMicroLod = -1;
   private appliedExtrusion = -1;
@@ -378,8 +493,10 @@ class FloorRenderBucket {
       this.flatStation,
       this.flatBuilding,
       this.extrudedAlways,
-      this.stationLabels,
-      this.buildingLabels
+      this.stationNotes,
+      this.stationIcons,
+      this.buildingIcons,
+      this.buildingNotes
     );
   }
 
@@ -601,7 +718,7 @@ class FloorRenderBucket {
   }
 
   addLabel(
-    kind: 'station' | 'building',
+    kind: 'stationNote' | 'stationIcon' | 'buildingIcon' | 'buildingNote',
     tex: THREE.CanvasTexture,
     width: number,
     cx: number,
@@ -610,21 +727,27 @@ class FloorRenderBucket {
     roofHeight: number,
     alphaScale: number
   ): void {
+    const isIcon = kind === 'stationIcon' || kind === 'buildingIcon';
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
       transparent: true,
       opacity: alphaScale,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
     });
-    const mesh = new THREE.Mesh(SHARED_LABEL_PLANE_GEO, mat);
+    const mesh = new THREE.Mesh(isIcon ? SHARED_ICON_BADGE_GEO : SHARED_LABEL_PLANE_GEO, mat);
     mesh.scale.set(width, 1, width);
     mesh.position.set(cx, baseOffsetY + roofHeight, cz);
-    if (kind === 'station') this.stationLabels.add(mesh);
-    else this.buildingLabels.add(mesh);
+    if (kind === 'stationNote') this.stationNotes.add(mesh);
+    else if (kind === 'stationIcon') this.stationIcons.add(mesh);
+    else if (kind === 'buildingIcon') this.buildingIcons.add(mesh);
+    else this.buildingNotes.add(mesh);
     this.labelEntries.push({ mesh, roofHeight, baseOffsetY, alphaScale });
     const hw = width * 0.5;
-    this.expandBounds(cx - hw, baseOffsetY + roofHeight, cz - hw * 0.375);
-    this.expandBounds(cx + hw, baseOffsetY + roofHeight, cz + hw * 0.375);
+    this.expandBounds(cx - hw, baseOffsetY + roofHeight, cz - hw * (isIcon ? 1 : 0.375));
+    this.expandBounds(cx + hw, baseOffsetY + roofHeight, cz + hw * (isIcon ? 1 : 0.375));
   }
 
   private getTargetGroup(layer: BatchLayer, subMode: BatchSubMode): THREE.Group {
@@ -647,8 +770,8 @@ class FloorRenderBucket {
         opacity: acc.alphaScale,
         side: acc.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
         polygonOffset: true,
-        polygonOffsetFactor: 2,
-        polygonOffsetUnits: 4,
+        polygonOffsetFactor: 3,
+        polygonOffsetUnits: 6,
         depthWrite: !acc.alwaysTransparent,
       });
       const mesh = new THREE.Mesh(geo, mat);
@@ -711,12 +834,22 @@ class FloorRenderBucket {
     yScale: number,
     isFocus: boolean,
     cameraDist: number,
-    cameraYaw = 0
+    cameraYaw = 0,
+    isShip = false
   ): void {
     const effDetailLod = isFocus ? detailLod : 0.0;
     const effMicroLod = isFocus ? microLod : 0.0;
-    const showStLabels = isFocus && viewMode === 'station' && opacity >= 0.45 && cameraDist <= 260;
-    const showBldLabels = isFocus && viewMode === 'building' && opacity >= 0.45 && cameraDist <= 78;
+    // Unified Distance-Graded Semantic Overlay LOD:
+    // - Macro overview (>165m station / >85m ship): 0 text, 0 badges (pure architectural silhouettes)
+    // - Mid distance: icon badges on machines/containers/functional modules + explicit user module notes
+    // - Close distance (<=44m building view): icon badges + explicit user building/signpost notes
+    const focusVisible = isFocus && opacity >= 0.45;
+    const showStNotes = focusVisible && viewMode === 'station' && cameraDist <= (isShip ? 85 : 165);
+    const showStIcons =
+      focusVisible &&
+      ((viewMode === 'station' && cameraDist <= 155) || (viewMode === 'building' && cameraDist <= 96));
+    const showBldIcons = focusVisible && viewMode === 'building' && cameraDist <= 96;
+    const showBldNotes = focusVisible && viewMode === 'building' && cameraDist <= 44;
 
     if (this.appliedViewMode !== viewMode) {
       this.appliedViewMode = viewMode;
@@ -727,13 +860,21 @@ class FloorRenderBucket {
       this.appliedIsFocus = isFocus;
       this.extrudedAlways.visible = isFocus;
     }
-    if (this.appliedShowStLabels !== showStLabels) {
-      this.appliedShowStLabels = showStLabels;
-      this.stationLabels.visible = showStLabels;
+    if (this.appliedShowStNotes !== showStNotes) {
+      this.appliedShowStNotes = showStNotes;
+      this.stationNotes.visible = showStNotes;
     }
-    if (this.appliedShowBldLabels !== showBldLabels) {
-      this.appliedShowBldLabels = showBldLabels;
-      this.buildingLabels.visible = showBldLabels;
+    if (this.appliedShowStIcons !== showStIcons) {
+      this.appliedShowStIcons = showStIcons;
+      this.stationIcons.visible = showStIcons;
+    }
+    if (this.appliedShowBldIcons !== showBldIcons) {
+      this.appliedShowBldIcons = showBldIcons;
+      this.buildingIcons.visible = showBldIcons;
+    }
+    if (this.appliedShowBldNotes !== showBldNotes) {
+      this.appliedShowBldNotes = showBldNotes;
+      this.buildingNotes.visible = showBldNotes;
     }
 
     const opChanged = Math.abs(opacity - this.appliedOpacity) > 0.002;
@@ -781,7 +922,10 @@ class FloorRenderBucket {
       }
     }
 
-    if ((showStLabels || showBldLabels) && (Number.isNaN(this.appliedLabelYaw) || Math.abs(cameraYaw - this.appliedLabelYaw) > 1e-3)) {
+    if (
+      (showStNotes || showStIcons || showBldIcons || showBldNotes) &&
+      (Number.isNaN(this.appliedLabelYaw) || Math.abs(cameraYaw - this.appliedLabelYaw) > 1e-3)
+    ) {
       this.appliedLabelYaw = cameraYaw;
       for (let i = 0; i < this.labelEntries.length; i++) {
         this.labelEntries[i].mesh.rotation.y = cameraYaw;
@@ -793,7 +937,7 @@ class FloorRenderBucket {
     this.isDisposed = true;
     this.root.traverse((obj) => {
       const geo = (obj as THREE.Mesh).geometry;
-      if (geo && geo !== SHARED_LABEL_PLANE_GEO) {
+      if (geo && geo !== SHARED_LABEL_PLANE_GEO && geo !== SHARED_ICON_BADGE_GEO) {
         geo.dispose();
       }
       const mat = (obj as THREE.Mesh).material;
@@ -1689,15 +1833,28 @@ export class CadSceneController {
         bucket.ingestObject(root, extrudeGroup, 'always');
 
         const recipe = b.recipeId ? getRecipeDef(b.recipeId) : null;
-        const firstFilter = b.filterItems && b.filterItems.length > 0 ? getItemNameZh(b.filterItems[0]) : null;
-        const caption = b.label || recipe?.nameZh || firstFilter || null;
+        const badgeItemId = recipe?.outputs[0]?.itemId ?? b.filterItems?.[0] ?? null;
+        const userNote = b.label?.trim() || null;
         const [w, d] = getBuildingSizeCells(def, b.rotation);
-        if (caption && (Math.min(w, d) >= 2 || def.kind === 'sign')) {
+        const minSpan = Math.min(w, d);
+        if (badgeItemId && minSpan >= 2) {
           const [cx, cz] = getBuildingCenterM(b, def);
-          const tex = getLabelTexture(caption, null, palette, this.maxAniso);
-          this.queueTextureWarmup(tex);
-          const labelW = def.kind === 'sign' ? 1.4 : Math.min(w - 0.35, 3.8);
-          bucket.addLabel('building', tex, labelW, cx, cz, 0.09, roofHeight, 0.94);
+          const iconTex = getIconBadgeTexture(badgeItemId, palette, this.maxAniso);
+          this.queueTextureWarmup(iconTex);
+          const badgeSize = THREE.MathUtils.clamp(minSpan * 0.44, 1.05, 2.5);
+          bucket.addLabel('buildingIcon', iconTex, badgeSize, cx, cz, 0.11, roofHeight, 0.96);
+          if (userNote) {
+            const noteTex = getLabelTexture(userNote, null, palette, this.maxAniso);
+            this.queueTextureWarmup(noteTex);
+            const noteW = Math.min(w - 0.35, 3.6);
+            bucket.addLabel('buildingNote', noteTex, noteW, cx, cz + badgeSize * 0.72, 0.12, roofHeight, 0.9);
+          }
+        } else if (userNote && (minSpan >= 2 || def.kind === 'sign')) {
+          const [cx, cz] = getBuildingCenterM(b, def);
+          const noteTex = getLabelTexture(userNote, null, palette, this.maxAniso);
+          this.queueTextureWarmup(noteTex);
+          const noteW = def.kind === 'sign' ? 1.45 : Math.min(w - 0.35, 3.6);
+          bucket.addLabel('buildingNote', noteTex, noteW, cx, cz, 0.11, roofHeight, 0.92);
         }
       }
     };
@@ -1970,20 +2127,34 @@ export class CadSceneController {
 
     if (!bucket) return;
 
-    // Station Overview caption label
-    const shortName = getShortLabel(def.id, def.nameZh);
-    const tex = getLabelTexture(shortName, mod.label || null, palette, this.maxAniso);
-    this.queueTextureWarmup(tex);
-    const labelW = Math.min(wM * 0.58, 12);
-    // For BPO_Dock_2, center label neatly over the west indoor bay (-15.5m local X)
-    let labelX = cx;
-    let labelZ = cy;
+    // Unified De-Texted Station/Ship Semantic Overlays:
+    // - Functional modules with configured recipe/mining target show a crisp item icon badge (zero default type text!).
+    // - Only explicitly user-authored notes (`mod.label` / `mod.dockName`) render as text labels in mid-range overview.
+    let anchorX = cx;
+    let anchorZ = cy;
     if (def.id === 'BPO_Dock_2') {
       const [rx, ry] = rotateVec2(-15.5, 0, mod.rotation);
-      labelX = cx + rx;
-      labelZ = cy + ry;
+      anchorX = cx + rx;
+      anchorZ = cy + ry;
     }
-    bucket.addLabel('station', tex, labelW, labelX, labelZ, 0.06, labelRoofHeight, 0.88);
+
+    const modRecipe = mod.recipeId ? getRecipeDef(mod.recipeId) : null;
+    const modIconItemId = modRecipe?.outputs[0]?.itemId ?? mod.miningItem ?? null;
+    if (modIconItemId) {
+      const iconTex = getIconBadgeTexture(modIconItemId, palette, this.maxAniso);
+      this.queueTextureWarmup(iconTex);
+      const badgeSize = Math.min(wM * 0.28, 5.2);
+      bucket.addLabel('stationIcon', iconTex, badgeSize, anchorX, anchorZ, 0.12, labelRoofHeight, 0.95);
+    }
+
+    const explicitNote = mod.dockName?.trim() || mod.label?.trim() || null;
+    if (explicitNote) {
+      const noteTex = getLabelTexture(explicitNote, null, palette, this.maxAniso);
+      this.queueTextureWarmup(noteTex);
+      const labelW = Math.min(wM * 0.54, 11);
+      const noteZ = modIconItemId ? anchorZ + Math.min(wM * 0.24, 4.2) : anchorZ;
+      bucket.addLabel('stationNote', noteTex, labelW, anchorX, noteZ, 0.08, labelRoofHeight, 0.88);
+    }
   }
 
   /**
@@ -2446,6 +2617,7 @@ export class CadSceneController {
     }
 
     const camYaw = this.rig.currentYawRad;
+    const isShip = this.activeCategory === 'ship';
 
     // Layer 1: Compact per-floor station hulls/slabs/connectors (~5 buckets, always crisp!)
     for (const bucket of this.stationFloorBuckets.values()) {
@@ -2463,7 +2635,7 @@ export class CadSceneController {
         this.activeCategory === 'ship'
           ? !state.hideAbove || bucket.floor === state.focusFloor
           : bucket.floor === state.focusFloor;
-      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw);
+      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip);
     }
 
     // Layer 2: Analytic-SDF Instanced Belts (1 Draw Call per visible floor, 64m chunk frustum culling!)
@@ -2490,7 +2662,7 @@ export class CadSceneController {
         continue;
       }
       bucket.root.visible = true;
-      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw);
+      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip);
     }
 
     if (Math.abs(yScale - this.lastExtrusionScale) > 1e-4) {

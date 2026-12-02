@@ -368,30 +368,32 @@ export const EntityGlyph: React.FC<{ id: string; size?: number; rotation?: Rotat
       );
     }
     if (id === 'BPO_CommandModule') {
+      // Verified circular panoramic bridge rotunda + west airlock neck
       return (
         <>
-          <polygon points="12,3.5 19.5,8 19.5,16 12,20.5 4.5,16 4.5,8" {...s} />
-          <circle cx="12" cy="12" r="3" {...dim} />
-          <line x1="12" y1="6.5" x2="12" y2="9" {...s} />
+          <rect x="3.5" y="9" width="4" height="6" rx="0.8" {...dim} />
+          <circle cx="13" cy="12" r="7" {...s} />
+          <circle cx="13" cy="12" r="3" {...dim} />
         </>
       );
     }
     if (id === 'BPO_Dock') {
+      // Verified stepped T-shaped docking housing + central forward airlock probe
       return (
         <>
-          <rect x="4" y="6" width="6" height="12" rx="1" {...s} />
-          <path d="M10,7 H19 M10,17 H19" {...s} />
-          <line x1="11" y1="12" x2="18" y2="12" {...dim} />
+          <rect x="4" y="6" width="7.5" height="12" rx="1" {...s} />
+          <rect x="11.5" y="9" width="8.5" height="6" rx="0.8" {...s} />
+          <line x1="7" y1="12" x2="18.5" y2="12" {...dim} />
         </>
       );
     }
     if (id === 'BPO_Dock_2') {
-      // Industrial Dock 3x2: west indoor factory bay + wide east open freighter gantry arms
+      // Verified Industrial Dock 3x2: west indoor bay + chamfered shoulder wings + central stepped freighter docking tube
       return (
         <>
-          <rect x="3.5" y="4.5" width="6.5" height="15" rx="1" {...s} />
-          <path d="M10,5.5 H20.5 V8 H10 M10,16 H20.5 V18.5 H10" {...s} />
-          <line x1="12" y1="12" x2="19.5" y2="12" {...dim} />
+          <polygon points="3.5,4.5 10.5,4.5 12.5,7 12.5,17 10.5,19.5 3.5,19.5" {...s} />
+          <rect x="12.5" y="9.5" width="8" height="5" rx="0.8" {...s} />
+          <line x1="8" y1="5" x2="8" y2="19" {...dim} />
         </>
       );
     }
@@ -430,11 +432,25 @@ export const EntityGlyph: React.FC<{ id: string; size?: number; rotation?: Rotat
         </>
       );
     }
-    if (id.includes('Shipyard')) {
+    if (id === 'BPO_ShipyardSide') {
+      // Verified drydock side gallery wall + twin laser pylons (no forward probe)
       return (
         <>
-          <path d="M4,6 H20 M4,18 H20 M6,6 V18 M18,6 V18" {...s} />
-          <line x1="12" y1="6" x2="12" y2="18" {...dim} />
+          <rect x="7" y="4.5" width="9.5" height="15" rx="1" {...s} />
+          <rect x="11.5" y="6" width="3" height="2.8" rx="0.5" {...dim} />
+          <rect x="11.5" y="15.2" width="3" height="2.8" rx="0.5" {...dim} />
+        </>
+      );
+    }
+    if (id.includes('Shipyard')) {
+      // Verified Shipyard Core 1/2: rear drydock gallery + overhead pylons + central stepped docking probe
+      const isBig = id === 'BPO_ShipyardCore_02';
+      return (
+        <>
+          <rect x="4" y="4.5" width="7.5" height="15" rx="1" {...s} />
+          <rect x="11.5" y="9.2" width="8.5" height="5.6" rx="0.8" {...s} />
+          <line x1="9" y1="5.5" x2="9" y2="18.5" {...dim} />
+          {isBig && <line x1="6.5" y1="5.5" x2="6.5" y2="18.5" {...dim} />}
         </>
       );
     }

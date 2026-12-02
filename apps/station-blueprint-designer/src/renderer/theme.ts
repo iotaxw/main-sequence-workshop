@@ -51,6 +51,7 @@ export interface CadThemePalette {
   // Flush rectangular port slots
   portActiveLine: number;
   portDisabledLine: number;
+  portFixedInputLine: number;
   // Station connectors & technical overlays
   connLarge: number;
   connXLarge: number;
@@ -116,6 +117,7 @@ export const CAD_THEMES: Record<CadThemeId, CadThemePalette> = {
     solarTint: 0x6b9ac0,        // Photovoltaic cool slate-blue
     portActiveLine: 0x56ba88,   // Clean sage-emerald slot
     portDisabledLine: 0xa1494f, // Quiet muted crimson slot
+    portFixedInputLine: 0x48b8c8, // Subtle teal-cyan slot for fixed input-only ports (reactors & labs)
     connLarge: 0x6b88a8,
     connXLarge: 0x6ea3a8,
     connVertical: 0x9689bd,
@@ -178,6 +180,7 @@ export const CAD_THEMES: Record<CadThemeId, CadThemePalette> = {
     solarTint: 0x35587a,        // Muted engineering steel-blue
     portActiveLine: 0x257a4e,   // Technical drafting emerald
     portDisabledLine: 0xa63c44, // Technical drafting crimson
+    portFixedInputLine: 0x167c8e, // Technical drafting teal-cyan for fixed input-only ports (reactors & labs)
     connLarge: 0x4a6685,
     connXLarge: 0x2b6d75,
     connVertical: 0x5d4f82,

@@ -12,7 +12,7 @@ describe('Hierarchical Deterministic Verification Framework (HDVF v1.0)', () => 
       y: 10,
       floor: 0,
       rotation: 0,
-      recipeId: 'REC_Assembler', // Wrong machine! (CRAFT_Assembler != CRAFT_Refinery)
+      recipeId: 'REC_BasicCircuit', // Wrong machine! (CRAFT_Assembler != CRAFT_Refinery)
     }).doc;
     // Simulate corrupt / hand-edited JSON with out-of-range disabledPort index
     doc.buildings[0].disabledPorts = [99];

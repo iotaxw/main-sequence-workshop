@@ -19,6 +19,7 @@ import { cycleVariantInGroup, findGroupForEntity, getCanonicalGroupMember, getGr
 import { formatFloorTag, useI18n } from './core/i18n';
 import {
   boxSelectEntities,
+  type BuildingSelectFilter,
   commitHistory,
   createEmptyBlueprint,
   createHistory,
@@ -33,6 +34,7 @@ import {
   redoHistory,
   rotateBlueprint,
   rotateSelectionInPlaceCmd,
+  selectSameMachinesInModule,
   stampBlueprintCmd,
   undoHistory,
   updateBuildingConfigCmd,
@@ -151,8 +153,15 @@ export const App: React.FC = () => {
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [shipFreeRotate, setShipFreeRotate] = useState(false);
   const [selectionLayerMode, setSelectionLayerMode] = useState<SelectionLayerMode>('focus');
+  const [boxSelectFilter, setBoxSelectFilter] = useState<BuildingSelectFilter>('all');
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const [activeTool, setActiveTool] = useState<ActiveTool>({ kind: 'select' });
+
+  useEffect(() => {
+    if (viewMode !== 'building' || activeTool.kind !== 'select') {
+      setBoxSelectFilter('all');
+    }
+  }, [viewMode, activeTool.kind]);
   const [lastGroupMember, setLastGroupMember] = useState<Record<string, string>>({});
   const [lastMirrorVariant, setLastMirrorVariant] = useState<Record<string, string>>({});
   const [lastEntityRotation, setLastEntityRotation] = useState<Record<string, Rotation>>({});
@@ -536,6 +545,7 @@ export const App: React.FC = () => {
     shipFreeRotate,
     selection,
     selectionLayerMode,
+    boxSelectFilter,
     activeTool,
     lastGroupMember,
     lastMirrorVariant,
@@ -557,6 +567,7 @@ export const App: React.FC = () => {
     shipFreeRotate,
     selection,
     selectionLayerMode,
+    boxSelectFilter,
     activeTool,
     lastGroupMember,
     lastMirrorVariant,
@@ -2276,9 +2287,15 @@ export const App: React.FC = () => {
         maxX: Math.max(d.startWorld.x, world.x),
         maxY: Math.max(d.startWorld.y, world.y),
       };
-      const { doc: curDoc, viewMode: vm, focusFloor: fl, selection: prevSel, hideAbove: ha, selectionLayerMode: slm } =
+      const { doc: curDoc, viewMode: vm, focusFloor: fl, selection: prevSel, hideAbove: ha, selectionLayerMode: slm, boxSelectFilter: bsf } =
         stateRef.current;
-      const hitSel = boxSelectEntities(curDoc, rect, { viewMode: vm, focusFloor: fl, hideAbove: ha, layerMode: slm });
+      const hitSel = boxSelectEntities(curDoc, rect, {
+        viewMode: vm,
+        focusFloor: fl,
+        hideAbove: ha,
+        layerMode: slm,
+        buildingFilter: d.kind === 'box-demolish' || vm !== 'building' ? 'all' : bsf,
+      });
 
       let effectiveSel: SelectionState;
       if (d.kind === 'box-demolish') {
@@ -2621,7 +2638,13 @@ export const App: React.FC = () => {
               maxX: Math.max(d.startWorld.x, world.x),
               maxY: Math.max(d.startWorld.y, world.y),
             },
-            { viewMode: vm, focusFloor: fl, hideAbove: ha, layerMode: slm }
+            {
+              viewMode: vm,
+              focusFloor: fl,
+              hideAbove: ha,
+              layerMode: slm,
+              buildingFilter: vm === 'building' ? stateRef.current.boxSelectFilter : 'all',
+            }
           );
         setSelection(finalSel);
         if (curTool.kind !== 'select' && (finalSel.moduleIds.length > 0 || finalSel.buildingIds.length > 0)) {
@@ -3926,6 +3949,11 @@ export const App: React.FC = () => {
               const res = updateModuleConfigCmd(doc, id, patch);
               if (res.changed) commitDoc(res.doc);
             }}
+            onRefineSelection={(nextSel) => setSelection(nextSel)}
+            onSelectSameInModule={(buildingId) => {
+              const ids = selectSameMachinesInModule(doc, buildingId);
+              setSelection({ moduleIds: [], buildingIds: ids });
+            }}
             onCopySelection={() => copySelectionToGhost(false)}
             onCutSelection={() => copySelectionToGhost(true)}
             onSaveSelectionAsBlueprint={() => openSaveDialog(true)}
@@ -4010,13 +4038,36 @@ export const App: React.FC = () => {
           </div>
         ) : (
           <>
-            {toolBannerSpec && (
+            {toolBannerSpec ? (
               <ToolActionBar
                 mode={toolBannerSpec.mode}
                 badge={toolBannerSpec.badge}
                 tone={toolBannerSpec.tone}
                 hints={toolBannerSpec.hints}
               />
+            ) : (
+              !isShip &&
+              viewMode === 'building' &&
+              activeTool.kind === 'select' && (
+                <div className="cad-select-filter-bar" role="group" aria-label={t('框选过滤', 'Box select filter')}>
+                  {(
+                    [
+                      ['all', t('全部', 'All')],
+                      ['machines', t('仅机器', 'Machines')],
+                      ['logistics', t('仅物流', 'Logistics')],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`cad-sf-pill ${boxSelectFilter === val ? 'active' : ''}`}
+                      onClick={() => setBoxSelectFilter(val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )
             )}
 
             <PaletteDock

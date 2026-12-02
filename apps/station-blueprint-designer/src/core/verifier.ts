@@ -20,7 +20,7 @@
  *       * Regime C: Multi-Output Byproduct Backpressure Perturbation Audit
  */
 
-import { getBuildableDef, getModuleDef, getRecipeDef } from './catalog';
+import { CATALOG, getBuildableDef, getModuleDef, getRecipeDef } from './catalog';
 import {
   FLOOR_HEIGHT_M,
   STATION_UNIT_M,
@@ -427,7 +427,7 @@ function buildCanonicalModuleArchetype(
     formatVersion: 2,
     id: `unit_${mod.id}`,
     name: mod.label ?? mod.type,
-    gameData: { buildId: '26639889', catalogVersion: 1 },
+    gameData: { buildId: CATALOG.game.buildId, catalogVersion: CATALOG.catalogVersion },
     modules: [
       {
         id: 'u_mod_0',

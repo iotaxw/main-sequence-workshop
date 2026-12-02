@@ -1,4 +1,4 @@
-import { CATALOG, getBuildableDef, getModuleDef } from './catalog';
+import { CATALOG, getBuildableDef, getModuleDef, isCompatibleBuildId, resolveCompatId } from './catalog';
 import { createEntityId } from './commands';
 import { isPortToggleable } from './geometry';
 import type { BlueprintDocument, PlacedBuilding, PlacedModule, Rotation } from './types';
@@ -81,7 +81,7 @@ export function deserializeBlueprintObject(parsed: unknown): DecodeResult | Deco
   const rawGameData = obj.gameData as Record<string, unknown> | undefined;
   const buildId = typeof rawGameData?.buildId === 'string' ? rawGameData.buildId : CATALOG.game.buildId;
   const catalogVersion = isFiniteInt(rawGameData?.catalogVersion) ? rawGameData.catalogVersion : CATALOG.catalogVersion;
-  if (buildId !== CATALOG.game.buildId) {
+  if (!isCompatibleBuildId(buildId)) {
     warnings.push(`蓝图记录的游戏 Build 为 ${buildId}，当前目录为 ${CATALOG.game.buildId}。`);
   }
 
@@ -110,8 +110,9 @@ export function deserializeBlueprintObject(parsed: unknown): DecodeResult | Deco
     if (!isFiniteInt(gx) || !isFiniteInt(gy) || !isFiniteInt(floor) || !isRotation(m.rotation)) {
       return { ok: false, error: `modules[${i}] 坐标或旋转角无效。` };
     }
-    if (!getModuleDef(m.type)) {
-      warnings.push(`包含未知空间站模块类型「${m.type}」，已原样保留。`);
+    const modType = resolveCompatId('modules', m.type);
+    if (!getModuleDef(modType)) {
+      warnings.push(`包含未知空间站模块类型「${modType}」，已原样保留。`);
     }
     const mid = typeof m.id === 'string' && m.id && !seenModIds.has(m.id) ? m.id : createEntityId('mod');
     seenModIds.add(mid);
@@ -122,21 +123,31 @@ export function deserializeBlueprintObject(parsed: unknown): DecodeResult | Deco
           if (!isFiniteInt(rec.portIndex) || rec.portIndex < 0) return [];
           if (typeof rec.itemId !== 'string' || !rec.itemId.trim()) return [];
           if (rec.mode !== 'load' && rec.mode !== 'unload') return [];
-          return [{ portIndex: rec.portIndex, itemId: rec.itemId.trim(), mode: rec.mode as 'load' | 'unload' }];
+          return [
+            {
+              portIndex: rec.portIndex,
+              itemId: resolveCompatId('items', rec.itemId.trim()),
+              mode: rec.mode as 'load' | 'unload',
+            },
+          ];
         })
       : undefined;
     modules.push({
       id: mid,
-      type: m.type,
+      type: modType,
       gx,
       gy,
       floor,
       rotation: m.rotation,
       ...(typeof m.label === 'string' && m.label ? { label: m.label } : {}),
       ...(isFiniteInt(m.paletteId) && m.paletteId !== 0 ? { paletteId: m.paletteId } : {}),
-      ...(typeof m.miningItem === 'string' && m.miningItem ? { miningItem: m.miningItem } : {}),
+      ...(typeof m.miningItem === 'string' && m.miningItem
+        ? { miningItem: resolveCompatId('items', m.miningItem) }
+        : {}),
       ...(typeof m.dockName === 'string' && m.dockName ? { dockName: m.dockName } : {}),
-      ...(typeof m.recipeId === 'string' && m.recipeId ? { recipeId: m.recipeId } : {}),
+      ...(typeof m.recipeId === 'string' && m.recipeId
+        ? { recipeId: resolveCompatId('recipes', m.recipeId) }
+        : {}),
       ...(dockPorts && dockPorts.length > 0 ? { dockPorts } : {}),
       ...(m.nativeMeta && typeof m.nativeMeta === 'object' && !Array.isArray(m.nativeMeta)
         ? { nativeMeta: m.nativeMeta as Record<string, unknown> }
@@ -155,9 +166,10 @@ export function deserializeBlueprintObject(parsed: unknown): DecodeResult | Deco
     if (!isFiniteInt(b.x) || !isFiniteInt(b.y) || !isFiniteInt(b.floor) || !isRotation(b.rotation)) {
       return { ok: false, error: `buildings[${i}] 坐标或旋转角无效。` };
     }
-    const bDef = getBuildableDef(b.type);
+    const bldType = resolveCompatId('buildables', b.type);
+    const bDef = getBuildableDef(bldType);
     if (!bDef) {
-      warnings.push(`包含未知建筑类型「${b.type}」，已原样保留。`);
+      warnings.push(`包含未知建筑类型「${bldType}」，已原样保留。`);
     }
     const rawId = typeof b.id === 'string' && b.id ? b.id : '';
     const bid = rawId && !seenBldIds.has(rawId) ? rawId : createEntityId('bld');
@@ -177,23 +189,31 @@ export function deserializeBlueprintObject(parsed: unknown): DecodeResult | Deco
       for (const [k, v] of Object.entries(b.portFilters as Record<string, unknown>)) {
         const idx = Number(k);
         if (isFiniteInt(idx) && idx >= 0 && typeof v === 'string' && v.trim()) {
-          cleaned[idx] = v.trim();
+          cleaned[idx] = resolveCompatId('items', v.trim());
         }
       }
       if (Object.keys(cleaned).length > 0) portFilters = cleaned;
     }
     const filterItems = Array.isArray(b.filterItems)
-      ? Array.from(new Set(b.filterItems.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)))
+      ? Array.from(
+          new Set(
+            b.filterItems
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => resolveCompatId('items', x.trim())),
+          ),
+        )
       : undefined;
 
     buildings.push({
       id: bid,
-      type: b.type,
+      type: bldType,
       x: b.x,
       y: b.y,
       floor: b.floor,
       rotation: b.rotation,
-      ...(typeof b.recipeId === 'string' && b.recipeId ? { recipeId: b.recipeId } : {}),
+      ...(typeof b.recipeId === 'string' && b.recipeId
+        ? { recipeId: resolveCompatId('recipes', b.recipeId) }
+        : {}),
       ...(typeof b.label === 'string' && b.label ? { label: b.label } : {}),
       ...(disabledPorts && disabledPorts.length > 0 ? { disabledPorts } : {}),
       ...(b.undergroundMode === 'in' || b.undergroundMode === 'out' ? { undergroundMode: b.undergroundMode } : {}),

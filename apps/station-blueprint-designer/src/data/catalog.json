@@ -2,10 +2,23 @@
   "catalogVersion": 1,
   "game": {
     "id": "Main Sequence",
-    "buildId": "26639889",
+    "buildId": "26885430",
     "engineVersion": "5.7",
     "extractedAt": "2026-11-21",
-    "source": "Read-only CUE4Parse extraction from local Build 26639889 Paks + binary verification of 2x2 B balcony & 7x7 bounds"
+    "source": "Read-only CUE4Parse extraction from local Build 26639889 Paks + binary verification of 2x2 B balcony & 7x7 bounds",
+    "recipeScope": "[reachable, unreachable-ea (tagged)] x [automated]",
+    "rawLibrary": "packages/ms-game-data/raw/26885430/",
+    "compatibleBuildIds": [
+      "26639889"
+    ]
+  },
+  "compat": {
+    "idMigrations": {
+      "items": {},
+      "recipes": {},
+      "buildables": {},
+      "modules": {}
+    }
   },
   "stationModules": [
     {
@@ -1932,6 +1945,2600 @@
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipyardSide"
     }
   ],
+  "shipModules": [
+    {
+      "id": "BPO_Body_01",
+      "nameEn": "Small Habitat",
+      "nameZh": "小型居住舱",
+      "descriptionZh": "基础构件，在各个方向均有连接口。",
+      "categoryEn": "Basic",
+      "categoryZh": "基础",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4,
+        "minZ": -0.84,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Body_01"
+    },
+    {
+      "id": "BPO_Body_02",
+      "nameEn": "Small Habitat Window",
+      "nameZh": "小型居住舱窗",
+      "descriptionZh": "带大窗户的基础构件。",
+      "categoryEn": "Basic",
+      "categoryZh": "基础",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4,
+        "minZ": -0.84,
+        "maxZ": 3.16
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Body_02"
+    },
+    {
+      "id": "BPO_ShipCorner_01",
+      "nameEn": "Corner Window",
+      "nameZh": "角落窗",
+      "descriptionZh": "带窗户的小型角落模块。",
+      "categoryEn": "Basic",
+      "categoryZh": "基础",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4.01,
+        "minZ": -0.84,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipCorner_01"
+    },
+    {
+      "id": "BPO_WindowBlock",
+      "nameEn": "Window",
+      "nameZh": "窗户",
+      "descriptionZh": "用于观星的窗户。",
+      "categoryEn": "Basic",
+      "categoryZh": "基础",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": 0.03,
+        "minY": -1.97,
+        "minZ": 0,
+        "maxX": 1.97,
+        "maxY": 1.97,
+        "maxZ": 2.41
+      },
+      "meshBoundsM": {
+        "minX": 0,
+        "maxX": 1.7,
+        "minY": -1.63,
+        "maxY": 1.61,
+        "minZ": -0.13,
+        "maxZ": 2.43
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 1,
+      "hull": 0,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_WindowBlock"
+    },
+    {
+      "id": "BPO_Frame_01",
+      "nameEn": "Frame",
+      "nameZh": "框架",
+      "descriptionZh": "轻型飞船模块。",
+      "categoryEn": "Basic",
+      "categoryZh": "基础",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4,
+        "maxX": 4,
+        "minY": -4,
+        "maxY": 4,
+        "minZ": -0.85,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 2,
+      "hull": 5,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Frame_01"
+    },
+    {
+      "id": "BPO_FrameSlope_01T",
+      "nameEn": "Frame Slope (Top)",
+      "nameZh": "框架斜块（顶置）",
+      "descriptionZh": "轻型飞船模块。",
+      "categoryEn": "Basic",
+      "categoryZh": "基础",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4,
+        "maxX": 2,
+        "minY": -2,
+        "maxY": 2,
+        "minZ": -0.85,
+        "maxZ": 2.43
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_FrameSlope_01B",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 1,
+      "hull": 5,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_FrameSlope_01T"
+    },
+    {
+      "id": "BPO_LadderBlock",
+      "nameEn": "Ladder",
+      "nameZh": "梯子",
+      "descriptionZh": "带有梯子的多层构件。",
+      "categoryEn": "Vertical",
+      "categoryZh": "垂直",
+      "sizeUnits": [
+        1,
+        1,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4.01,
+        "minZ": -0.84,
+        "maxZ": 7.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 1,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 1,
+          "rotation": 3
+        },
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 2,
+          "rotation": 0
+        },
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 10,
+      "hull": 20,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_LadderBlock"
+    },
+    {
+      "id": "BPO_Cockpit_01",
+      "nameEn": "Cockpit",
+      "nameZh": "驾驶舱",
+      "descriptionZh": "用于驾驶飞船。",
+      "categoryEn": "Piloting",
+      "categoryZh": "驾驶",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 1.38,
+        "minY": -4,
+        "maxY": 4,
+        "minZ": -0.46,
+        "maxZ": 3.18
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "functionalType": "PilotBlock",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerRole": "none",
+      "shipStats": {
+        "rangeM": 250,
+        "tractorRangeM": 250
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Cockpit_01"
+    },
+    {
+      "id": "BPO_Cockpit_02",
+      "nameEn": "Small Bridge",
+      "nameZh": "小型舰桥",
+      "descriptionZh": "用于驾驶飞船。",
+      "categoryEn": "Piloting",
+      "categoryZh": "驾驶",
+      "sizeUnits": [
+        2,
+        2,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": -8,
+        "minZ": 0,
+        "maxX": 8,
+        "maxY": 8,
+        "maxZ": 8
+      },
+      "meshBoundsM": {
+        "minX": -8,
+        "maxX": 4.27,
+        "minY": -8.01,
+        "maxY": 8.01,
+        "minZ": -0.84,
+        "maxZ": 6.06
+      },
+      "heightSpanM": 8,
+      "canRotate": false,
+      "functionalType": "PilotBlock",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -2,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": -2,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 2
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Cockpit_02"
+    },
+    {
+      "id": "BPO_Cockpit_03",
+      "nameEn": "Medium Bridge",
+      "nameZh": "中型舰桥",
+      "descriptionZh": "用于驾驶飞船。",
+      "categoryEn": "Piloting",
+      "categoryZh": "驾驶",
+      "sizeUnits": [
+        3,
+        2,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -12,
+        "minY": -8,
+        "minZ": 0,
+        "maxX": 8,
+        "maxY": 8,
+        "maxZ": 8
+      },
+      "meshBoundsM": {
+        "minX": -12.05,
+        "maxX": 11.98,
+        "minY": -11.8,
+        "maxY": 11.8,
+        "minZ": -0.84,
+        "maxZ": 5.3
+      },
+      "heightSpanM": 8,
+      "canRotate": false,
+      "functionalType": "PilotBlock",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -3,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Cockpit_03"
+    },
+    {
+      "id": "BPO_CannonBlock",
+      "nameEn": "Plasma Cannon",
+      "nameZh": "等离子炮",
+      "descriptionZh": "基础能量武器。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -2.81,
+        "maxX": 4.64,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 0.65
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_CannonBlock_B",
+      "connectors": [
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerKW": 3000,
+      "powerRole": "weapon",
+      "shipStats": {
+        "rangeM": 600,
+        "damagePerShot": 2,
+        "energyPerShotMJ": 2
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_CannonBlock"
+    },
+    {
+      "id": "BPO_TractorBeamBlock",
+      "nameEn": "Tractor Beam",
+      "nameZh": "牵引光束器",
+      "descriptionZh": "牵引光束器，可拉取小型漂浮物品。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -2.28,
+        "maxX": 3.16,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 0.73
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_TractorBeamBlock_B",
+      "connectors": [
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "shipStats": {
+        "rangeM": 250,
+        "tractorRangeM": 250
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_TractorBeamBlock"
+    },
+    {
+      "id": "BPO_MiningLaserBlock",
+      "nameEn": "Mining Laser",
+      "nameZh": "采矿激光器",
+      "descriptionZh": "专用于采矿的短程激光武器。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -2.49,
+        "maxX": 4.45,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 1.88
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_MiningLaserBlock_B",
+      "connectors": [],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerKW": 3000,
+      "powerRole": "mining",
+      "shipStats": {
+        "rangeM": 125,
+        "damagePerSec": 10
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_MiningLaserBlock"
+    },
+    {
+      "id": "BPO_ShipLaserTurretBlock_01",
+      "nameEn": "Point Defence Laser",
+      "nameZh": "点防御激光器",
+      "descriptionZh": "短程光束武器，专门用于跟踪及拦截快速移动的目标。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -3.16,
+        "maxX": 3.16,
+        "minY": -2.34,
+        "maxY": 2.34,
+        "minZ": -0.85,
+        "maxZ": 0.65
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_ShipLaserTurretBlock_01B",
+      "connectors": [
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "shipStats": {
+        "rangeM": 250
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipLaserTurretBlock_01"
+    },
+    {
+      "id": "BPO_MissileLauncherBlock_01",
+      "nameEn": "Missile Launcher",
+      "nameZh": "导弹发射器",
+      "descriptionZh": "中程武器，可发射自动追踪目标的弹体。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 8
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4,
+        "minZ": -0.85,
+        "maxZ": 7.15
+      },
+      "heightSpanM": 8,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerRole": "none",
+      "shipStats": {
+        "rangeM": 1000,
+        "missileSilos": 4,
+        "reloadSec": 6
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_MissileLauncherBlock_01"
+    },
+    {
+      "id": "BPO_LanceBlock",
+      "nameEn": "Plasma Lance",
+      "nameZh": "等离子长枪",
+      "descriptionZh": "缓慢但威力强大的能量武器。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        4,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -16,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 16,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -15.5,
+        "maxX": 15.93,
+        "minY": -4.13,
+        "maxY": 4.08,
+        "minZ": -0.8,
+        "maxZ": 3.1
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": -3,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipSide",
+          "gx": -3,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerKW": 7500,
+      "powerRole": "weapon",
+      "shipStats": {
+        "rangeM": 1000,
+        "damagePerShot": 20,
+        "energyPerShotMJ": 10
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_LanceBlock"
+    },
+    {
+      "id": "BPO_Armour_01R",
+      "nameEn": "Armour Wing 2x1 (Right)",
+      "nameZh": "装甲翼2×1（右舷）",
+      "descriptionZh": "轻型装甲部件。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        2,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 8,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -8,
+        "maxX": 8,
+        "minY": -0.25,
+        "maxY": 4,
+        "minZ": -0.31,
+        "maxZ": 2.62
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_Armour_01L",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 6,
+      "hull": 20,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Armour_01R"
+    },
+    {
+      "id": "BPO_ArmourSlope_01T",
+      "nameEn": "Armour Slope 1×1 (Top)",
+      "nameZh": "装甲斜块1×1（顶置）",
+      "descriptionZh": "轻型装甲部件。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.25,
+        "maxX": 4.01,
+        "minY": -4,
+        "maxY": 4,
+        "minZ": -0.85,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_ArmourSlope_01B",
+      "connectors": [
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ArmourSlope_01T"
+    },
+    {
+      "id": "BPO_ArmourSlope_02T",
+      "nameEn": "Armour Slope 2×1 (Top)",
+      "nameZh": "装甲斜块2×1（顶置）",
+      "descriptionZh": "轻型装甲部件。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        2,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 8,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -8.25,
+        "maxX": 8,
+        "minY": -4,
+        "maxY": 4,
+        "minZ": -0.86,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_ArmourSlope_02B",
+      "connectors": [
+        {
+          "type": "ShipBottom",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipBottom",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ArmourSlope_02T"
+    },
+    {
+      "id": "BPO_ShipShieldGenerator_01",
+      "nameEn": "Shield Generator Mk. 1",
+      "nameZh": "护盾生成器1型",
+      "descriptionZh": "创建可汲取能量来充能的防护能量场。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -3.83,
+        "maxX": 3.83,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 1.07
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_ShipShieldGenerator_01B",
+      "connectors": [
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerKW": 3000,
+      "powerRole": "shield",
+      "shipStats": {
+        "shieldCapacity": 10,
+        "shieldRecharge": 0.5
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipShieldGenerator_01"
+    },
+    {
+      "id": "BPO_Thruster_02R",
+      "nameEn": "Small Thruster (Right)",
+      "nameZh": "小型推进器（右舷）",
+      "descriptionZh": "基础推进器，可提供少量推力。建造更多推进器可以提高飞船的最大速度。",
+      "categoryEn": "Thrusters",
+      "categoryZh": "推进器",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -10,
+        "maxX": 3.18,
+        "minY": -4.01,
+        "maxY": 1.84,
+        "minZ": -0.31,
+        "maxZ": 2.63
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_Thruster_02L",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "thrustKN": 20,
+      "boostThrustKN": 40,
+      "powerKW": 3000,
+      "powerRole": "thruster",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Thruster_02R"
+    },
+    {
+      "id": "BPO_Thruster_04R",
+      "nameEn": "Small Relic Thruster (Right)",
+      "nameZh": "小型遗迹推进器（右舷）",
+      "descriptionZh": "采用遗迹技术改装的小型推进器，可提供更强推力。",
+      "categoryEn": "Thrusters",
+      "categoryZh": "推进器",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -14.61,
+        "maxX": 3.4,
+        "minY": -4.03,
+        "maxY": 3.75,
+        "minZ": -0.7,
+        "maxZ": 3
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_Thruster_04L",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "thrustKN": 60,
+      "boostThrustKN": 120,
+      "powerKW": 9000,
+      "powerRole": "thruster",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Thruster_04R"
+    },
+    {
+      "id": "BPO_Thruster_03",
+      "nameEn": "Medium Thruster",
+      "nameZh": "中型推进器",
+      "descriptionZh": "比较强力的推进器，适用于较大的飞船。建造更多推进器可以提高飞船的最大速度。",
+      "categoryEn": "Thrusters",
+      "categoryZh": "推进器",
+      "sizeUnits": [
+        2,
+        1,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -12,
+        "minY": -4,
+        "minZ": -1,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 9
+      },
+      "meshBoundsM": {
+        "minX": -11.25,
+        "maxX": 4.01,
+        "minY": -3.79,
+        "maxY": 3.79,
+        "minZ": -2.11,
+        "maxZ": 8.41
+      },
+      "heightSpanM": 10,
+      "canRotate": false,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 10,
+      "hull": 20,
+      "thrustKN": 120,
+      "boostThrustKN": 240,
+      "powerKW": 12000,
+      "powerRole": "thruster",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Thruster_03"
+    },
+    {
+      "id": "BPO_Thruster_05",
+      "nameEn": "Large Thruster",
+      "nameZh": "大型推进器",
+      "descriptionZh": "比较强力的推进器，适用于较大的飞船。建造更多推进器可以提高飞船的最大速度。",
+      "categoryEn": "Thrusters",
+      "categoryZh": "推进器",
+      "sizeUnits": [
+        2,
+        3,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -12,
+        "minY": -12,
+        "minZ": -1,
+        "maxX": 4,
+        "maxY": 12,
+        "maxZ": 9
+      },
+      "meshBoundsM": {
+        "minX": -12.76,
+        "maxX": 4.04,
+        "minY": -11.79,
+        "maxY": 11.79,
+        "minZ": -2.34,
+        "maxZ": 8.64
+      },
+      "heightSpanM": 10,
+      "canRotate": false,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": -2,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 2,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": -2,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 2,
+          "floorOffset": 1,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 20,
+      "hull": 40,
+      "thrustKN": 720,
+      "boostThrustKN": 1440,
+      "powerKW": 48000,
+      "powerRole": "thruster",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Thruster_05"
+    },
+    {
+      "id": "BPO_DockingCollar",
+      "nameEn": "Docking Collar",
+      "nameZh": "对接舱",
+      "descriptionZh": "用于飞船与空间站对接的连接点。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 0,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": -4,
+        "maxY": 0.01,
+        "minZ": -0.65,
+        "maxZ": 3.38
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "functionalType": "DockingCollar",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_DockingCollar"
+    },
+    {
+      "id": "BPO_ReactorBlock_Small",
+      "nameEn": "Small Reactor",
+      "nameZh": "小型反应堆",
+      "descriptionZh": "用于为飞船供能的小型发电机。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -3.19,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4,
+        "minZ": -1.56,
+        "maxZ": 3.29
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerGenKW": 24000,
+      "powerRole": "generator",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ReactorBlock_Small"
+    },
+    {
+      "id": "BPO_WarpDriveBlock",
+      "nameEn": "Warp Drive",
+      "nameZh": "曲速驱动",
+      "descriptionZh": "允许飞船在恒星系内高速航行。需要曲速燃料才能运行。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -3.76,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4.01,
+        "minZ": -0.84,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "functionalType": "WarpDrive",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 10,
+      "hull": 10,
+      "powerRole": "none",
+      "shipStats": {
+        "warpSpeedMS": 9000,
+        "interstellarWarp": false
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_WarpDriveBlock"
+    },
+    {
+      "id": "BPO_InterstellarWarpDriveBlock",
+      "nameEn": "Interstellar Warp Drive",
+      "nameZh": "星际曲速驱动",
+      "descriptionZh": "允许飞船在星系间航行。需要曲速燃料才能运行。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        2,
+        3,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": -12,
+        "minZ": 0,
+        "maxX": 8,
+        "maxY": 12,
+        "maxZ": 8
+      },
+      "meshBoundsM": {
+        "minX": -8.03,
+        "maxX": 8.01,
+        "minY": -12.02,
+        "maxY": 12.05,
+        "minZ": -0.85,
+        "maxZ": 6.58
+      },
+      "heightSpanM": 8,
+      "canRotate": true,
+      "functionalType": "WarpDrive",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 2,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": -2,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 3,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 3,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": -3,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": -3,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 10,
+      "hull": 10,
+      "powerRole": "none",
+      "shipStats": {
+        "warpSpeedMS": 9000,
+        "interstellarWarp": true
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_InterstellarWarpDriveBlock"
+    },
+    {
+      "id": "BPO_WorkstationBlock",
+      "nameEn": "Workstation",
+      "nameZh": "工作站",
+      "descriptionZh": "提供精炼机与装配机用于制作。无法自动化。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": 0.13,
+        "maxY": 4,
+        "minZ": -0.65,
+        "maxZ": 3.27
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerKW": 10500,
+      "powerRole": "workstation",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_WorkstationBlock"
+    },
+    {
+      "id": "BPO_ShipContainerBlock",
+      "nameEn": "Container",
+      "nameZh": "容器",
+      "descriptionZh": "升级飞船的仓库，使你可以堆叠更多物品。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.01,
+        "maxX": 4.01,
+        "minY": -4.01,
+        "maxY": 4.01,
+        "minZ": -0.84,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 8,
+      "hull": 10,
+      "powerRole": "none",
+      "shipStats": {
+        "stackBonusPct": 50
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipContainerBlock"
+    },
+    {
+      "id": "BPO_LandingGear_01",
+      "nameEn": "Landing Gear",
+      "nameZh": "起落架",
+      "descriptionZh": "允许小型飞船在机库内降落。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4,
+        "maxX": 4,
+        "minY": -3.33,
+        "maxY": 3.33,
+        "minZ": 1.01,
+        "maxZ": 3.16
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_LandingGear_01"
+    },
+    {
+      "id": "BPO_Hangar_2",
+      "nameEn": "Ship Hangar",
+      "nameZh": "飞船机库",
+      "descriptionZh": "允许小型穿梭机和战斗机对接。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        3,
+        4,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -12,
+        "minY": -16,
+        "minZ": 0,
+        "maxX": 12,
+        "maxY": 16,
+        "maxZ": 8
+      },
+      "meshBoundsM": {
+        "minX": -12.01,
+        "maxX": 12.01,
+        "minY": -16.02,
+        "maxY": 16.01,
+        "minZ": -0.85,
+        "maxZ": 7.36
+      },
+      "heightSpanM": 8,
+      "canRotate": true,
+      "functionalType": "hangar",
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 4,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": -4,
+          "floorOffset": 0,
+          "rotation": 3
+        },
+        {
+          "type": "ShipSide",
+          "gx": -3,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": -3,
+          "gy": -1,
+          "floorOffset": 0,
+          "rotation": 2
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 20,
+      "hull": 20,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Hangar_2"
+    },
+    {
+      "id": "BPO_AstronomicScanner",
+      "nameEn": "Astronomic Scanner",
+      "nameZh": "天文扫描器",
+      "descriptionZh": "高级扫描阵列，可用于收集来自恒星和行星的数据。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        2,
+        3,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": -12,
+        "minZ": -4,
+        "maxX": 8,
+        "maxY": 12,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -8.07,
+        "maxX": 8.83,
+        "minY": -12.02,
+        "maxY": 12.03,
+        "minZ": -4.29,
+        "maxZ": 3.16
+      },
+      "heightSpanM": 8,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -2,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 3,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": -3,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_AstronomicScanner"
+    },
+    {
+      "id": "BPO_BiosampleCollector",
+      "nameEn": "Biosample Collector",
+      "nameZh": "生物样本取样器",
+      "descriptionZh": "可收集来自附近行星生物圈的外星生命样本的模块。",
+      "categoryEn": "Functional Blocks",
+      "categoryZh": "功能构件",
+      "sizeUnits": [
+        2,
+        3,
+        2
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": -12,
+        "minZ": -4,
+        "maxX": 8,
+        "maxY": 12,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -8.08,
+        "maxX": 8.79,
+        "minY": -12.02,
+        "maxY": 12.03,
+        "minZ": -5.36,
+        "maxZ": 3.16
+      },
+      "heightSpanM": 8,
+      "canRotate": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -2,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 3,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": -3,
+          "floorOffset": 0,
+          "rotation": 3
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_BiosampleCollector"
+    },
+    {
+      "id": "BPO_FrameSlope_01B",
+      "nameEn": "Frame Slope (Bottom)",
+      "nameZh": "框架斜块（底挂）",
+      "descriptionZh": "轻型飞船模块。",
+      "categoryEn": "Basic",
+      "categoryZh": "基础",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4,
+        "maxX": 2,
+        "minY": -2,
+        "maxY": 2,
+        "minZ": -0.13,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_FrameSlope_01T",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 2
+        },
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 1,
+      "hull": 5,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_FrameSlope_01B"
+    },
+    {
+      "id": "BPO_CannonBlock_B",
+      "nameEn": "Plasma Cannon (Bottom)",
+      "nameZh": "等离子炮（底挂）",
+      "descriptionZh": "基础能量武器。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": -4,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 0
+      },
+      "meshBoundsM": {
+        "minX": -2.81,
+        "maxX": 4.64,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 0.65
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_CannonBlock",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerKW": 3000,
+      "powerRole": "weapon",
+      "shipStats": {
+        "rangeM": 600,
+        "damagePerShot": 2,
+        "energyPerShotMJ": 2
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_CannonBlock_B"
+    },
+    {
+      "id": "BPO_TractorBeamBlock_B",
+      "nameEn": "Tractor Beam (Bottom)",
+      "nameZh": "牵引光束器（底挂）",
+      "descriptionZh": "牵引光束器，可拉取小型漂浮物品。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": -4,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 0
+      },
+      "meshBoundsM": {
+        "minX": -2.28,
+        "maxX": 3.16,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 0.73
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_TractorBeamBlock",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "shipStats": {
+        "rangeM": 250,
+        "tractorRangeM": 250
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_TractorBeamBlock_B"
+    },
+    {
+      "id": "BPO_MiningLaserBlock_B",
+      "nameEn": "Mining Laser (Bottom)",
+      "nameZh": "采矿激光器（底挂）",
+      "descriptionZh": "专用于采矿的短程激光武器。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": -4,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 0
+      },
+      "meshBoundsM": {
+        "minX": -2.49,
+        "maxX": 4.45,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 1.88
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_MiningLaserBlock",
+      "isMirrorVariant": true,
+      "connectors": [],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 5,
+      "hull": 10,
+      "powerKW": 3000,
+      "powerRole": "mining",
+      "shipStats": {
+        "rangeM": 125,
+        "damagePerSec": 10
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_MiningLaserBlock_B"
+    },
+    {
+      "id": "BPO_ShipLaserTurretBlock_01B",
+      "nameEn": "Point Defence Laser (Bottom)",
+      "nameZh": "点防御激光器（底挂）",
+      "descriptionZh": "短程光束武器，专门用于跟踪及拦截快速移动的目标。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": -4,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 0
+      },
+      "meshBoundsM": {
+        "minX": -3.16,
+        "maxX": 3.16,
+        "minY": -2.34,
+        "maxY": 2.34,
+        "minZ": -0.85,
+        "maxZ": 0.65
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_ShipLaserTurretBlock_01",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "shipStats": {
+        "rangeM": 250
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipLaserTurretBlock_01B"
+    },
+    {
+      "id": "BPO_Armour_01L",
+      "nameEn": "Armour Wing 2x1 (Left)",
+      "nameZh": "装甲翼2×1（左舷）",
+      "descriptionZh": "轻型装甲部件。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        2,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 8,
+        "maxY": 0,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -8,
+        "maxX": 8,
+        "minY": -4,
+        "maxY": 0.25,
+        "minZ": -0.31,
+        "maxZ": 2.62
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_Armour_01R",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 1
+        },
+        {
+          "type": "ShipSide",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 1
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 6,
+      "hull": 20,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Armour_01L"
+    },
+    {
+      "id": "BPO_ArmourSlope_01B",
+      "nameEn": "Armour Slope 1×1 (Bottom)",
+      "nameZh": "装甲斜块1×1（底挂）",
+      "descriptionZh": "轻型装甲部件。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -4.25,
+        "maxX": 4.01,
+        "minY": -4,
+        "maxY": 4,
+        "minZ": -0.85,
+        "maxZ": 3.15
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_ArmourSlope_01T",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 10,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ArmourSlope_01B"
+    },
+    {
+      "id": "BPO_ArmourSlope_02B",
+      "nameEn": "Armour Slope 2×1 (Bottom)",
+      "nameZh": "装甲斜块2×1（底挂）",
+      "descriptionZh": "轻型装甲部件。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        2,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -8,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 8,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -8.25,
+        "maxX": 8,
+        "minY": -4,
+        "maxY": 4,
+        "minZ": -0.85,
+        "maxZ": 3.16
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_ArmourSlope_02T",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 1,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        },
+        {
+          "type": "ShipTop",
+          "gx": -1,
+          "gy": 0,
+          "floorOffset": 1,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerRole": "none",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ArmourSlope_02B"
+    },
+    {
+      "id": "BPO_ShipShieldGenerator_01B",
+      "nameEn": "Shield Generator Mk. 1 (Bottom)",
+      "nameZh": "护盾生成器1型（底挂）",
+      "descriptionZh": "创建可汲取能量来充能的防护能量场。",
+      "categoryEn": "Defence",
+      "categoryZh": "防御",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": -4,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 0
+      },
+      "meshBoundsM": {
+        "minX": -3.83,
+        "maxX": 3.83,
+        "minY": -2.28,
+        "maxY": 2.28,
+        "minZ": -0.85,
+        "maxZ": 1.07
+      },
+      "heightSpanM": 4,
+      "canRotate": true,
+      "mirrorId": "BPO_ShipShieldGenerator_01",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "powerKW": 3000,
+      "powerRole": "shield",
+      "shipStats": {
+        "shieldCapacity": 10,
+        "shieldRecharge": 0.5
+      },
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipShieldGenerator_01B"
+    },
+    {
+      "id": "BPO_Thruster_02L",
+      "nameEn": "Small Thruster (Left)",
+      "nameZh": "小型推进器（左舷）",
+      "descriptionZh": "基础推进器，可提供少量推力。建造更多推进器可以提高飞船的最大速度。",
+      "categoryEn": "Thrusters",
+      "categoryZh": "推进器",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -10,
+        "maxX": 3.19,
+        "minY": -1.84,
+        "maxY": 4.01,
+        "minZ": -0.31,
+        "maxZ": 2.63
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_Thruster_02R",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "thrustKN": 20,
+      "boostThrustKN": 40,
+      "powerKW": 3000,
+      "powerRole": "thruster",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Thruster_02L"
+    },
+    {
+      "id": "BPO_Thruster_04L",
+      "nameEn": "Small Relic Thruster (Left)",
+      "nameZh": "小型遗迹推进器（左舷）",
+      "descriptionZh": "采用遗迹技术改装的小型推进器，可提供更强推力。",
+      "categoryEn": "Thrusters",
+      "categoryZh": "推进器",
+      "sizeUnits": [
+        1,
+        1,
+        1
+      ],
+      "blockBoundsM": {
+        "minX": -4,
+        "minY": -4,
+        "minZ": 0,
+        "maxX": 4,
+        "maxY": 4,
+        "maxZ": 4
+      },
+      "meshBoundsM": {
+        "minX": -14.61,
+        "maxX": 3.4,
+        "minY": -3.75,
+        "maxY": 4.03,
+        "minZ": -0.7,
+        "maxZ": 3
+      },
+      "heightSpanM": 4,
+      "canRotate": false,
+      "mirrorId": "BPO_Thruster_04R",
+      "isMirrorVariant": true,
+      "connectors": [
+        {
+          "type": "ShipSide",
+          "gx": 0,
+          "gy": 1,
+          "floorOffset": 0,
+          "rotation": 1
+        }
+      ],
+      "hasFactoryFloor": false,
+      "floors": [],
+      "weightT": 3,
+      "hull": 5,
+      "thrustKN": 60,
+      "boostThrustKN": 120,
+      "powerKW": 9000,
+      "powerRole": "thruster",
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Thruster_04L"
+    }
+  ],
   "buildables": [
     {
       "id": "DAT_ReactorMachine",
@@ -2007,7 +4614,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_ReactorMachine",
       "powerGenKW": 48000
     },
@@ -2699,7 +5306,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_MatSciLab",
       "powerKW": 6000
     },
@@ -2728,7 +5335,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_CompSciLab",
       "powerKW": 6000
     },
@@ -2757,7 +5364,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_ElectroSciLab",
       "powerKW": 12000
     },
@@ -2793,7 +5400,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_QuantumSciLab",
       "powerKW": 12000
     },
@@ -2822,7 +5429,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_AstroSciLab",
       "powerKW": 12000
     },
@@ -2851,7 +5458,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_XenoSciLab",
       "powerKW": 12000
     },
@@ -2880,7 +5487,7 @@
           "role": "in"
         }
       ],
-      "configurablePorts": true,
+      "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_RelicAnalyzer",
       "powerKW": 6000
     },
@@ -3724,229 +6331,802 @@
       "sourceAsset": "/Game/Data/Buildables/Decorations/DAT_Plant_01"
     }
   ],
-  "recipes": [
+  "items": [
     {
-      "id": "REC_Assembler",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Assembler",
-      "nameZh": "装配机",
-      "shortCode": "AS",
-      "inputs": [
-        {
-          "itemId": "ITEM_LightweightFrame",
-          "nameZh": "轻型框架",
-          "quantity": 4
-        },
-        {
-          "itemId": "ITEM_Servomotor",
-          "nameZh": "伺服电机",
-          "quantity": 2
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_Assembler",
-          "nameZh": "装配机",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
+      "id": "ITEM_TitaniumOre",
+      "nativeName": "titaniumore",
+      "nameEn": "Titanium Ore",
+      "nameZh": "钛矿石",
+      "shortCode": "TO",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 0
     },
     {
-      "id": "REC_CompSciLab",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_CompSciLab",
-      "nameZh": "计算科学实验室",
-      "shortCode": "CS",
-      "inputs": [
-        {
-          "itemId": "ITEM_LightweightFrame",
-          "nameZh": "轻型框架",
-          "quantity": 4
-        },
-        {
-          "itemId": "ITEM_BasicCircuit",
-          "nameZh": "基础电路",
-          "quantity": 4
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_CompSciLab",
-          "nameZh": "计算科学实验室",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 1.5
+      "id": "ITEM_EnrichedTitaniumOre",
+      "nativeName": "enrichedtitaniumore",
+      "nameEn": "Enriched Titanium Ore",
+      "nameZh": "浓缩钛矿石",
+      "shortCode": "ET",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 1
     },
     {
-      "id": "REC_Container",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Container",
-      "nameZh": "容器",
+      "id": "ITEM_NickelOre",
+      "nativeName": "nickelore",
+      "nameEn": "Nickel Ore",
+      "nameZh": "镍矿石",
+      "shortCode": "NO",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 2
+    },
+    {
+      "id": "ITEM_EnrichedNickelOre",
+      "nativeName": "enrichednickelore",
+      "nameEn": "Enriched Nickel Ore",
+      "nameZh": "浓缩镍矿石",
+      "shortCode": "EN",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 3
+    },
+    {
+      "id": "ITEM_CobaltOre",
+      "nativeName": "cobaltore",
+      "nameEn": "Cobalt Ore",
+      "nameZh": "钴矿石",
       "shortCode": "CO",
-      "inputs": [
-        {
-          "itemId": "ITEM_TitaniumPlates",
-          "nameZh": "钛板",
-          "quantity": 8
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_Container",
-          "nameZh": "容器",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 1
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 4
     },
     {
-      "id": "REC_ConveyorBelt",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_ConveyorBelt",
-      "nameZh": "传送带1型",
-      "shortCode": "CB",
-      "inputs": [
-        {
-          "itemId": "ITEM_TitaniumPlates",
-          "nameZh": "钛板",
-          "quantity": 1
-        },
-        {
-          "itemId": "ITEM_MagneticCoils",
-          "nameZh": "磁线圈",
-          "quantity": 1
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_ConveyorBelt",
-          "nameZh": "传送带1型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 1
-    },
-    {
-      "id": "REC_EnrichmentChamber",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_EnrichmentChamber",
-      "nameZh": "富集舱",
+      "id": "ITEM_EnrichedCobaltOre",
+      "nativeName": "enrichedcobaltore",
+      "nameEn": "Enriched Cobalt Ore",
+      "nameZh": "浓缩钴矿石",
       "shortCode": "EC",
-      "inputs": [
-        {
-          "itemId": "ITEM_TitaniumPlates",
-          "nameZh": "钛板",
-          "quantity": 6
-        },
-        {
-          "itemId": "ITEM_LightweightFrame",
-          "nameZh": "轻型框架",
-          "quantity": 4
-        },
-        {
-          "itemId": "ITEM_MagneticCoils",
-          "nameZh": "磁线圈",
-          "quantity": 8
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_EnrichmentChamber",
-          "nameZh": "富集舱",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 1.5
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 5
     },
     {
-      "id": "REC_MatSciLab",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_MatSciLab",
-      "nameZh": "材料科学实验室",
-      "shortCode": "MS",
-      "inputs": [
-        {
-          "itemId": "ITEM_LightweightFrame",
-          "nameZh": "轻型框架",
-          "quantity": 3
-        },
-        {
-          "itemId": "ITEM_NickelPlates",
-          "nameZh": "镍板",
-          "quantity": 6
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_MatSciLab",
-          "nameZh": "材料科学实验室",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 1.5
+      "id": "ITEM_IridiumOre",
+      "nativeName": "iridiumore",
+      "nameEn": "Iridium Ore",
+      "nameZh": "铱矿石",
+      "shortCode": "IO",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 6
     },
     {
-      "id": "REC_Refinery",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Refinery",
-      "nameZh": "精炼机",
-      "shortCode": "RE",
-      "inputs": [
-        {
-          "itemId": "ITEM_LightweightFrame",
-          "nameZh": "轻型框架",
-          "quantity": 2
-        },
-        {
-          "itemId": "ITEM_MagneticCoils",
-          "nameZh": "磁线圈",
-          "quantity": 3
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_Refinery",
-          "nameZh": "精炼机",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 1.5
+      "id": "ITEM_WaterIce",
+      "nativeName": "waterice",
+      "nameEn": "Water Ice",
+      "nameZh": "水冰",
+      "shortCode": "WI",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 7
     },
     {
-      "id": "REC_Splitter",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Splitter",
-      "nameZh": "分流器1型",
+      "id": "ITEM_Silica",
+      "nativeName": "silica",
+      "nameEn": "Silica",
+      "nameZh": "二氧化硅",
+      "shortCode": "SI",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 8
+    },
+    {
+      "id": "ITEM_Graphite",
+      "nativeName": "graphite",
+      "nameEn": "Graphite",
+      "nameZh": "石墨",
+      "shortCode": "GR2",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 9
+    },
+    {
+      "id": "ITEM_Lonsdaleite",
+      "nativeName": "lonsdaleite",
+      "nameEn": "Lonsdaleite",
+      "nameZh": "六方金刚石",
+      "shortCode": "LO",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 10
+    },
+    {
+      "id": "ITEM_StrangeMatterCrystal",
+      "nativeName": "strangemattercrystal",
+      "nameEn": "Strange Matter Crystal",
+      "nameZh": "奇异物质晶体",
       "shortCode": "SM",
-      "inputs": [
-        {
-          "itemId": "ITEM_LightweightFrame",
-          "nameZh": "轻型框架",
-          "quantity": 1
-        },
-        {
-          "itemId": "ITEM_Servomotor",
-          "nameZh": "伺服电机",
-          "quantity": 1
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "DAT_Splitter",
-          "nameZh": "分流器1型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 1
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 11
     },
     {
-      "id": "REC_AdvancedCircuits",
-      "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_AdvancedCircuits",
+      "id": "ITEM_NitrogenGas",
+      "nativeName": "nitrogengas",
+      "nameEn": "Nitrogen Gas",
+      "nameZh": "氮气",
+      "shortCode": "NG",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 12
+    },
+    {
+      "id": "ITEM_Protomatter",
+      "nativeName": "protomatter",
+      "nameEn": "Protomatter",
+      "nameZh": "原物质",
+      "shortCode": "PR",
+      "category": "raw",
+      "registryCategory": "Raw Resources",
+      "availability": "reachable",
+      "nativeOrder": 13
+    },
+    {
+      "id": "ITEM_TitaniumPlates",
+      "nativeName": "titaniumplates",
+      "nameEn": "Titanium Plates",
+      "nameZh": "钛板",
+      "shortCode": "TP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 14
+    },
+    {
+      "id": "ITEM_NickelPlates",
+      "nativeName": "nickelplates",
+      "nameEn": "Nickel Plates",
+      "nameZh": "镍板",
+      "shortCode": "NP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 15
+    },
+    {
+      "id": "ITEM_CobaltPlates",
+      "nativeName": "cobaltplates",
+      "nameEn": "Cobalt Plates",
+      "nameZh": "钴板",
+      "shortCode": "CP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 16
+    },
+    {
+      "id": "ITEM_IridiumPlates",
+      "nativeName": "iridiumplates",
+      "nameEn": "Iridium Plates",
+      "nameZh": "铱板",
+      "shortCode": "IP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 17
+    },
+    {
+      "id": "ITEM_HydrogenFuel",
+      "nativeName": "hydrogenfuel",
+      "nameEn": "Hydrogen Fuel",
+      "nameZh": "氢燃料",
+      "shortCode": "HF",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 18
+    },
+    {
+      "id": "ITEM_EnrichedFuel",
+      "nativeName": "enrichedfuel",
+      "nameEn": "Deuterium Fuel",
+      "nameZh": "氘燃料",
+      "shortCode": "DF",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 19
+    },
+    {
+      "id": "ITEM_WarpFuel",
+      "nativeName": "warpfuel",
+      "nameEn": "Warp Fuel",
+      "nameZh": "曲速燃料",
+      "shortCode": "WF",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 20
+    },
+    {
+      "id": "ITEM_Coolant",
+      "nativeName": "coolant",
+      "nameEn": "Coolant",
+      "nameZh": "冷却剂",
+      "shortCode": "CO2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 21
+    },
+    {
+      "id": "ITEM_SiliconWafers",
+      "nativeName": "siliconwafers",
+      "nameEn": "Silicon Wafers",
+      "nameZh": "硅晶圆",
+      "shortCode": "SW",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 22
+    },
+    {
+      "id": "ITEM_Graphene",
+      "nativeName": "graphene",
+      "nameEn": "Graphene",
+      "nameZh": "石墨烯",
+      "shortCode": "GR",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 23
+    },
+    {
+      "id": "ITEM_HullPlates",
+      "nativeName": "hullplates",
+      "nameEn": "Hull Plate",
+      "nameZh": "船体板",
+      "shortCode": "HP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 24
+    },
+    {
+      "id": "ITEM_ReinforcedPlates",
+      "nativeName": "reinforcedplate",
+      "nameEn": "Reinforced Plate",
+      "nameZh": "强化板材",
+      "shortCode": "RP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 25
+    },
+    {
+      "id": "ITEM_AdvancedPlates",
+      "nativeName": "Advancedplates",
+      "nameEn": "Advanced Plate",
+      "nameZh": "高级板材",
+      "shortCode": "AP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 26
+    },
+    {
+      "id": "ITEM_BasicMotor",
+      "nativeName": "basicmotor",
+      "nameEn": "Basic Motor",
+      "nameZh": "基础马达",
+      "shortCode": "BM4",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 27
+    },
+    {
+      "id": "ITEM_Servomotor",
+      "nativeName": "servomotor",
+      "nameEn": "Servomotor",
+      "nameZh": "伺服电机",
+      "shortCode": "SE",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 28
+    },
+    {
+      "id": "ITEM_ServoPlates",
+      "nativeName": "servoplates",
+      "nameEn": "Servo Plate",
+      "nameZh": "伺服板",
+      "shortCode": "SP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "unreachable-ea",
+      "nativeOrder": 29
+    },
+    {
+      "id": "ITEM_LightweightFrame",
+      "nativeName": "lightweightframe",
+      "nameEn": "Lightweight Frames",
+      "nameZh": "轻型框架",
+      "shortCode": "LF",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 30
+    },
+    {
+      "id": "ITEM_SuperalloyFrame",
+      "nativeName": "superalloyframe",
+      "nameEn": "Superalloy Frame",
+      "nameZh": "超级合金框架",
+      "shortCode": "SF",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 31
+    },
+    {
+      "id": "ITEM_MagneticCoils",
+      "nativeName": "magneticcoils",
+      "nameEn": "Magnetic Coils",
+      "nameZh": "磁线圈",
+      "shortCode": "MC2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 32
+    },
+    {
+      "id": "ITEM_Capacitor",
+      "nativeName": "capacitor",
+      "nameEn": "Capacitor",
+      "nameZh": "电容器",
+      "shortCode": "CA",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 33
+    },
+    {
+      "id": "ITEM_ContainmentCoil",
+      "nativeName": "containmentcoil",
+      "nameEn": "Containment Coil",
+      "nameZh": "约束线圈",
+      "shortCode": "CC2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 34
+    },
+    {
+      "id": "ITEM_SuperconductorCoil",
+      "nativeName": "superconductorcoil",
+      "nameEn": "Superconductor Coil",
+      "nameZh": "超导线圈",
+      "shortCode": "SC",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 35
+    },
+    {
+      "id": "ITEM_BasicCircuit",
+      "nativeName": "basiccircuit",
+      "nameEn": "Basic Circuits",
+      "nameZh": "基础电路",
+      "shortCode": "BC",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 36
+    },
+    {
+      "id": "ITEM_AdvancedCircuits",
+      "nativeName": "advancedcircuits",
+      "nameEn": "Advanced Circuits",
       "nameZh": "高级电路",
       "shortCode": "AC",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 37
+    },
+    {
+      "id": "ITEM_ReinforcedGlass",
+      "nativeName": "reinforcedglass",
+      "nameEn": "Reinforced Glass",
+      "nameZh": "强化玻璃",
+      "shortCode": "RG",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 38
+    },
+    {
+      "id": "ITEM_DetectorArray",
+      "nativeName": "detectorarray",
+      "nameEn": "Detector Array",
+      "nameZh": "探测器阵列",
+      "shortCode": "DA",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 39
+    },
+    {
+      "id": "ITEM_MaglevCoupling",
+      "nativeName": "maglevcoupling",
+      "nameEn": "Maglev Coupling",
+      "nameZh": "磁悬浮列车耦合器",
+      "shortCode": "MC",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 40
+    },
+    {
+      "id": "ITEM_Superalloy",
+      "nativeName": "superalloy",
+      "nameEn": "Superalloy",
+      "nameZh": "超级合金",
+      "shortCode": "SU",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 41
+    },
+    {
+      "id": "ITEM_ChromaticAlloy",
+      "nativeName": "chromaticalloy",
+      "nameEn": "Chromatic Alloy",
+      "nameZh": "有色合金",
+      "shortCode": "CA2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 42
+    },
+    {
+      "id": "ITEM_Multisensor",
+      "nativeName": "multisensor",
+      "nameEn": "Multisensor",
+      "nameZh": "多传感器",
+      "shortCode": "MU",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 43
+    },
+    {
+      "id": "ITEM_RepairKit",
+      "nativeName": "repairkit",
+      "nameEn": "Repair Kit",
+      "nameZh": "修理包",
+      "shortCode": "RK",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 44
+    },
+    {
+      "id": "ITEM_RepairKitHull",
+      "nativeName": "repairkithull",
+      "nameEn": "Hull Repair Kit",
+      "nameZh": "船体修理包",
+      "shortCode": "HR",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "unreachable-ea",
+      "nativeOrder": 45
+    },
+    {
+      "id": "ITEM_RepairKitElectric",
+      "nativeName": "repairkitelectric",
+      "nameEn": "Electrical Repair Kit",
+      "nameZh": "电力修理包",
+      "shortCode": "ER",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "unreachable-ea",
+      "nativeOrder": 46
+    },
+    {
+      "id": "ITEM_Missile",
+      "nativeName": "missile",
+      "nameEn": "Missile",
+      "nameZh": "导弹",
+      "shortCode": "MI",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 47
+    },
+    {
+      "id": "ITEM_StellarSurveyData",
+      "nativeName": "StellarSurveyData",
+      "nameEn": "Stellar Survey Data",
+      "nameZh": "星体勘测数据",
+      "shortCode": "SS",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 48
+    },
+    {
+      "id": "ITEM_EmptySimulationMatrix",
+      "nativeName": "EmptySimulationMatrix",
+      "nameEn": "Empty Simulation Matrix",
+      "nameZh": "空模拟矩阵",
+      "shortCode": "ES",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 49
+    },
+    {
+      "id": "ITEM_EncodedSimulationMatrix",
+      "nativeName": "EncodedSimulationMatrix",
+      "nameEn": "Encoded Simulation Matrix",
+      "nameZh": "编码模拟矩阵",
+      "shortCode": "ES2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 50
+    },
+    {
+      "id": "ITEM_Nutrients",
+      "nativeName": "nutrients",
+      "nameEn": "Nutrients",
+      "nameZh": "营养素",
+      "shortCode": "NU",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 51
+    },
+    {
+      "id": "ITEM_Xenobacteria",
+      "nativeName": "xenobacteria",
+      "nameEn": "Xenobacteria",
+      "nameZh": "异源细菌",
+      "shortCode": "XE2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 52
+    },
+    {
+      "id": "ITEM_Xenoarchaea",
+      "nativeName": "Xenoarchaea",
+      "nameEn": "Xenoarchaea",
+      "nameZh": "异源古菌",
+      "shortCode": "XE",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 53
+    },
+    {
+      "id": "ITEM_Xenoeukarya",
+      "nativeName": "xenoeukarya",
+      "nameEn": "Xenoeukarya",
+      "nameZh": "异源真核生物",
+      "shortCode": "XE3",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 54
+    },
+    {
+      "id": "ITEM_Biomass",
+      "nativeName": "biomass",
+      "nameEn": "Biomass",
+      "nameZh": "生物质",
+      "shortCode": "BI2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 55
+    },
+    {
+      "id": "ITEM_Enzyme",
+      "nativeName": "Enzyme",
+      "nameEn": "Enzyme",
+      "nameZh": "酶",
+      "shortCode": "EN2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 56
+    },
+    {
+      "id": "ITEM_AlphaProtein",
+      "nativeName": "AlphaProtein",
+      "nameEn": "Alpha Protein",
+      "nameZh": "α蛋白",
+      "shortCode": "AP2",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 57
+    },
+    {
+      "id": "ITEM_BetaProtein",
+      "nativeName": "BetaProtein",
+      "nameEn": "Beta Protein",
+      "nameZh": "β蛋白",
+      "shortCode": "BP",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 58
+    },
+    {
+      "id": "ITEM_Biolattice",
+      "nativeName": "Biolattice",
+      "nameEn": "Biolattice",
+      "nameZh": "生物晶格",
+      "shortCode": "BI",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 59
+    },
+    {
+      "id": "ITEM_ChitinComposite",
+      "nativeName": "ChitinComposite",
+      "nameEn": "Chitin Composite",
+      "nameZh": "甲壳质复合材料",
+      "shortCode": "CC",
+      "category": "item",
+      "registryCategory": "Crafting Items",
+      "availability": "reachable",
+      "nativeOrder": 60
+    },
+    {
+      "id": "ITEM_RelicShard",
+      "nativeName": "relicshard",
+      "nameEn": "Relic Shard",
+      "nameZh": "遗迹碎片",
+      "shortCode": "RS",
+      "category": "relic",
+      "registryCategory": "Relic Technology",
+      "availability": "reachable",
+      "nativeOrder": 61
+    },
+    {
+      "id": "ITEM_RelicCore",
+      "nativeName": "reliccore",
+      "nameEn": "Relic Core",
+      "nameZh": "遗迹核心",
+      "shortCode": "RC2",
+      "category": "relic",
+      "registryCategory": "Relic Technology",
+      "availability": "reachable",
+      "nativeOrder": 62
+    },
+    {
+      "id": "ITEM_RelicCapacitor",
+      "nativeName": "reliccapacitor",
+      "nameEn": "Relic Capacitor",
+      "nameZh": "遗迹电容器",
+      "shortCode": "RC",
+      "category": "relic",
+      "registryCategory": "Relic Technology",
+      "availability": "reachable",
+      "nativeOrder": 63
+    },
+    {
+      "id": "ITEM_BackpackMk1",
+      "nativeName": "backpack1",
+      "nameEn": "Backpack Mk. 1",
+      "nameZh": "背包1型",
+      "shortCode": "BM",
+      "category": "equipment",
+      "registryCategory": "Equipment",
+      "availability": "reachable",
+      "nativeOrder": 64
+    },
+    {
+      "id": "ITEM_BackpackMk2",
+      "nativeName": "backpack2",
+      "nameEn": "Backpack Mk. 2",
+      "nameZh": "背包2型",
+      "shortCode": "BM2",
+      "category": "equipment",
+      "registryCategory": "Equipment",
+      "availability": "reachable",
+      "nativeOrder": 65
+    },
+    {
+      "id": "ITEM_BackpackMk3",
+      "nativeName": "backpack3",
+      "nameEn": "Backpack Mk. 3",
+      "nameZh": "背包3型",
+      "shortCode": "BM3",
+      "category": "equipment",
+      "registryCategory": "Equipment",
+      "availability": "reachable",
+      "nativeOrder": 66
+    },
+    {
+      "id": "ITEM_ExoskeletonMk1",
+      "nativeName": "exoskeleton1",
+      "nameEn": "Exoskeleton Mk. 1",
+      "nameZh": "外骨骼1型",
+      "shortCode": "EM",
+      "category": "equipment",
+      "registryCategory": "Equipment",
+      "availability": "reachable",
+      "nativeOrder": 67
+    },
+    {
+      "id": "ITEM_ExoskeletonMk2",
+      "nativeName": "exoskeleton2",
+      "nameEn": "Exoskeleton Mk. 2",
+      "nameZh": "外骨骼2型",
+      "shortCode": "EM2",
+      "category": "equipment",
+      "registryCategory": "Equipment",
+      "availability": "reachable",
+      "nativeOrder": 68
+    },
+    {
+      "id": "ITEM_ExoskeletonMk3",
+      "nativeName": "exoskeleton3",
+      "nameEn": "Exoskeleton Mk. 3",
+      "nameZh": "外骨骼3型",
+      "shortCode": "EM3",
+      "category": "equipment",
+      "registryCategory": "Equipment",
+      "availability": "reachable",
+      "nativeOrder": 69
+    },
+    {
+      "id": "ITEM_Exosuit",
+      "nativeName": "exosuit",
+      "nameEn": "Exosuit",
+      "nameZh": "外骨骼套装",
+      "shortCode": "EX",
+      "category": "equipment",
+      "registryCategory": "Equipment",
+      "availability": "reachable",
+      "nativeOrder": 70
+    }
+  ],
+  "recipes": [
+    {
+      "id": "REC_AdvancedCircuits",
+      "nativeName": "advancedcircuits",
+      "crafterId": "CRAFT_AdvancedAssembler",
+      "nameEn": "Advanced Circuits",
+      "nameZh": "高级电路",
+      "shortCode": "AC",
+      "durationSeconds": 12,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_DetectorArray",
@@ -3975,15 +7155,20 @@
           "nameZh": "高级电路",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 12
+      ]
     },
     {
       "id": "REC_AdvancedPlates",
+      "nativeName": "advancedplates",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_AdvancedPlates",
+      "nameEn": "Advanced Plates",
       "nameZh": "高级板材",
       "shortCode": "AP",
+      "durationSeconds": 12,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_ChromaticAlloy",
@@ -4012,15 +7197,20 @@
           "nameZh": "高级板材",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 12
+      ]
     },
     {
       "id": "REC_AlphaProtein",
+      "nativeName": "alphaprotein",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_AlphaProtein",
+      "nameEn": "Alpha Protein",
       "nameZh": "α蛋白",
       "shortCode": "AP2",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Xenoeukarya",
@@ -4050,96 +7240,20 @@
           "quantity": 1,
           "isByproduct": true
         }
-      ],
-      "durationSeconds": 4
-    },
-    {
-      "id": "REC_BackpackMk1",
-      "crafterId": "CRAFT_Armoury",
-      "nameEn": "REC_BackpackMk1",
-      "nameZh": "背包1型",
-      "shortCode": "BM",
-      "inputs": [
-        {
-          "itemId": "ITEM_HullPlates",
-          "nameZh": "船体板",
-          "quantity": 10
-        },
-        {
-          "itemId": "ITEM_LightweightFrame",
-          "nameZh": "轻型框架",
-          "quantity": 10
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_BackpackMk1",
-          "nameZh": "背包1型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
-    },
-    {
-      "id": "REC_BackpackMk2",
-      "crafterId": "CRAFT_Armoury",
-      "nameEn": "REC_BackpackMk2",
-      "nameZh": "背包2型",
-      "shortCode": "BM2",
-      "inputs": [
-        {
-          "itemId": "ITEM_ReinforcedPlates",
-          "nameZh": "强化板材",
-          "quantity": 10
-        },
-        {
-          "itemId": "ITEM_Graphene",
-          "nameZh": "石墨烯",
-          "quantity": 20
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_BackpackMk2",
-          "nameZh": "背包2型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
-    },
-    {
-      "id": "REC_BackpackMk3",
-      "crafterId": "CRAFT_Armoury",
-      "nameEn": "REC_BackpackMk3",
-      "nameZh": "背包3型",
-      "shortCode": "BM3",
-      "inputs": [
-        {
-          "itemId": "ITEM_SuperalloyFrame",
-          "nameZh": "超级合金框架",
-          "quantity": 10
-        },
-        {
-          "itemId": "ITEM_Biolattice",
-          "nameZh": "生物晶格",
-          "quantity": 10
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_BackpackMk3",
-          "nameZh": "背包3型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_BasicCircuit",
+      "nativeName": "basiccircuit",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_BasicCircuit",
+      "nameEn": "Basic Circuit",
       "nameZh": "基础电路",
       "shortCode": "BC",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_SiliconWafers",
@@ -4158,15 +7272,20 @@
           "nameZh": "基础电路",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_BasicMotor",
+      "nativeName": "basicmotor",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_BasicMotor",
+      "nameEn": "Basic Motor",
       "nameZh": "基础马达",
       "shortCode": "BM4",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_TitaniumPlates",
@@ -4180,15 +7299,20 @@
           "nameZh": "基础马达",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_BetaProtein",
+      "nativeName": "betaprotein",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_BetaProtein",
+      "nameEn": "Beta Protein",
       "nameZh": "β蛋白",
       "shortCode": "BP",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Xenoarchaea",
@@ -4218,15 +7342,20 @@
           "quantity": 1,
           "isByproduct": true
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_Biolattice",
+      "nativeName": "biolattice",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_Biolattice",
+      "nameEn": "Biolattice",
       "nameZh": "生物晶格",
       "shortCode": "BI",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_AlphaProtein",
@@ -4250,15 +7379,20 @@
           "nameZh": "生物晶格",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_Capacitor",
+      "nativeName": "capacitor",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Capacitor",
+      "nameEn": "Capacitor",
       "nameZh": "电容器",
       "shortCode": "CA",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_NickelPlates",
@@ -4277,15 +7411,20 @@
           "nameZh": "电容器",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_ChitinComposite",
+      "nativeName": "chitincomposite",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_ChitinComposite",
+      "nameEn": "Chitin Composite",
       "nameZh": "甲壳质复合材料",
       "shortCode": "CC",
+      "durationSeconds": 12,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Biolattice",
@@ -4314,15 +7453,20 @@
           "nameZh": "甲壳质复合材料",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 12
+      ]
     },
     {
       "id": "REC_ChromaticAlloy",
+      "nativeName": "chromaticalloy",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_ChromaticAlloy",
+      "nameEn": "Chromatic Alloy",
       "nameZh": "有色合金",
       "shortCode": "CA2",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_IridiumPlates",
@@ -4341,15 +7485,20 @@
           "nameZh": "有色合金",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_CobaltPlates",
+      "nativeName": "cobaltplates",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_CobaltPlates",
+      "nameEn": "Cobalt Plates",
       "nameZh": "钴板",
       "shortCode": "CP",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_CobaltOre",
@@ -4363,15 +7512,20 @@
           "nameZh": "钴板",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_CobaltSynthesis",
+      "nativeName": "cobaltsynthesis",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_CobaltSynthesis",
-      "nameZh": "钴矿石",
-      "shortCode": "CO2",
+      "nameEn": "Cobalt Synthesis (N/A)",
+      "nameZh": "钴矿石 (不可达)",
+      "shortCode": "CO",
+      "durationSeconds": 2,
+      "availability": "unreachable-ea",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "none",
       "inputs": [
         {
           "itemId": "ITEM_Protomatter",
@@ -4385,15 +7539,20 @@
           "nameZh": "钴矿石",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_ContainmentCoil",
+      "nativeName": "containmentcoil",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_ContainmentCoil",
+      "nameEn": "Containment Coil",
       "nameZh": "约束线圈",
       "shortCode": "CC2",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_MagneticCoils",
@@ -4417,15 +7576,20 @@
           "nameZh": "约束线圈",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_Coolant",
+      "nativeName": "coolant",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_Coolant",
+      "nameEn": "Coolant",
       "nameZh": "冷却剂",
-      "shortCode": "CO3",
+      "shortCode": "CO2",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_NitrogenGas",
@@ -4439,15 +7603,20 @@
           "nameZh": "冷却剂",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_DetectorArray",
+      "nativeName": "detectorarray",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_DetectorArray",
+      "nameEn": "Detector Array",
       "nameZh": "探测器阵列",
       "shortCode": "DA",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Graphene",
@@ -4471,15 +7640,20 @@
           "nameZh": "探测器阵列",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_EmptySimulationMatrix",
+      "nativeName": "emptysimulationmatrix",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_EmptySimulationMatrix",
+      "nameEn": "Empty Simulation Matrix",
       "nameZh": "空模拟矩阵",
       "shortCode": "ES",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_AdvancedCircuits",
@@ -4498,15 +7672,20 @@
           "nameZh": "空模拟矩阵",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_EncodedSimulationMatrix",
+      "nativeName": "encodedsimulationmatrix",
       "crafterId": "CRAFT_Supercomputer",
-      "nameEn": "REC_EncodedSimulationMatrix",
+      "nameEn": "Encoded Simulation Matrix",
       "nameZh": "编码模拟矩阵",
       "shortCode": "ES2",
+      "durationSeconds": 30,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_EmptySimulationMatrix",
@@ -4525,15 +7704,20 @@
           "nameZh": "编码模拟矩阵",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 30
+      ]
     },
     {
       "id": "REC_EnrichedCobaltOre",
+      "nativeName": "enrichedcobaltore",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_EnrichedCobaltOre",
+      "nameEn": "Enriched Cobalt Ore",
       "nameZh": "浓缩钴矿石",
-      "shortCode": "EC2",
+      "shortCode": "EC",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_CobaltOre",
@@ -4547,15 +7731,20 @@
           "nameZh": "浓缩钴矿石",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_EnrichedCobaltPlates",
+      "nativeName": "enrichedcobaltplates",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_EnrichedCobaltPlates",
+      "nameEn": "Enriched Cobalt Plates",
       "nameZh": "钴板",
       "shortCode": "CP",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_EnrichedCobaltOre",
@@ -4569,15 +7758,20 @@
           "nameZh": "钴板",
           "quantity": 3
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_EnrichedFuel",
+      "nativeName": "enrichedfuel",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_EnrichedFuel",
+      "nameEn": "Enriched Fuel",
       "nameZh": "氘燃料",
       "shortCode": "DF",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_HydrogenFuel",
@@ -4591,15 +7785,20 @@
           "nameZh": "氘燃料",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_EnrichedNickelOre",
+      "nativeName": "enrichednickelore",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_EnrichedNickelOre",
+      "nameEn": "Enriched Nickel Ore",
       "nameZh": "浓缩镍矿石",
       "shortCode": "EN",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_NickelOre",
@@ -4613,15 +7812,20 @@
           "nameZh": "浓缩镍矿石",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_EnrichedNickelPlates",
+      "nativeName": "enrichednickelplates",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_EnrichedNickelPlates",
+      "nameEn": "Enriched Nickel Plates",
       "nameZh": "镍板",
       "shortCode": "NP",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_EnrichedNickelOre",
@@ -4635,15 +7839,20 @@
           "nameZh": "镍板",
           "quantity": 3
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_EnrichedTitaniumOre",
+      "nativeName": "enrichedtitaniumore",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_EnrichedTitaniumOre",
+      "nameEn": "Enriched Titanium Ore",
       "nameZh": "浓缩钛矿石",
       "shortCode": "ET",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_TitaniumOre",
@@ -4657,15 +7866,20 @@
           "nameZh": "浓缩钛矿石",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_EnrichedTitaniumPlates",
+      "nativeName": "enrichedtitaniumplates",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_EnrichedTitaniumPlates",
+      "nameEn": "Enriched Titanium Plates",
       "nameZh": "钛板",
       "shortCode": "TP",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_EnrichedTitaniumOre",
@@ -4679,15 +7893,20 @@
           "nameZh": "钛板",
           "quantity": 3
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_Enzyme",
+      "nativeName": "Enzyme",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_Enzyme",
+      "nameEn": "Enzyme",
       "nameZh": "酶",
       "shortCode": "EN2",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Xenobacteria",
@@ -4712,128 +7931,20 @@
           "quantity": 1,
           "isByproduct": true
         }
-      ],
-      "durationSeconds": 2
-    },
-    {
-      "id": "REC_ExoskeletonMk1",
-      "crafterId": "CRAFT_Armoury",
-      "nameEn": "REC_ExoskeletonMk1",
-      "nameZh": "外骨骼1型",
-      "shortCode": "EM",
-      "inputs": [
-        {
-          "itemId": "ITEM_Servomotor",
-          "nameZh": "伺服电机",
-          "quantity": 30
-        },
-        {
-          "itemId": "ITEM_Capacitor",
-          "nameZh": "电容器",
-          "quantity": 20
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_ExoskeletonMk1",
-          "nameZh": "外骨骼1型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
-    },
-    {
-      "id": "REC_ExoskeletonMk2",
-      "crafterId": "CRAFT_Armoury",
-      "nameEn": "REC_ExoskeletonMk2",
-      "nameZh": "外骨骼2型",
-      "shortCode": "EM2",
-      "inputs": [
-        {
-          "itemId": "ITEM_MaglevCoupling",
-          "nameZh": "磁悬浮列车耦合器",
-          "quantity": 20
-        },
-        {
-          "itemId": "ITEM_Coolant",
-          "nameZh": "冷却剂",
-          "quantity": 20
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_ExoskeletonMk2",
-          "nameZh": "外骨骼2型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
-    },
-    {
-      "id": "REC_ExoskeletonMk3",
-      "crafterId": "CRAFT_Armoury",
-      "nameEn": "REC_ExoskeletonMk3",
-      "nameZh": "外骨骼3型",
-      "shortCode": "EM3",
-      "inputs": [
-        {
-          "itemId": "ITEM_ChitinComposite",
-          "nameZh": "甲壳质复合材料",
-          "quantity": 10
-        },
-        {
-          "itemId": "ITEM_ChromaticAlloy",
-          "nameZh": "有色合金",
-          "quantity": 10
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_ExoskeletonMk3",
-          "nameZh": "外骨骼3型",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
-    },
-    {
-      "id": "REC_Exosuit",
-      "crafterId": "CRAFT_Armoury",
-      "nameEn": "REC_Exosuit",
-      "nameZh": "外骨骼套装",
-      "shortCode": "EX",
-      "inputs": [
-        {
-          "itemId": "ITEM_AdvancedPlates",
-          "nameZh": "高级板材",
-          "quantity": 30
-        },
-        {
-          "itemId": "ITEM_BackpackMk3",
-          "nameZh": "背包3型",
-          "quantity": 2
-        },
-        {
-          "itemId": "ITEM_ExoskeletonMk3",
-          "nameZh": "外骨骼3型",
-          "quantity": 2
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_Exosuit",
-          "nameZh": "外骨骼套装",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_Graphene",
+      "nativeName": "graphene",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_Graphene",
+      "nameEn": "Graphene",
       "nameZh": "石墨烯",
       "shortCode": "GR",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Graphite",
@@ -4847,15 +7958,20 @@
           "nameZh": "石墨烯",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_GraphiteSynthesis",
+      "nativeName": "graphitesynthesis",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_GraphiteSynthesis",
-      "nameZh": "石墨",
+      "nameEn": "Graphite Synthesis (N/A)",
+      "nameZh": "石墨 (不可达)",
       "shortCode": "GR2",
+      "durationSeconds": 2,
+      "availability": "unreachable-ea",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "none",
       "inputs": [
         {
           "itemId": "ITEM_Protomatter",
@@ -4869,15 +7985,20 @@
           "nameZh": "石墨",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_HullPlates",
+      "nativeName": "hullplates",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_HullPlates",
+      "nameEn": "Hull Plates",
       "nameZh": "船体板",
       "shortCode": "HP",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_TitaniumPlates",
@@ -4891,15 +8012,20 @@
           "nameZh": "船体板",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_HydrogenFuel",
+      "nativeName": "hydrogenfuel",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_HydrogenFuel",
+      "nameEn": "Hydrogen Fuel",
       "nameZh": "氢燃料",
       "shortCode": "HF",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_WaterIce",
@@ -4913,15 +8039,20 @@
           "nameZh": "氢燃料",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_IridiumPlates",
+      "nativeName": "iridiumplates",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_IridiumPlates",
+      "nameEn": "Iridium Plates",
       "nameZh": "铱板",
       "shortCode": "IP",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_IridiumOre",
@@ -4935,15 +8066,20 @@
           "nameZh": "铱板",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_LightweightFrame",
+      "nativeName": "lightweightframe",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_LightweightFrame",
+      "nameEn": "Lightweight Frame",
       "nameZh": "轻型框架",
       "shortCode": "LF",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_TitaniumPlates",
@@ -4957,15 +8093,20 @@
           "nameZh": "轻型框架",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_MageticCoils",
+      "nativeName": "magneticcoils",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_MageticCoils",
+      "nameEn": "Magnetic Coils",
       "nameZh": "磁线圈",
       "shortCode": "MC2",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_NickelPlates",
@@ -4979,15 +8120,20 @@
           "nameZh": "磁线圈",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_MaglevCoupling",
+      "nativeName": "maglevcoupling",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_MaglevCoupling",
+      "nameEn": "Maglev Coupling",
       "nameZh": "磁悬浮列车耦合器",
       "shortCode": "MC",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Servomotor",
@@ -5006,15 +8152,20 @@
           "nameZh": "磁悬浮列车耦合器",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_MaglevCouplingAlt",
+      "nativeName": "maglevcouplingalt",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_MaglevCouplingAlt",
+      "nameEn": "Maglev Coupling Alt",
       "nameZh": "磁悬浮列车耦合器",
       "shortCode": "MC",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "side-unlock",
       "inputs": [
         {
           "itemId": "ITEM_BasicMotor",
@@ -5033,15 +8184,20 @@
           "nameZh": "磁悬浮列车耦合器",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_MagneticCoilsAlt1",
+      "nativeName": "magneticcoils2",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_MagneticCoilsAlt1",
+      "nameEn": "Magnetic Coils Alt 1",
       "nameZh": "磁线圈",
       "shortCode": "MC2",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "side-unlock",
       "inputs": [
         {
           "itemId": "ITEM_NickelPlates",
@@ -5060,15 +8216,20 @@
           "nameZh": "磁线圈",
           "quantity": 8
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_Missile",
+      "nativeName": "missile",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Missile",
+      "nameEn": "Missile",
       "nameZh": "导弹",
       "shortCode": "MI",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_HullPlates",
@@ -5092,15 +8253,20 @@
           "nameZh": "导弹",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_Multisensor",
+      "nativeName": "multisensor",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_Multisensor",
+      "nameEn": "Multisensor",
       "nameZh": "多传感器",
       "shortCode": "MU",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_ChromaticAlloy",
@@ -5129,15 +8295,20 @@
           "nameZh": "多传感器",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_NickelPlates",
+      "nativeName": "nickelplates",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_NickelPlates",
+      "nameEn": "Nickel Plates",
       "nameZh": "镍板",
       "shortCode": "NP",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_NickelOre",
@@ -5151,15 +8322,20 @@
           "nameZh": "镍板",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_NickelSynthesis",
+      "nativeName": "nickelsynthesis",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_NickelSynthesis",
+      "nameEn": "Nickel Synthesis",
       "nameZh": "镍矿石",
       "shortCode": "NO",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Protomatter",
@@ -5173,15 +8349,20 @@
           "nameZh": "镍矿石",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_Nutrients",
+      "nativeName": "nutrients",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_Nutrients",
+      "nameEn": "Nutrients",
       "nameZh": "营养素",
       "shortCode": "NU",
+      "durationSeconds": 1,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Graphite",
@@ -5205,15 +8386,20 @@
           "nameZh": "营养素",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 1
+      ]
     },
     {
       "id": "REC_ObservedStellarSurveyData",
+      "nativeName": "observedstellarsurveydata",
       "crafterId": "CRAFT_DeepSpaceObservatory",
-      "nameEn": "REC_ObservedStellarSurveyData",
+      "nameEn": "Observed Stellar Survey Data",
       "nameZh": "星体勘测数据",
       "shortCode": "SS",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_AdvancedCircuits",
@@ -5227,15 +8413,20 @@
           "nameZh": "星体勘测数据",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_Protomatter",
+      "nativeName": "protomatter",
       "crafterId": "CRAFT_RelicSynthesizer",
-      "nameEn": "REC_Protomatter",
+      "nameEn": "Protomatter",
       "nameZh": "原物质",
       "shortCode": "PR",
+      "durationSeconds": 1,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [],
       "outputs": [
         {
@@ -5243,15 +8434,20 @@
           "nameZh": "原物质",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 1
+      ]
     },
     {
       "id": "REC_ReinforcedGlass",
+      "nativeName": "reinforcedglass",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_ReinforcedGlass",
+      "nameEn": "Reinforced Glass",
       "nameZh": "强化玻璃",
       "shortCode": "RG",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Silica",
@@ -5265,15 +8461,20 @@
           "nameZh": "强化玻璃",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_ReinforcedPlates",
+      "nativeName": "reinforcedplate",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_ReinforcedPlates",
+      "nameEn": "Reinforced Plates",
       "nameZh": "强化板材",
       "shortCode": "RP",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_HullPlates",
@@ -5292,15 +8493,20 @@
           "nameZh": "强化板材",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_ReinforcedPlatesAlt",
+      "nativeName": "reinforcedplatealt",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_ReinforcedPlatesAlt",
+      "nameEn": "Reinforced Plates Alt",
       "nameZh": "强化板材",
       "shortCode": "RP",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_HullPlates",
@@ -5319,15 +8525,20 @@
           "nameZh": "强化板材",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_RelicCapacitor",
+      "nativeName": "reliccapacitor",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_RelicCapacitor",
+      "nameEn": "Relic Capacitor",
       "nameZh": "遗迹电容器",
       "shortCode": "RC",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Capacitor",
@@ -5346,15 +8557,20 @@
           "nameZh": "遗迹电容器",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_RelicShardSynthesis",
+      "nativeName": "relicshardsynthesis",
       "crafterId": "CRAFT_RelicSynthesizer",
-      "nameEn": "REC_RelicShardSynthesis",
+      "nameEn": "Relic Shard Synthesis",
       "nameZh": "遗迹碎片",
       "shortCode": "RS",
+      "durationSeconds": 6,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Superalloy",
@@ -5368,15 +8584,20 @@
           "nameZh": "遗迹碎片",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_RepairKit",
+      "nativeName": "repairkit",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_RepairKit",
+      "nameEn": "Repair Kit",
       "nameZh": "修理包",
       "shortCode": "RK",
+      "durationSeconds": 1.5,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_LightweightFrame",
@@ -5395,15 +8616,20 @@
           "nameZh": "修理包",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 1.5
+      ]
     },
     {
       "id": "REC_RepairKitElectric",
+      "nativeName": "repairkitelectric",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_RepairKitElectric",
-      "nameZh": "电力修理包",
+      "nameEn": "Repair Kit Electric (N/A)",
+      "nameZh": "电力修理包 (不可达)",
       "shortCode": "ER",
+      "durationSeconds": 1.5,
+      "availability": "unreachable-ea",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "none",
       "inputs": [
         {
           "itemId": "ITEM_MagneticCoils",
@@ -5422,15 +8648,20 @@
           "nameZh": "电力修理包",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 1.5
+      ]
     },
     {
       "id": "REC_RepairKitHull",
+      "nativeName": "repairkithull",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_RepairKitHull",
-      "nameZh": "船体修理包",
+      "nameEn": "Repair Kit Hull (N/A)",
+      "nameZh": "船体修理包 (不可达)",
       "shortCode": "HR",
+      "durationSeconds": 1.5,
+      "availability": "unreachable-ea",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "none",
       "inputs": [
         {
           "itemId": "ITEM_HullPlates",
@@ -5449,15 +8680,20 @@
           "nameZh": "船体修理包",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 1.5
+      ]
     },
     {
       "id": "REC_ServoPlates",
+      "nativeName": "servoplates",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_ServoPlates",
-      "nameZh": "伺服板",
+      "nameEn": "Servo Plates (N/A)",
+      "nameZh": "伺服板 (不可达)",
       "shortCode": "SP",
+      "durationSeconds": 6,
+      "availability": "unreachable-ea",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "none",
       "inputs": [
         {
           "itemId": "ITEM_ReinforcedPlates",
@@ -5476,15 +8712,20 @@
           "nameZh": "伺服板",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 6
+      ]
     },
     {
       "id": "REC_Servomotor",
+      "nativeName": "servomotor",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Servomotor",
+      "nameEn": "Servomotor",
       "nameZh": "伺服电机",
       "shortCode": "SE",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_LightweightFrame",
@@ -5508,15 +8749,20 @@
           "nameZh": "伺服电机",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_SilicaSynthesis",
+      "nativeName": "silicasynthesis",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_SilicaSynthesis",
+      "nameEn": "Silica Synthesis",
       "nameZh": "二氧化硅",
       "shortCode": "SI",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Protomatter",
@@ -5530,15 +8776,20 @@
           "nameZh": "二氧化硅",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_SiliconWafers",
+      "nativeName": "siliconwafers",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_SiliconWafers",
+      "nameEn": "Silicon Wafers",
       "nameZh": "硅晶圆",
       "shortCode": "SW",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Silica",
@@ -5552,15 +8803,20 @@
           "nameZh": "硅晶圆",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_StrangeWarpFuel",
+      "nativeName": "strangewarpfuel",
       "crafterId": "CRAFT_DeepSpaceObservatory",
-      "nameEn": "REC_StrangeWarpFuel",
+      "nameEn": "Strange Warp Fuel",
       "nameZh": "曲速燃料",
       "shortCode": "WF",
+      "durationSeconds": 8,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_StrangeMatterCrystal",
@@ -5574,15 +8830,20 @@
           "nameZh": "曲速燃料",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 8
+      ]
     },
     {
       "id": "REC_Superalloy",
+      "nativeName": "superalloy",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_Superalloy",
+      "nameEn": "Superalloy",
       "nameZh": "超级合金",
       "shortCode": "SU",
+      "durationSeconds": 4,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_EnrichedTitaniumOre",
@@ -5606,15 +8867,20 @@
           "nameZh": "超级合金",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 4
+      ]
     },
     {
       "id": "REC_SuperalloyFrame",
+      "nativeName": "superalloyframe",
       "crafterId": "CRAFT_AdvancedAssembler",
-      "nameEn": "REC_SuperalloyFrame",
+      "nameEn": "Superalloy Frame",
       "nameZh": "超级合金框架",
       "shortCode": "SF",
+      "durationSeconds": 12,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Superalloy",
@@ -5628,15 +8894,20 @@
           "nameZh": "超级合金框架",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 12
+      ]
     },
     {
       "id": "REC_SuperconductorCoil",
+      "nativeName": "superconductorcoil",
       "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_SuperconductorCoil",
+      "nameEn": "Superconductor Coil",
       "nameZh": "超导线圈",
       "shortCode": "SC",
+      "durationSeconds": 12,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_MaglevCoupling",
@@ -5660,47 +8931,20 @@
           "nameZh": "超导线圈",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 12
-    },
-    {
-      "id": "REC_Thruster",
-      "crafterId": "CRAFT_Assembler",
-      "nameEn": "REC_Thruster",
-      "nameZh": "ITEM_Thruster",
-      "shortCode": "IT",
-      "inputs": [
-        {
-          "itemId": "ITEM_MagneticCoils",
-          "nameZh": "磁线圈",
-          "quantity": 5
-        },
-        {
-          "itemId": "ITEM_TitaniumPlates",
-          "nameZh": "钛板",
-          "quantity": 4
-        },
-        {
-          "itemId": "ITEM_Servomotor",
-          "nameZh": "伺服电机",
-          "quantity": 1
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_Thruster",
-          "nameZh": "ITEM_Thruster",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 5
+      ]
     },
     {
       "id": "REC_TitaniumPlates",
+      "nativeName": "titaniumplates",
       "crafterId": "CRAFT_Refinery",
-      "nameEn": "REC_TitaniumPlates",
+      "nameEn": "Titanium Plates",
       "nameZh": "钛板",
       "shortCode": "TP",
+      "durationSeconds": 3,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": true,
+      "unlockSource": "starter",
       "inputs": [
         {
           "itemId": "ITEM_TitaniumOre",
@@ -5714,15 +8958,20 @@
           "nameZh": "钛板",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_TitaniumSynthesis",
+      "nativeName": "titaniumsynthesis",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_TitaniumSynthesis",
+      "nameEn": "Titanium Synthesis",
       "nameZh": "钛矿石",
       "shortCode": "TO",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Protomatter",
@@ -5736,69 +8985,20 @@
           "nameZh": "钛矿石",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
-    },
-    {
-      "id": "REC_UpgradesShipSpeed_1",
-      "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_UpgradesShipSpeed_1",
-      "nameZh": "ITEM_UpgradeShipSpeed_1",
-      "shortCode": "IT2",
-      "inputs": [
-        {
-          "itemId": "ITEM_BasicCircuit",
-          "nameZh": "基础电路",
-          "quantity": 10
-        },
-        {
-          "itemId": "ITEM_HydrogenFuel",
-          "nameZh": "氢燃料",
-          "quantity": 10
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_UpgradeShipSpeed_1",
-          "nameZh": "ITEM_UpgradeShipSpeed_1",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 3
-    },
-    {
-      "id": "REC_UpgradesShipSpeed_2",
-      "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_UpgradesShipSpeed_2",
-      "nameZh": "ITEM_UpgradeShipSpeed_2",
-      "shortCode": "IT3",
-      "inputs": [
-        {
-          "itemId": "ITEM_UpgradeShipSpeed_1",
-          "nameZh": "ITEM_UpgradeShipSpeed_1",
-          "quantity": 2
-        },
-        {
-          "itemId": "ITEM_CobaltPlates",
-          "nameZh": "钴板",
-          "quantity": 10
-        }
-      ],
-      "outputs": [
-        {
-          "itemId": "ITEM_UpgradeShipSpeed_2",
-          "nameZh": "ITEM_UpgradeShipSpeed_2",
-          "quantity": 1
-        }
-      ],
-      "durationSeconds": 3
+      ]
     },
     {
       "id": "REC_WarpFuel",
+      "nativeName": "warpfuel",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_WarpFuel",
+      "nameEn": "Warp Fuel",
       "nameZh": "曲速燃料",
       "shortCode": "WF",
+      "durationSeconds": 12,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_EnrichedFuel",
@@ -5817,15 +9017,20 @@
           "nameZh": "曲速燃料",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 12
+      ]
     },
     {
       "id": "REC_WaterIceSynthesis",
+      "nativeName": "watericesynthesis",
       "crafterId": "CRAFT_Enrichment",
-      "nameEn": "REC_WaterIceSynthesis",
+      "nameEn": "Water Ice Synthesis",
       "nameZh": "水冰",
       "shortCode": "WI",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Protomatter",
@@ -5839,15 +9044,20 @@
           "nameZh": "水冰",
           "quantity": 1
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_XenoEukaryaRecycling",
+      "nativeName": "xenoeukaryarecycling",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_XenoEukaryaRecycling",
+      "nameEn": "Xeno Eukarya Recycling",
       "nameZh": "异源真核生物",
       "shortCode": "XE3",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Xenoeukarya",
@@ -5866,15 +9076,20 @@
           "nameZh": "异源真核生物",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_XenoarchaeaRecycling",
+      "nativeName": "xenoarchaearecycling",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_XenoarchaeaRecycling",
+      "nameEn": "Xenoarchaea Recycling",
       "nameZh": "异源古菌",
       "shortCode": "XE",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Xenoarchaea",
@@ -5893,15 +9108,20 @@
           "nameZh": "异源古菌",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 2
+      ]
     },
     {
       "id": "REC_XenobacteriaRecycling",
+      "nativeName": "xenobacteriarecycling",
       "crafterId": "CRAFT_GrowthChamber",
-      "nameEn": "REC_XenobacteriaRecycling",
+      "nameEn": "Xenobacteria Recycling",
       "nameZh": "异源细菌",
       "shortCode": "XE2",
+      "durationSeconds": 2,
+      "availability": "reachable",
+      "craftingCategory": "automated",
+      "canWorkbenchHandcraft": false,
+      "unlockSource": "tech-tree",
       "inputs": [
         {
           "itemId": "ITEM_Xenobacteria",
@@ -5920,8 +9140,7 @@
           "nameZh": "异源细菌",
           "quantity": 2
         }
-      ],
-      "durationSeconds": 2
+      ]
     }
   ]
 }

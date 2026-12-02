@@ -1,4 +1,5 @@
 import React from 'react';
+import { CATALOG } from '../core/catalog';
 import { useI18n } from '../core/i18n';
 
 interface HelpDrawerProps {
@@ -143,8 +144,11 @@ export const HelpDrawer: React.FC<HelpDrawerProps> = ({ open, onClose }) => {
           <section className="help-section help-meta">
             <ul>
               <li>
-                <code>Main Sequence Build 26639889</code> ·{' '}
-                {t('27 模块 · 36 建筑 · 83 配方', '27 Modules · 36 Buildings · 83 Recipes')}
+                <code>Main Sequence Build {CATALOG.game.buildId}</code> ·{' '}
+                {t(
+                  `${CATALOG.stationModules.length} 空间站模块 · ${CATALOG.shipModules?.length ?? 0} 飞船模块 · ${CATALOG.buildables.length} 建筑 · ${CATALOG.recipes.length} 配方`,
+                  `${CATALOG.stationModules.length} Station · ${CATALOG.shipModules?.length ?? 0} Ship · ${CATALOG.buildables.length} Buildings · ${CATALOG.recipes.length} Recipes`,
+                )}
               </li>
             </ul>
           </section>
