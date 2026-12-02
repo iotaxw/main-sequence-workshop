@@ -28,6 +28,8 @@ export function setLineViewportResolution(width: number, height: number): void {
   GLOBAL_LINE_RESOLUTION.set(Math.max(1, width), Math.max(1, height));
 }
 
+export type CrispLineLodTier = 'primary' | 'detail' | 'micro' | 'port';
+
 export interface CrispLineOptions {
   color: number;
   opacity?: number;
@@ -36,7 +38,23 @@ export interface CrispLineOptions {
   dashed?: boolean;
   dashSize?: number;
   gapSize?: number;
-  lodTier?: 'primary' | 'detail' | 'micro';
+  lodTier?: CrispLineLodTier;
+  /** Explicit deterministic renderOrder override (prevents transparent boundingSphere Z-sort inversions!) */
+  renderOrder?: number;
+}
+
+/** Default deterministic renderOrder per semantic line tier on the focus floor */
+export function getDefaultLineRenderOrder(lodTier: CrispLineLodTier = 'primary'): number {
+  switch (lodTier) {
+    case 'micro':
+      return 6;
+    case 'detail':
+      return 7;
+    case 'primary':
+      return 9;
+    case 'port':
+      return 11;
+  }
 }
 
 export function createCrispLineMaterial(opts: CrispLineOptions): LineMaterial {
@@ -143,6 +161,7 @@ export function createCrispLineSegments(pts: number[], opts: CrispLineOptions): 
   }
   const mat = createCrispLineMaterial(opts);
   const segs = new LineSegments2(geo, mat);
+  segs.renderOrder = opts.renderOrder ?? getDefaultLineRenderOrder(opts.lodTier);
   if (opts.dashed) {
     segs.computeLineDistances();
   }
@@ -168,6 +187,7 @@ export class CrispLineBatcher {
       opts.dashSize ?? 0.35,
       opts.gapSize ?? 0.28,
       opts.lodTier ?? 'primary',
+      opts.renderOrder ?? '',
     ].join('|');
     let bucket = this.buckets.get(key);
     if (!bucket) {
@@ -202,9 +222,20 @@ export class CrispLineBatcher {
     }
   }
 
-  flush(target: THREE.Group): void {
-    for (const bucket of this.buckets.values()) {
-      const segs = createCrispLineSegments(bucket.positions, bucket.opts);
+  flush(target: THREE.Group, renderOrderOverride?: number): void {
+    const sorted = Array.from(this.buckets.values()).sort(
+      (a, b) =>
+        (a.opts.renderOrder ?? getDefaultLineRenderOrder(a.opts.lodTier)) -
+          (b.opts.renderOrder ?? getDefaultLineRenderOrder(b.opts.lodTier)) ||
+        a.opts.color - b.opts.color ||
+        (a.opts.widthPx ?? 1.25) - (b.opts.widthPx ?? 1.25)
+    );
+    for (const bucket of sorted) {
+      const opts =
+        renderOrderOverride !== undefined && bucket.opts.renderOrder === undefined
+          ? { ...bucket.opts, renderOrder: renderOrderOverride }
+          : bucket.opts;
+      const segs = createCrispLineSegments(bucket.positions, opts);
       delete segs.userData.rawPositions;
       target.add(segs);
     }

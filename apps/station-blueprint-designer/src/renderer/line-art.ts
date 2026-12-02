@@ -12,7 +12,7 @@ import {
   STATION_UNIT_M,
 } from './../core/geometry';
 import type { BlueprintDocument, BuildableDef, PlacedBuilding, PlacedModule, StationModuleDef } from './../core/types';
-import { createCrispLineSegments } from './crisp-lines';
+import { createCrispLineSegments, type CrispLineLodTier } from './crisp-lines';
 import { CAD_THEMES, type CadThemePalette } from './theme';
 
 /**
@@ -126,7 +126,7 @@ function buildLineSegments(
   color: number,
   opacity: number,
   widthPx = 1.1,
-  lodTier: 'primary' | 'detail' | 'micro' = 'primary'
+  lodTier: CrispLineLodTier = 'primary'
 ): THREE.Object3D {
   return createCrispLineSegments(pts, { color, opacity, widthPx, lodTier });
 }
@@ -510,7 +510,7 @@ function buildFlushPortMarker(
     colorOverride ?? (enabled ? palette.portActiveLine : palette.portDisabledLine),
     opacity,
     compact ? 0.95 : 1.08,
-    'detail'
+    'port'
   );
   segs.position.set(wx + offX, y, wz + offZ);
   return segs;
@@ -542,7 +542,7 @@ function buildPortPriorityMarker(
   pushChevron(pts, 0.042, 0, 0.115, 0);
 
   const color = palette.isLight ? palette.selectOutline : palette.powerTint;
-  const segs = buildLineSegments(pts, color, opacity, 1.15, 'primary');
+  const segs = buildLineSegments(pts, color, opacity, 1.15, 'port');
   segs.position.set(wx + offX, y, wz + offZ);
   segs.rotation.y = -flowRot * (Math.PI / 2);
   return segs;
@@ -570,7 +570,7 @@ function buildPortFilterPip(
     0, 0, r, -r, 0, 0,
     -r, 0, 0, 0, 0, -r,
   ];
-  const segs = buildLineSegments(pts, palette.researchTint, opacity, 1.05, 'detail');
+  const segs = buildLineSegments(pts, palette.researchTint, opacity, 1.05, 'port');
   segs.position.set(wx + offX, y, wz + offZ);
   return segs;
 }

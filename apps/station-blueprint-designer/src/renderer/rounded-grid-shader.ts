@@ -125,7 +125,8 @@ export function createRoundedGridOverlay(): {
   });
 
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.renderOrder = 10;
+  // Strictly below focus lines (6..11) so drafting grid never tints machine outlines or ports
+  mesh.renderOrder = 4;
   mesh.frustumCulled = false;
   mesh.visible = false;
   return { mesh, uniforms };

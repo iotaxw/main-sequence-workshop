@@ -108,7 +108,7 @@ import { DEFAULT_LIBRARY_PRESETS, HAS_PRIVATE_PRESETS } from './presets';
 import { simulateBlueprint } from './simulation';
 import { BeltInstancedFloorLayer, packBeltChunkKey, packBeltStyle } from '../renderer/belt-instanced-layer';
 import { CadCameraRig, MAX_DISTANCE } from '../renderer/camera-rig';
-import { CrispLineBatcher } from '../renderer/crisp-lines';
+import { CrispLineBatcher, createCrispLineSegments, getDefaultLineRenderOrder } from '../renderer/crisp-lines';
 import { CadPerfMetrics } from '../renderer/perf-metrics';
 import { createRoundedGridOverlay } from '../renderer/rounded-grid-shader';
 import { buildShipModuleArt } from '../renderer/ship-line-art';
@@ -3393,5 +3393,63 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     // selectSameMachinesInModule stays strictly inside module 1 (excludes r3 in neighboring module 2)
     const sameInMod = selectSameMachinesInModule(doc, r1Id);
     expect(sameInMod.sort()).toEqual([r1Id, r2Id].sort());
+  });
+
+  it('enforces deterministic transparent renderOrder hierarchy across line tiers and overlays', () => {
+    const oMicro = getDefaultLineRenderOrder('micro');
+    const oDetail = getDefaultLineRenderOrder('detail');
+    const oPrimary = getDefaultLineRenderOrder('primary');
+    const oPort = getDefaultLineRenderOrder('port');
+    expect(oMicro).toBeLessThan(oDetail);
+    expect(oDetail).toBeLessThan(oPrimary);
+    expect(oPrimary).toBeLessThan(oPort);
+
+    // Rounded cursor grid must stay strictly below focus lines so it never dulls machine outlines
+    const grid = createRoundedGridOverlay();
+    expect(grid.mesh.renderOrder).toBeLessThan(oMicro);
+    grid.mesh.geometry.dispose();
+    (grid.mesh.material as THREE.Material).dispose();
+
+    // createCrispLineSegments assigns semantic renderOrder by default and honors explicit overrides
+    const segDetail = createCrispLineSegments([0, 0, 0, 1, 0, 0], { color: 0x5e7694, lodTier: 'detail' });
+    const segPrimary = createCrispLineSegments([0, 0, 0, 1, 0, 0], { color: 0xcbd8e6, lodTier: 'primary' });
+    const segPort = createCrispLineSegments([0, 0, 0, 1, 0, 0], { color: 0x22c55e, lodTier: 'port' });
+    const segOverride = createCrispLineSegments([0, 0, 0, 1, 0, 0], { color: 0xffffff, renderOrder: -2 });
+    expect(segDetail.renderOrder).toBe(oDetail);
+    expect(segPrimary.renderOrder).toBe(oPrimary);
+    expect(segPort.renderOrder).toBe(oPort);
+    expect(segOverride.renderOrder).toBe(-2);
+    for (const s of [segDetail, segPrimary, segPort, segOverride]) {
+      s.geometry.dispose();
+      s.material.dispose();
+    }
+
+    // CrispLineBatcher flushes in strictly ascending renderOrder regardless of insertion order
+    const batch = new CrispLineBatcher();
+    batch.add([0, 0, 0, 1, 0, 0], { color: 0x22c55e, lodTier: 'port' });
+    batch.add([0, 0, 0, 1, 0, 0], { color: 0xcbd8e6, lodTier: 'primary' });
+    batch.add([0, 0, 0, 1, 0, 0], { color: 0x334455, lodTier: 'micro' });
+    batch.add([0, 0, 0, 1, 0, 0], { color: 0x5e7694, lodTier: 'detail' });
+    const grp = new THREE.Group();
+    batch.flush(grp);
+    expect(grp.children.map((c) => c.renderOrder)).toEqual([oMicro, oDetail, oPrimary, oPort]);
+    for (const c of grp.children) {
+      const m = c as THREE.Mesh;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+
+    // CrispLineBatcher flush supports explicit overlay renderOrder override (e.g. dockHints=15, preview=18)
+    const batch2 = new CrispLineBatcher();
+    batch2.add([0, 0, 0, 1, 0, 0], { color: 0x38bdf8, lodTier: 'detail' });
+    batch2.add([0, 0, 0, 1, 0, 0], { color: 0x22c55e, lodTier: 'primary', renderOrder: 16 });
+    const grp2 = new THREE.Group();
+    batch2.flush(grp2, 15);
+    expect(grp2.children.map((c) => c.renderOrder)).toEqual([15, 16]);
+    for (const c of grp2.children) {
+      const m = c as THREE.Mesh;
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
   });
 });

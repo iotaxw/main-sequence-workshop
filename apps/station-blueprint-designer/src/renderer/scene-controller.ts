@@ -45,7 +45,14 @@ import type {
 } from '../core/types';
 import { BeltInstancedFloorLayer, createBeltShaderMaterial } from './belt-instanced-layer';
 import { CadCameraRig } from './camera-rig';
-import { CrispLineBatcher, createCrispLineSegments, setLineViewportResolution, type CrispLineOptions } from './crisp-lines';
+import {
+  CrispLineBatcher,
+  createCrispLineSegments,
+  getDefaultLineRenderOrder,
+  setLineViewportResolution,
+  type CrispLineLodTier,
+  type CrispLineOptions,
+} from './crisp-lines';
 import { DoorwayOverlayLayer } from './doorway-overlay-shader';
 import {
   buildIndustrialDockGantryArt,
@@ -414,7 +421,7 @@ interface LineBucketAccum {
   subMode: BatchSubMode;
   color: number;
   widthPx: number;
-  lodTier: 'primary' | 'detail' | 'micro';
+  lodTier: CrispLineLodTier;
   dashed: boolean;
   dashSize: number;
   gapSize: number;
@@ -437,7 +444,7 @@ interface ManagedMaterialEntry {
   alphaScale: number;
   alwaysTransparent: boolean;
   isLine: boolean;
-  lodTier?: 'primary' | 'detail' | 'micro';
+  lodTier?: CrispLineLodTier;
   obj?: THREE.Object3D;
 }
 
@@ -485,6 +492,7 @@ class FloorRenderBucket {
   private appliedOpacity = -1;
   private appliedViewMode: ViewMode | null = null;
   private appliedIsFocus: boolean | null = null;
+  private appliedFloorRel: -1 | 0 | 1 | null = null;
   private appliedShowStNotes: boolean | null = null;
   private appliedShowStIcons: boolean | null = null;
   private appliedShowBldIcons: boolean | null = null;
@@ -527,7 +535,7 @@ class FloorRenderBucket {
     opts: {
       color: number;
       widthPx?: number;
-      lodTier?: 'primary' | 'detail' | 'micro';
+      lodTier?: CrispLineLodTier;
       dashed?: boolean;
       dashSize?: number;
       gapSize?: number;
@@ -805,18 +813,28 @@ class FloorRenderBucket {
         depthWrite: !acc.alwaysTransparent,
       });
       const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = acc.alwaysTransparent ? 1 : 0;
       this.getTargetGroup(acc.layer, acc.subMode).add(mesh);
       this.materials.push({
         mat,
         alphaScale: acc.alphaScale,
         alwaysTransparent: acc.alwaysTransparent,
         isLine: false,
+        obj: mesh,
       });
     }
     this.meshAccums.clear();
 
-    // 2. Emit merged crisp LineSegments2 batches
-    for (const acc of this.lineAccums.values()) {
+    // 2. Emit merged crisp LineSegments2 batches in deterministic semantic tier order
+    //    (micro=6 < detail=7 < primary=9 < port=11) so transparent boundingSphere.center Z-sorting
+    //    NEVER flips detail lines on top of primary silhouettes across chunk boundaries or camera yaw!
+    const sortedLines = Array.from(this.lineAccums.values()).sort(
+      (a, b) =>
+        getDefaultLineRenderOrder(a.lodTier) - getDefaultLineRenderOrder(b.lodTier) ||
+        a.color - b.color ||
+        a.widthPx - b.widthPx
+    );
+    for (const acc of sortedLines) {
       if (acc.positions.length < 6) continue;
       const segs = createCrispLineSegments(acc.positions, {
         color: acc.color,
@@ -865,7 +883,8 @@ class FloorRenderBucket {
     isFocus: boolean,
     cameraDist: number,
     cameraYaw = 0,
-    isShip = false
+    isShip = false,
+    floorRel: -1 | 0 | 1 = 0
   ): void {
     const effDetailLod = isFocus ? detailLod : 0.0;
     const effMicroLod = isFocus ? microLod : 0.0;
@@ -908,28 +927,43 @@ class FloorRenderBucket {
     }
 
     const opChanged = Math.abs(opacity - this.appliedOpacity) > 0.002;
+    const floorRelChanged = this.appliedFloorRel !== floorRel;
     const lodChanged =
       Math.abs(effDetailLod - this.appliedDetailLod) > 0.01 ||
       Math.abs(effMicroLod - this.appliedMicroLod) > 0.01;
 
-    if (opChanged || lodChanged) {
+    if (opChanged || lodChanged || floorRelChanged) {
       for (let i = 0; i < this.materials.length; i++) {
         const entry = this.materials[i];
         if (entry.isLine) {
-          if (!opChanged && entry.lodTier === 'primary') continue;
+          if (floorRelChanged && entry.obj) {
+            entry.obj.renderOrder =
+              floorRel < 0 ? 1 : floorRel > 0 ? 21 : getDefaultLineRenderOrder(entry.lodTier);
+          }
+          if (!opChanged && !floorRelChanged && entry.lodTier === 'primary') continue;
           const lineMat = entry.mat as LineMaterial;
-          const lodMult = entry.lodTier === 'micro' ? effMicroLod : entry.lodTier === 'detail' ? effDetailLod : 1.0;
+          const lodMult =
+            entry.lodTier === 'micro'
+              ? effMicroLod
+              : entry.lodTier === 'detail' || entry.lodTier === 'port'
+                ? effDetailLod
+                : 1.0;
           const nextOp = opacity * entry.alphaScale * lodMult;
           lineMat.opacity = nextOp;
           if (entry.obj) entry.obj.visible = nextOp > 0.008;
-        } else if (opChanged) {
+        } else if (opChanged || floorRelChanged) {
           const meshMat = entry.mat as THREE.MeshBasicMaterial;
           const shouldBeTrans = entry.alwaysTransparent || opacity < 0.99;
           if (meshMat.transparent !== shouldBeTrans) {
             meshMat.transparent = shouldBeTrans;
             meshMat.depthWrite = !shouldBeTrans;
           }
-          meshMat.opacity = opacity * entry.alphaScale;
+          // Upper-floor translucent ghost fills stay ultra-light so peeking above never dims focus-floor lines!
+          const upperFillAtten = floorRel > 0 ? 0.18 : 1.0;
+          meshMat.opacity = opacity * entry.alphaScale * upperFillAtten;
+          if (entry.obj) {
+            entry.obj.renderOrder = floorRel < 0 ? 0 : floorRel > 0 ? 20 : entry.alwaysTransparent ? 1 : 0;
+          }
         }
       }
       if (opChanged) {
@@ -939,6 +973,7 @@ class FloorRenderBucket {
         }
       }
       this.appliedOpacity = opacity;
+      this.appliedFloorRel = floorRel;
       this.appliedDetailLod = effDetailLod;
       this.appliedMicroLod = effMicroLod;
     }
@@ -1224,6 +1259,7 @@ export class CadSceneController {
         color: palette.refAxis,
         opacity: 1.0,
         widthPx: 1.0,
+        renderOrder: -2,
       })
     );
 
@@ -1240,6 +1276,7 @@ export class CadSceneController {
           color: palette.lineDetail,
           opacity: 0.72,
           widthPx: 1.15,
+          renderOrder: -2,
         })
       );
     }
@@ -2291,7 +2328,9 @@ export class CadSceneController {
         depthWrite: false,
         side: THREE.DoubleSide,
       });
-      this.selectionGroup.add(new THREE.Mesh(fillGeo, fillMat));
+      const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+      fillMesh.renderOrder = 13;
+      this.selectionGroup.add(fillMesh);
     }
 
     if (pts.length >= 6) {
@@ -2300,6 +2339,7 @@ export class CadSceneController {
           color: highlightColor,
           opacity: 1.0,
           widthPx: isDemolishPreview ? 1.9 : 1.75,
+          renderOrder: 14,
         })
       );
     }
@@ -2385,6 +2425,7 @@ export class CadSceneController {
             color: palette.simErrorColor,
             opacity: 0.96,
             widthPx: 2.1,
+            renderOrder: 15,
           })
         );
       }
@@ -2394,6 +2435,7 @@ export class CadSceneController {
             color: palette.simWarnColor,
             opacity: 0.96,
             widthPx: 1.8,
+            renderOrder: 15,
           })
         );
       }
@@ -2403,6 +2445,7 @@ export class CadSceneController {
             color: palette.simWarnColor,
             opacity: 0.92,
             widthPx: 1.7,
+            renderOrder: 15,
           })
         );
       }
@@ -2565,7 +2608,7 @@ export class CadSceneController {
     }
 
     lines.add(matchSealsPts, { color: palette.dockMatchHint, opacity: 1.0, widthPx: 1.9 });
-    lines.flush(this.dockHintsGroup);
+    lines.flush(this.dockHintsGroup, 15);
   }
 
   private addGhostConnectors(
@@ -2671,7 +2714,9 @@ export class CadSceneController {
         this.activeCategory === 'ship'
           ? !state.hideAbove || bucket.floor === state.focusFloor
           : bucket.floor === state.focusFloor;
-      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip);
+      const floorRel: -1 | 0 | 1 =
+        isFocus ? 0 : bucket.floor < state.focusFloor ? -1 : 1;
+      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip, floorRel);
     }
 
     // Layer 2: Analytic-SDF Instanced Belts (1 Draw Call per visible floor, 64m chunk frustum culling!)
@@ -2698,7 +2743,9 @@ export class CadSceneController {
         continue;
       }
       bucket.root.visible = true;
-      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip);
+      const floorRel: -1 | 0 | 1 =
+        isFocus ? 0 : bucket.floor < state.focusFloor ? -1 : 1;
+      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip, floorRel);
     }
 
     if (Math.abs(yScale - this.lastExtrusionScale) > 1e-4) {
@@ -2867,7 +2914,15 @@ export class CadSceneController {
     try {
       this.rebuildPreviewContent(state, palette);
     } finally {
-      batch.flush(this.previewGroup);
+      batch.flush(this.previewGroup, 18);
+      this.previewGroup.traverse((obj) => {
+        if ((obj as LineSegments2).isLineSegments2) {
+          const tier = ((obj as LineSegments2).material?.userData?.lodTier ?? 'primary') as CrispLineLodTier;
+          obj.renderOrder = tier === 'micro' || tier === 'detail' ? 17 : 18;
+        } else if ((obj as THREE.Mesh).isMesh) {
+          obj.renderOrder = 16;
+        }
+      });
       this.previewLineBatch = null;
       this.perf.recordStage('preview', startedAt);
     }
@@ -3376,12 +3431,14 @@ export class CadSceneController {
       new THREE.MeshBasicMaterial({ color: boxColor, transparent: true, opacity: fillOpacity, depthWrite: false })
     );
     fill.position.set(cx, (y0 + y1) / 2, cy);
+    fill.renderOrder = 16;
     this.boxSelectGroup.add(fill);
 
     const edges = createCrispLineSegments(edgesToPositions(new THREE.EdgesGeometry(geo)), {
       color: boxColor,
       opacity: mode === 'demolish' ? 0.96 : 0.88,
       widthPx: mode === 'demolish' ? 1.55 : 1.35,
+      renderOrder: 18,
     });
     edges.position.copy(fill.position);
     this.boxSelectGroup.add(edges);

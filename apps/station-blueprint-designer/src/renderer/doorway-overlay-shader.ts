@@ -220,7 +220,7 @@ export class DoorwayOverlayLayer {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    this.root.renderOrder = 2;
+    this.root.renderOrder = 3;
     this.root.visible = false;
   }
 
