@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { formatBeltTopologySummary, getBeltNodeTopology } from '../core/belt-topology';
 import {
   CATALOG_ITEMS,
   getBuildableDef,
@@ -564,6 +565,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <span className="meta-power">{fmtPowerMW(def.powerKW)}</span>
             ) : null}
           </div>
+
+          {def?.kind === 'belt' && (
+            <div className="inspector-section">
+              <div className="inspector-meta-strip">
+                <code>{formatBeltTopologySummary(getBeltNodeTopology(doc, singleBuilding), lang)}</code>
+              </div>
+            </div>
+          )}
 
           {def?.kind === 'underground' && (
             <div className="inspector-section">

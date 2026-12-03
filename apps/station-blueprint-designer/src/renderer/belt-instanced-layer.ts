@@ -1,16 +1,20 @@
 import * as THREE from 'three';
-import { getBuildableDef, getModuleDef } from '../core/catalog';
 import {
-  FLOOR_VISUAL_SPACING,
-  getBuildingSpatialIndex,
-  getBuildingWorldPorts,
-  getModuleCenterM,
-  getModuleWorldDockPorts,
-  packCellKey,
-  rotateVec2,
-} from '../core/geometry';
-import type { BlueprintDocument, CardinalSide, PlacedBuilding } from '../core/types';
+  BELT_IN_BACK,
+  BELT_IN_LEFT,
+  BELT_IN_RIGHT,
+  beltInMaskToLocalTurn,
+  doesBuildingFeedCell,
+  getBeltTopologyIndex,
+  type BeltInMask,
+  type BeltTopologyIndex,
+} from '../core/belt-topology';
+import { getBuildableDef } from '../core/catalog';
+import { FLOOR_VISUAL_SPACING, getBuildingSpatialIndex, packCellKey } from '../core/geometry';
+import type { BlueprintDocument, PlacedBuilding, Rotation } from '../core/types';
 import type { CadThemePalette } from './theme';
+
+export { doesBuildingFeedCell };
 
 export const BELT_CHUNK_SIZE_M = 64;
 
@@ -25,114 +29,42 @@ export function packBeltChunkKey(cx: number, cy: number): number {
 // Cardinal direction unit vectors: 0=+X(E), 1=+Y(S), 2=-X(W), 3=-Y(N)
 const DIR_DX = [1, 0, -1, 0];
 const DIR_DY = [0, 1, 0, -1];
-const SIDE_TO_ROT: Record<CardinalSide, number> = { E: 0, S: 1, W: 2, N: 3 };
 
 /**
- * Collect floor-level elevator and dock ports that can feed an adjacent belt cell `(adjX, adjY)`
- * along outward direction `outDir`. Key format: `${adjX},${adjY}:${outDir}`.
+ * Compatibility helper backed by the unified `belt-topology` module-port index:
+ * collects floor-level elevator, dock (`mode !== 'load'`), and observatory ports
+ * that can actively output into adjacent belt cell `(adjX, adjY)` along `outDir`.
  */
 export function collectFloorModulePortFeeds(doc: BlueprintDocument, floor: number): Set<string> {
   const feeds = new Set<string>();
-  for (let i = 0; i < doc.modules.length; i++) {
-    const mod = doc.modules[i];
-    const mdef = getModuleDef(mod.type);
-    if (!mdef) continue;
-
-    // 1. Elevator ports on this floor
-    const [cx, cy] = getModuleCenterM(mod, mdef);
-    for (let fi = 0; fi < mdef.floors.length; fi++) {
-      const fl = mdef.floors[fi];
-      if (!fl.elevatorPorts || fl.elevatorPorts.length === 0) continue;
-      const portFloor = mod.floor + fl.floorOffset;
-      if (portFloor !== floor) continue;
-      for (let pi = 0; pi < fl.elevatorPorts.length; pi++) {
-        const ep = fl.elevatorPorts[pi];
-        const [rx, ry] = rotateVec2(ep.x, ep.y, mod.rotation);
-        const portX = Math.floor(cx + rx);
-        const portY = Math.floor(cy + ry);
-        let odx = 0;
-        let ody = 0;
-        if (Math.abs(rx) >= Math.abs(ry)) odx = rx >= 0 ? 1 : -1;
-        else ody = ry >= 0 ? 1 : -1;
-        const outDir = odx === 1 ? 0 : ody === 1 ? 1 : odx === -1 ? 2 : 3;
-        feeds.add(`${portX + odx},${portY + ody}:${outDir}`);
-      }
-    }
-
-    // 2. Station dock ports on this floor
-    if (mod.floor === floor) {
-      const dps = getModuleWorldDockPorts(mod, mdef);
-      for (let di = 0; di < dps.length; di++) {
-        const dp = dps[di];
-        feeds.add(`${dp.adjX},${dp.adjY}:${dp.outDir}`);
-      }
+  const modPorts = getBeltTopologyIndex(doc).getFloorModulePorts(floor);
+  for (const list of modPorts.byAdjCell.values()) {
+    for (let i = 0; i < list.length; i++) {
+      const mp = list[i];
+      if (!mp.canOutput) continue;
+      feeds.add(`${mp.adjX},${mp.adjY}:${mp.outDir}`);
     }
   }
   return feeds;
 }
 
 /**
- * Return true if placed building `nb` outputs logistics flow into `(targetX, targetY)` along `pushDir`.
- * Matches Build 26885430 real-game `BP_ConveyorBeltObject_3` 3-side-input physics: belts directly
- * adjacent to any enabled machine, container, splitter, balancer, ug-out, or belt output port bend natively!
+ * Compute full 3-bit `BeltInMask` (`BACK=1 | LEFT=2 | RIGHT=4`) from a spatial cell map and optional module port feeds.
  */
-export function doesBuildingFeedCell(
-  nb: PlacedBuilding,
-  targetX: number,
-  targetY: number,
-  pushDir: number
-): boolean {
-  const ndef = getBuildableDef(nb.type);
-  if (!ndef) return false;
-  if (ndef.kind === 'belt') {
-    return nb.rotation === pushDir;
-  }
-  if (ndef.kind === 'underground') {
-    return nb.undergroundMode === 'out' && nb.rotation === pushDir;
-  }
-  if (
-    ndef.kind === 'splitter' ||
-    ndef.kind === 'balancer' ||
-    ndef.kind === 'crafter' ||
-    ndef.kind === 'research' ||
-    ndef.kind === 'container' ||
-    ndef.kind === 'reactor'
-  ) {
-    const wps = getBuildingWorldPorts(nb, ndef);
-    for (let i = 0; i < wps.length; i++) {
-      const wp = wps[i];
-      if (!wp.enabled || wp.port.role === 'in') continue;
-      if (
-        wp.outsideCellX === targetX &&
-        wp.outsideCellY === targetY &&
-        SIDE_TO_ROT[wp.side] === pushDir
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-/**
- * Determine straight (0), right turn (+1), or left turn (-1) for a belt cell using the
- * exact same neighbor-connectivity rules as `emitBeltDirectToBuffers` in `line-art.ts`
- * and real-game `BP_ConveyorBeltObject_3` 3-side-input physics.
- */
-export function computeBeltLocalTurn(
+export function computeBeltInMaskFromMap(
   cellMap: Map<number, PlacedBuilding | PlacedBuilding[]> | undefined,
   b: PlacedBuilding,
   modulePortFeeds?: ReadonlySet<string>
-): -1 | 0 | 1 {
+): BeltInMask {
   if (!cellMap && !modulePortFeeds) return 0;
-  const dx = DIR_DX[b.rotation];
-  const dy = DIR_DY[b.rotation];
 
-  const isSourceFeedingHere = (nx: number, ny: number, pushDir: number): boolean => {
+  const isSourceFeedingHere = (pushDir: Rotation): boolean => {
     if (modulePortFeeds && modulePortFeeds.has(`${b.x},${b.y}:${pushDir}`)) {
       return true;
     }
     if (!cellMap) return false;
+    const nx = b.x - DIR_DX[pushDir];
+    const ny = b.y - DIR_DY[pushDir];
     const hit = cellMap.get(packCellKey(nx, ny));
     if (!hit) return false;
     if (Array.isArray(hit)) {
@@ -144,22 +76,31 @@ export function computeBeltLocalTurn(
     return doesBuildingFeedCell(hit, b.x, b.y, pushDir);
   };
 
-  if (isSourceFeedingHere(b.x - dx, b.y - dy, b.rotation)) {
-    return 0;
-  }
-  const fromLeftRot = (b.rotation + 1) % 4;
-  const fromRightRot = (b.rotation + 3) % 4;
-  const hasFromLeft = isSourceFeedingHere(b.x - DIR_DX[fromLeftRot], b.y - DIR_DY[fromLeftRot], fromLeftRot);
-  const hasFromRight = isSourceFeedingHere(b.x - DIR_DX[fromRightRot], b.y - DIR_DY[fromRightRot], fromRightRot);
-  if (hasFromLeft && !hasFromRight) return -1;
-  if (hasFromRight && !hasFromLeft) return 1;
-  return 0;
+  let mask = 0;
+  if (isSourceFeedingHere(b.rotation)) mask |= BELT_IN_BACK;
+  if (isSourceFeedingHere(((b.rotation + 1) % 4) as Rotation)) mask |= BELT_IN_LEFT;
+  if (isSourceFeedingHere(((b.rotation + 3) % 4) as Rotation)) mask |= BELT_IN_RIGHT;
+  return mask as BeltInMask;
 }
 
-/** Pack (localTurn in {-1,0,1}, tier in {1,2,3}) into a lossless small integer float. */
-export function packBeltStyle(localTurn: -1 | 0 | 1, tier: number): number {
+/**
+ * Legacy scalar turn projection (`-1` left, `0` straight/merge, `+1` right) backed by `computeBeltInMaskFromMap`.
+ */
+export function computeBeltLocalTurn(
+  cellMap: Map<number, PlacedBuilding | PlacedBuilding[]> | undefined,
+  b: PlacedBuilding,
+  modulePortFeeds?: ReadonlySet<string>
+): -1 | 0 | 1 {
+  return beltInMaskToLocalTurn(computeBeltInMaskFromMap(cellMap, b, modulePortFeeds));
+}
+
+/**
+ * Pack 3-bit `inMask` (0..7, full native `EConveyorRotation` 7-shape set) and `tier` (1..3)
+ * into a single lossless small integer float (`1..31`) in `aBeltData.w`.
+ */
+export function packBeltStyle(inMask: BeltInMask, tier: number): number {
   const clampedTier = tier >= 3 ? 3 : tier === 2 ? 2 : 1;
-  return (localTurn + 1) * 4 + clampedTier;
+  return (inMask & 7) * 4 + clampedTier;
 }
 
 const BELT_VERT_GLSL = /* glsl */ `
@@ -168,7 +109,7 @@ const BELT_VERT_GLSL = /* glsl */ `
   uniform float uFloorY;
 
   varying vec2 vLocal;
-  varying float vTurn;
+  varying float vInMask;
   varying float vTier;
   varying float vFogDepth;
 
@@ -178,9 +119,9 @@ const BELT_VERT_GLSL = /* glsl */ `
     float rot = floor(aBeltData.z + 0.5);
     float packed = floor(aBeltData.w + 0.5);
 
-    float turnIdx = floor(packed * 0.25);
-    vTurn = turnIdx - 1.0;
-    vTier = packed - turnIdx * 4.0;
+    float inMask = floor(packed * 0.25);
+    vInMask = inMask;
+    vTier = packed - inMask * 4.0;
 
     float lx = position.x;
     float lz = position.z;
@@ -222,7 +163,7 @@ const BELT_FRAG_GLSL = /* glsl */ `
   uniform float uFogDensity;
 
   varying vec2 vLocal;
-  varying float vTurn;
+  varying float vInMask;
   varying float vTier;
   varying float vFogDepth;
 
@@ -250,22 +191,37 @@ const BELT_FRAG_GLSL = /* glsl */ `
 
     vec3 railCol = vTier > 2.5 ? uRailMk3 : (vTier > 1.5 ? uRailMk2 : uRailMk1);
 
+    // Decode exact 3-bit input mask (Back=1, Left=2, Right=4) -> all 7 native EConveyorRotation shapes:
+    // STRAIGHT (0/1), TURN_LEFT (2), TURN_RIGHT (4), MERGE_LEFT (3), MERGE_RIGHT (5), MERGE_SIDES (6), MERGE_ALL (7)
+    float m = floor(vInMask + 0.5);
+    bool hasBack  = mod(m, 2.0) > 0.5;
+    bool hasLeft  = mod(floor(m * 0.5), 2.0) > 0.5;
+    bool hasRight = floor(m * 0.25) > 0.5;
+    bool useStraight = hasBack || (!hasLeft && !hasRight);
+
     // Scale-adaptive trace width: keeps 1m cool-silver belts crisp & readable at 800-1200m
     // while staying slightly softer than 100% pure-platinum machine outlines!
     float macroMix = smoothstep(0.09, 0.30, px);
     float traceHalfW = clamp(max(0.27, px * 0.56), 0.27, 0.45);
 
-    float bedDist;
-    float railDist;
-    if (abs(vTurn) < 0.5) {
-      bedDist = abs(p.y) - traceHalfW;
-      railDist = abs(abs(p.y) - 0.27);
-    } else {
-      vec2 piv = vec2(0.5, vTurn > 0.0 ? 0.5 : -0.5);
-      float rad = length(p - piv);
-      bedDist = abs(rad - 0.5) - traceHalfW;
-      railDist = min(abs(rad - 0.23), abs(rad - 0.77));
+    // Analytic SDF boolean union of active track channels (r = 0.27):
+    // coreDist <= 0 is the exact belt bed union; abs(coreDist) == 0 is the exact outer rail silhouette
+    // with zero spurious interior dividing rails on T-merges, L+R side merges, or 3-way merges!
+    float coreDist = 1e6;
+    if (useStraight) {
+      coreDist = min(coreDist, abs(p.y) - 0.27);
     }
+    if (hasLeft) {
+      float radL = length(p - vec2(0.5, -0.5));
+      coreDist = min(coreDist, abs(radL - 0.5) - 0.27);
+    }
+    if (hasRight) {
+      float radR = length(p - vec2(0.5, 0.5));
+      coreDist = min(coreDist, abs(radR - 0.5) - 0.27);
+    }
+
+    float bedDist = coreDist + (0.27 - traceHalfW);
+    float railDist = abs(coreDist);
 
     float aa = px * 0.72;
     float bedCov = 1.0 - smoothstep(-aa, aa, bedDist);
@@ -293,13 +249,16 @@ const BELT_FRAG_GLSL = /* glsl */ `
       float chevNyquist = smoothstep(0.18, 0.06, px);
       float chevStrength = uMicroLod * chevNyquist * (1.0 - macroMix);
       if (chevStrength > 0.01) {
+        // Nudge chevrons slightly toward the +X exit on pure turns / L+R merges so they sit centered on the merged bed
+        float chevShift = useStraight ? 0.0 : 0.06;
+        vec2 cp = vec2(p.x - chevShift, p.y);
         float cd;
         if (vTier < 1.5) {
-          cd = sdChevron(p, 0.0, 0.22);
+          cd = sdChevron(cp, 0.0, 0.22);
         } else if (vTier < 2.5) {
-          cd = min(sdChevron(p, -0.09, 0.20), sdChevron(p, 0.11, 0.20));
+          cd = min(sdChevron(cp, -0.09, 0.20), sdChevron(cp, 0.11, 0.20));
         } else {
-          cd = min(sdChevron(p, -0.16, 0.18), min(sdChevron(p, 0.0, 0.18), sdChevron(p, 0.16, 0.18)));
+          cd = min(sdChevron(cp, -0.16, 0.18), min(sdChevron(cp, 0.0, 0.18), sdChevron(cp, 0.16, 0.18)));
         }
         float chevHalfW = max(px * 0.52, 0.013);
         float chevCov = (1.0 - smoothstep(chevHalfW - px * 0.58, chevHalfW + px * 0.58, cd)) * chevStrength * 0.88;
@@ -308,7 +267,7 @@ const BELT_FRAG_GLSL = /* glsl */ `
       }
     }
 
-    // Crisp twin rails at close & mid range (smoothly hands off to macroTraceCol as px rises)
+    // Crisp outer rails at close & mid range (smoothly hands off to macroTraceCol as px rises)
     float detailWeight = max(uDetailLod, 1.0 - macroMix);
     if (detailWeight > 0.01 && macroMix < 0.95) {
       float railFade = (1.0 - macroMix) * smoothstep(0.45, 0.14, px);
@@ -384,12 +343,9 @@ interface BeltSpatialChunk {
 /**
  * Zero-upload spatial-chunked, frustum-culled, scale-adaptive analytic-SDF instanced renderer
  * for all conveyor belts on one floor:
- * - Each `64m x 64m` chunk owns a tiny static `InstancedBufferGeometry` sharing ONE compiled `ShaderMaterial`
- *   and `SHARED_BELT_QUAD` -> ZERO `bufferSubData` GPU uploads & ZERO CPU copies during pan, orbit, or zoom!
- * - Close up: crisp twin Mk.1/2/3 rails, recessed bed, smooth circular bends, and directional chevrons.
- * - Macro zoom-out: smoothly fuses into luminous Mk.1/2/3 PCB bus traces with adaptive width so belts stay
- *   crystal clear even at 800-1200m overview!
- * - Local edits rebuild ONLY the affected 1-2 `64m` chunks in sub-millisecond time.
+ * - Reads explicit `BeltNodeTopology.inMask` directly from the cached `belt-topology` single source of truth.
+ * - Renders all 7 native `EConveyorRotation` shapes (straight, left/right turns, T-merges, L+R side merge, 3-way merge).
+ * - Each `64m x 64m` chunk owns a tiny static `InstancedBufferGeometry` sharing ONE compiled `ShaderMaterial`.
  */
 export class BeltInstancedFloorLayer {
   readonly floor: number;
@@ -436,8 +392,7 @@ export class BeltInstancedFloorLayer {
   rebuildFromDoc(doc: BlueprintDocument, dirtyChunkKeys: Set<number> | null = null): void {
     const idx = getBuildingSpatialIndex(doc.buildings);
     const floorBlds = idx.buildingsByFloor.get(this.floor);
-    const cellMap = idx.buildingCellByFloor.get(this.floor);
-    const modulePortFeeds = collectFloorModulePortFeeds(doc, this.floor);
+    const topoIdx = getBeltTopologyIndex(doc);
     const baseY = this.floor * FLOOR_VISUAL_SPACING;
 
     if (!dirtyChunkKeys) {
@@ -462,7 +417,7 @@ export class BeltInstancedFloorLayer {
       }
 
       for (const [ck, list] of grouped) {
-        this.mountChunk(this.buildChunk(ck, list, cellMap, modulePortFeeds, baseY));
+        this.mountChunk(this.buildChunk(ck, list, topoIdx, baseY));
       }
       return;
     }
@@ -511,7 +466,7 @@ export class BeltInstancedFloorLayer {
     }
 
     for (const [ck, list] of grouped) {
-      this.mountChunk(this.buildChunk(ck, list, cellMap, modulePortFeeds, baseY));
+      this.mountChunk(this.buildChunk(ck, list, topoIdx, baseY));
     }
   }
 
@@ -524,8 +479,7 @@ export class BeltInstancedFloorLayer {
   private buildChunk(
     key: number,
     belts: PlacedBuilding[],
-    cellMap: Map<number, PlacedBuilding | PlacedBuilding[]> | undefined,
-    modulePortFeeds: ReadonlySet<string>,
+    topoIdx: BeltTopologyIndex,
     baseY: number
   ): BeltSpatialChunk {
     const data = new Float32Array(belts.length * 4);
@@ -537,12 +491,12 @@ export class BeltInstancedFloorLayer {
     for (let i = 0; i < belts.length; i++) {
       const b = belts[i];
       const def = getBuildableDef(b.type);
-      const turn = computeBeltLocalTurn(cellMap, b, modulePortFeeds);
+      const topo = topoIdx.getBeltForBuilding(b);
       const off = i * 4;
       data[off] = b.x + 0.5;
       data[off + 1] = b.y + 0.5;
       data[off + 2] = b.rotation;
-      data[off + 3] = packBeltStyle(turn, def?.tier ?? 1);
+      data[off + 3] = packBeltStyle(topo.inMask, def?.tier ?? 1);
       if (b.x < minX) minX = b.x;
       if (b.y < minZ) minZ = b.y;
       if (b.x + 1 > maxX) maxX = b.x + 1;

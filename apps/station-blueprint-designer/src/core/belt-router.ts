@@ -1,5 +1,17 @@
+import {
+  areLogisticsNeighborsConnected,
+  getCellUpstreamFeedDirs,
+  oppositeRot,
+} from './belt-topology';
 import { getBuildableDef } from './catalog';
-import { deltaToRotation, findBuildingAtCell, isCellBuildable, normalizeRotation, rotationToDelta } from './geometry';
+import {
+  deltaToRotation,
+  findBuildingAtCell,
+  getBuildingSizeCells,
+  isCellBuildable,
+  normalizeRotation,
+  rotationToDelta,
+} from './geometry';
 import type { BlueprintDocument, Rotation } from './types';
 
 export interface BeltCellSpec {
@@ -298,6 +310,64 @@ export function stepBeltEndRotation(
   return next;
 }
 
+/**
+ * Infer a natural initial L-corner axis (`flipCorner`: false = X-first, true = Y-first) when starting
+ * a belt plan from `startCell`. If upstream sources feeding `startCell` (machine/container/splitter/
+ * balancer/ug-out/belt/elevator/dock outlets) all push along one axis, start along that axis so the
+ * belt exits straight out of the port instead of scraping along the machine hull.
+ */
+export function inferInitialBeltFlipCorner(
+  doc: BlueprintDocument,
+  floor: number,
+  startCell: [number, number]
+): boolean | null {
+  const feeds = getCellUpstreamFeedDirs(doc, floor, startCell[0], startCell[1]);
+  if (feeds.length === 0) return null;
+  let hasX = false;
+  let hasY = false;
+  for (let i = 0; i < feeds.length; i++) {
+    if (feeds[i].pushDir % 2 === 0) hasX = true;
+    else hasY = true;
+  }
+  if (hasY && !hasX) return true;
+  if (hasX && !hasY) return false;
+  return null;
+}
+
+/**
+ * When a multi-tile belt run terminates directly onto an existing non-opposing belt (and the user has
+ * not explicitly overridden `endRotation` via `R`), preserve the existing main-line belt's rotation so
+ * the new branch merges cleanly as a T-merge / side-merge instead of severing the existing trunk!
+ */
+export function applyExistingBeltMergeProtection(
+  doc: BlueprintDocument,
+  floor: number,
+  specs: BeltCellSpec[],
+  hasExplicitEndRotation: boolean
+): BeltCellSpec[] {
+  if (hasExplicitEndRotation || specs.length < 2) return specs;
+  const lastIdx = specs.length - 1;
+  const last = specs[lastIdx];
+  if (last.kind === 'underground-in' || last.kind === 'underground-out') return specs;
+  const prev = specs[lastIdx - 1];
+  const dx = last.x - prev.x;
+  const dy = last.y - prev.y;
+  if (Math.abs(dx) + Math.abs(dy) !== 1) return specs;
+
+  const existing = findBuildingAtCell(doc, last.x, last.y, floor);
+  if (!existing) return specs;
+  const eDef = getBuildableDef(existing.type);
+  if (!eDef || eDef.kind !== 'belt') return specs;
+
+  const stepDir = deltaToRotation(dx, dy);
+  if (existing.rotation === oppositeRot(stepDir)) return specs;
+  if (last.rotation === existing.rotation) return specs;
+
+  const out = specs.slice();
+  out[lastIdx] = { ...last, rotation: existing.rotation };
+  return out;
+}
+
 /** Override the terminal belt cell's exit rotation (Shapez 2 `R` key during belt routing). */
 export function applyEndRotationOverride(
   specs: BeltCellSpec[],
@@ -551,7 +621,9 @@ export function buildPlannedBeltPathWithTunnels(
 }
 
 /**
- * Shapez 2 `O` key: Select entire connected conveyor/splitter/underground chain on the same floor.
+ * Shapez 2 `O` key: Select entire connected conveyor/splitter/balancer/underground chain on the same floor.
+ * Uses the unified directed logistics connectivity predicate (`areLogisticsNeighborsConnected`) so
+ * head-on collisions, disabled splitter ports, and unrelated adjacent tracks are never falsely joined.
  */
 export function selectConnectedBeltChain(doc: BlueprintDocument, startBuildingId: string): string[] {
   const start = doc.buildings.find((b) => b.id === startBuildingId);
@@ -569,27 +641,38 @@ export function selectConnectedBeltChain(doc: BlueprintDocument, startBuildingId
     const cur = queue.shift()!;
     const curDef = getBuildableDef(cur.type);
     if (!curDef) continue;
-    const [outDx, outDy] = rotationToDelta(cur.rotation);
+    const [w, d] = getBuildingSizeCells(curDef, cur.rotation);
 
-    // Check 4 orthogonal neighbors
-    for (const [dx, dy] of dirs) {
-      const nb = findBuildingAtCell(doc, cur.x + dx, cur.y + dy, cur.floor);
-      if (!nb || visited.has(nb.id)) continue;
-      const nbDef = getBuildableDef(nb.type);
-      if (!nbDef || !['belt', 'splitter', 'balancer', 'underground'].includes(nbDef.kind)) continue;
-
-      const [nbOutDx, nbOutDy] = rotationToDelta(nb.rotation);
-      // Connected if cur outputs into nb OR nb outputs into cur
-      const curPointsToNb = dx === outDx && dy === outDy;
-      const nbPointsToCur = -dx === nbOutDx && -dy === nbOutDy;
-      if (curPointsToNb || nbPointsToCur || curDef.kind === 'splitter' || nbDef.kind === 'splitter') {
-        visited.add(nb.id);
-        queue.push(nb);
+    // Check all perimeter orthogonal neighbors across the full footprint (handles 1x2 balancers!)
+    for (let ox = 0; ox < w; ox++) {
+      for (let oy = 0; oy < d; oy++) {
+        for (const [dx, dy] of dirs) {
+          const nx = cur.x + ox + dx;
+          const ny = cur.y + oy + dy;
+          if (nx >= cur.x && nx < cur.x + w && ny >= cur.y && ny < cur.y + d) continue;
+          const nb = findBuildingAtCell(doc, nx, ny, cur.floor);
+          if (!nb || visited.has(nb.id)) continue;
+          const nbDef = getBuildableDef(nb.type);
+          if (!nbDef || !['belt', 'splitter', 'balancer', 'underground'].includes(nbDef.kind)) continue;
+          if (areLogisticsNeighborsConnected(cur, curDef, nb, nbDef)) {
+            visited.add(nb.id);
+            queue.push(nb);
+          }
+        }
       }
     }
 
-    // Jump across underground belt pair
+    // Jump across underground belt pair (prefer explicit encoded partner, fallback to nearest inline)
     if (curDef.kind === 'underground') {
+      if (cur.undergroundPartnerId && !visited.has(cur.undergroundPartnerId)) {
+        const partner = doc.buildings.find((b) => b.id === cur.undergroundPartnerId);
+        if (partner && partner.floor === cur.floor) {
+          visited.add(partner.id);
+          queue.push(partner);
+          continue;
+        }
+      }
+      const [outDx, outDy] = rotationToDelta(cur.rotation);
       const maxLen = curDef.maxLength ?? 8;
       const searchDir = cur.undergroundMode === 'out' ? [-outDx, -outDy] : [outDx, outDy];
       for (let dist = 1; dist <= maxLen; dist++) {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { getMatchingUndergroundType, type BeltCellSpec } from '../core/belt-router';
+import { computePreviewBeltInMask, type PreviewOverlaySegment } from '../core/belt-topology';
 import { getBuildableDef, getItemIconUrl, getItemShortCode, getModuleDef, getRecipeDef } from '../core/catalog';
 import { getBlueprintBoundsM, validateStampBlueprintPlacement } from '../core/commands';
 import {
@@ -25,6 +26,7 @@ import {
   getModuleWorldConnectors,
   getWorldConnectorKey,
   packBuildingChunkKey,
+  packCellKey,
   rotateVec2,
   STATION_UNIT_M,
   validateBuildingPlacement,
@@ -59,6 +61,7 @@ import {
   buildMachineLineArt,
   buildShipModuleArt,
   buildStationModuleArt,
+  emitBeltLocalRailsForMask,
 } from './line-art';
 import { CadPerfMetrics, type CadPerfSnapshot } from './perf-metrics';
 import { createRoundedGridOverlay } from './rounded-grid-shader';
@@ -1718,6 +1721,18 @@ export class CadSceneController {
       }
 
       dirtyMachineChunks.add(packMachineBucketKey(b.floor, packBuildingChunkKey(cx, cy)));
+      // Any non-belt change (machine/container/splitter/balancer/ug-out placement, rotation, deletion,
+      // or disabledPorts toggle) can change adjacent belts' inMask/turn/merge shape!
+      const [bw, bd] = def ? getBuildingSizeCells(def, b.rotation) : [1, 1];
+      const bxMin = buildingChunkCoord(b.x - 1);
+      const bxMax = buildingChunkCoord(b.x + bw);
+      const byMin = buildingChunkCoord(b.y - 1);
+      const byMax = buildingChunkCoord(b.y + bd);
+      for (let gx = bxMin; gx <= bxMax; gx++) {
+        for (let gy = byMin; gy <= byMax; gy++) {
+          markBeltChunk(b.floor, gx, gy);
+        }
+      }
       if (def?.kind === 'underground') {
         const reach = def.maxLength ?? 8;
         const rxMin = buildingChunkCoord(b.x - reach);
@@ -1876,14 +1891,35 @@ export class CadSceneController {
           this.beltFloorLayers.delete(floor);
         }
       }
-    } else if (dirtyBeltChunksByFloor && dirtyBeltChunksByFloor.size > 0) {
-      for (const [floor, dirtyChunks] of dirtyBeltChunksByFloor) {
+    } else {
+      const fullRebuildBeltFloors = new Set<number>();
+      if (dirtyStationFloors && dirtyStationFloors.size > 0) {
+        // Module changes (elevators, docks, observatories, dockPort load/unload) may affect belts on those floors
+        for (const f of dirtyStationFloors) {
+          if (this.beltFloorLayers.has(f) || idx.buildingsByFloor.has(f)) {
+            fullRebuildBeltFloors.add(f);
+          }
+        }
+      }
+      for (const floor of fullRebuildBeltFloors) {
         const layer = this.getOrCreateBeltFloorLayer(floor, palette);
-        layer.rebuildFromDoc(doc, dirtyChunks);
+        layer.rebuildFromDoc(doc, null);
         if (layer.beltCount === 0) {
           this.worldGroup.remove(layer.root);
           layer.dispose();
           this.beltFloorLayers.delete(floor);
+        }
+      }
+      if (dirtyBeltChunksByFloor && dirtyBeltChunksByFloor.size > 0) {
+        for (const [floor, dirtyChunks] of dirtyBeltChunksByFloor) {
+          if (fullRebuildBeltFloors.has(floor)) continue;
+          const layer = this.getOrCreateBeltFloorLayer(floor, palette);
+          layer.rebuildFromDoc(doc, dirtyChunks);
+          if (layer.beltCount === 0) {
+            this.worldGroup.remove(layer.root);
+            layer.dispose();
+            this.beltFloorLayers.delete(floor);
+          }
         }
       }
     }
@@ -2942,6 +2978,14 @@ export class CadSceneController {
       const invalidPadTris: number[] = [];
       const pairEndpoints = new Map<number, { inSeg?: BeltCellSpec; outSeg?: BeltCellSpec; valid: boolean }>();
 
+      const overlayByCell = new Map<number, PreviewOverlaySegment>();
+      for (let i = 0; i < state.beltPreview.length; i++) {
+        const seg = state.beltPreview[i];
+        overlayByCell.set(packCellKey(seg.x, seg.y), seg);
+      }
+      const validRailPts: number[] = [];
+      const invalidRailPts: number[] = [];
+
       for (const seg of state.beltPreview) {
         const isUg = seg.kind === 'underground-in' || seg.kind === 'underground-out';
         const issue = validateBuildingPlacement(
@@ -2982,8 +3026,44 @@ export class CadSceneController {
             );
           }
         } else {
-          this.addFlatRectGhost(seg.x + 0.14, seg.y + 0.14, seg.x + 0.86, seg.y + 0.86, baseY, col, 0.6);
-          addDirectionalChevron(lines, 0.28, col, 0.94, seg.x + 0.5, baseY + 0.01, seg.y + 0.5, seg.rotation);
+          // WYSIWYG preview using exact unified `BeltInMask` 7-shape rail contours!
+          const inMask = computePreviewBeltInMask(
+            state.doc,
+            state.focusFloor,
+            seg.x,
+            seg.y,
+            seg.rotation,
+            overlayByCell
+          );
+          const cx = seg.x + 0.5;
+          const cz = seg.y + 0.5;
+          const rot = seg.rotation;
+          const toWX = (lx: number, lz: number) =>
+            cx + (rot === 0 ? lx : rot === 1 ? -lz : rot === 2 ? -lx : lz);
+          const toWZ = (lx: number, lz: number) =>
+            cz + (rot === 0 ? lz : rot === 1 ? lx : rot === 2 ? -lz : -lx);
+          const targetRails = issue ? invalidRailPts : validRailPts;
+          emitBeltLocalRailsForMask(
+            inMask,
+            (x1, z1, x2, z2) => {
+              targetRails.push(toWX(x1, z1), baseY, toWZ(x1, z1), toWX(x2, z2), baseY, toWZ(x2, z2));
+            },
+            (acx, acz, rad, a0, a1, steps) => {
+              for (let si = 0; si < steps; si++) {
+                const t0 = a0 + ((a1 - a0) * si) / steps;
+                const t1 = a0 + ((a1 - a0) * (si + 1)) / steps;
+                targetRails.push(
+                  toWX(acx + Math.cos(t0) * rad, acz + Math.sin(t0) * rad),
+                  baseY,
+                  toWZ(acx + Math.cos(t0) * rad, acz + Math.sin(t0) * rad),
+                  toWX(acx + Math.cos(t1) * rad, acz + Math.sin(t1) * rad),
+                  baseY,
+                  toWZ(acx + Math.cos(t1) * rad, acz + Math.sin(t1) * rad)
+                );
+              }
+            }
+          );
+          addDirectionalChevron(lines, 0.26, col, 0.94, cx, baseY + 0.01, cz, seg.rotation);
         }
 
         if (seg.isWaypoint) {
@@ -3001,6 +3081,13 @@ export class CadSceneController {
             { color: palette.selectOutline, opacity: 0.98, widthPx: 1.8 }
           );
         }
+      }
+
+      if (validRailPts.length >= 6) {
+        lines.add(validRailPts, { color: palette.validGhost, opacity: 0.9, widthPx: 1.5 });
+      }
+      if (invalidRailPts.length >= 6) {
+        lines.add(invalidRailPts, { color: palette.invalidGhost, opacity: 0.92, widthPx: 1.6 });
       }
 
       // Draw crisp dashed underground tunnel bridges between each matched IN/OUT pair

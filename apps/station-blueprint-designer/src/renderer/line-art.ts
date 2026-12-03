@@ -1,19 +1,23 @@
 import * as THREE from 'three';
+import {
+  BELT_IN_BACK,
+  BELT_IN_LEFT,
+  BELT_IN_RIGHT,
+  getBeltNodeTopology,
+  type BeltInMask,
+} from './../core/belt-topology';
 import { getBuildableDef } from './../core/catalog';
 import {
-  findBuildingAtCell,
   getBuildingCenterM,
   getBuildingSizeCells,
   getBuildingWorldPorts,
   getModuleCenterM,
   getModuleFloorShift,
   isPortToggleable,
-  rotationToDelta,
   STATION_UNIT_M,
 } from './../core/geometry';
 import type { BlueprintDocument, BuildableDef, PlacedBuilding, PlacedModule, StationModuleDef } from './../core/types';
 import { createCrispLineSegments, type CrispLineLodTier } from './crisp-lines';
-import { collectFloorModulePortFeeds, doesBuildingFeedCell } from './belt-instanced-layer';
 import { CAD_THEMES, type CadThemePalette } from './theme';
 
 /**
@@ -599,36 +603,88 @@ export function buildLogisticsCellMap(doc: BlueprintDocument): Map<string, Place
   return map;
 }
 
-/** Check whether a neighbor cell (building or module elevator/dock port) outputs flow into `(targetX, targetY)` */
-function doesNeighborFeedCell(
-  doc: BlueprintDocument,
-  nbX: number,
-  nbY: number,
-  floor: number,
-  dxFromTarget: number,
-  dyFromTarget: number,
-  cellMap?: Map<string, PlacedBuilding>,
-  modulePortFeeds?: ReadonlySet<string>
-): boolean {
-  const targetX = nbX - dxFromTarget;
-  const targetY = nbY - dyFromTarget;
-  const pushDx = -dxFromTarget;
-  const pushDy = -dyFromTarget;
-  const pushDir = pushDx === 1 ? 0 : pushDy === 1 ? 1 : pushDx === -1 ? 2 : 3;
-  const feeds = modulePortFeeds ?? collectFloorModulePortFeeds(doc, floor);
-  if (feeds.has(`${targetX},${targetY}:${pushDir}`)) {
-    return true;
+const BELT_HALF_W = 0.27;
+const BELT_R_IN = 0.5 - BELT_HALF_W; // 0.23
+const BELT_R_OUT = 0.5 + BELT_HALF_W; // 0.77
+const BELT_STRAIGHT_MEET_ANG = Math.asin(BELT_R_IN / BELT_R_OUT);
+const BELT_STRAIGHT_MEET_X = 0.5 - Math.sqrt(BELT_R_OUT * BELT_R_OUT - BELT_R_IN * BELT_R_IN);
+const BELT_SIDES_MEET_ANG = Math.asin(0.5 / BELT_R_OUT);
+
+/**
+ * Emit exact outer-rail silhouette segments for ANY of the 7 native `EConveyorRotation` shapes
+ * encoded by `inMask` (`BACK=1 | LEFT=2 | RIGHT=4`) in belt-local XZ coordinates (exit = +X).
+ * Matches `BELT_FRAG_GLSL` analytic SDF boolean union `abs(coreDist) == 0` with zero internal divider lines!
+ */
+export function emitBeltLocalRailsForMask(
+  inMask: BeltInMask,
+  pushSegLocal: (x1: number, z1: number, x2: number, z2: number) => void,
+  pushArcLocal: (cx: number, cz: number, radius: number, startRad: number, endRad: number, steps: number) => void
+): void {
+  const hasBack = (inMask & BELT_IN_BACK) !== 0;
+  const hasLeft = (inMask & BELT_IN_LEFT) !== 0;
+  const hasRight = (inMask & BELT_IN_RIGHT) !== 0;
+  const useStraight = hasBack || (!hasLeft && !hasRight);
+
+  if (!hasLeft && !hasRight) {
+    // STRAIGHT (0-in or back-only)
+    pushSegLocal(-0.5, -BELT_HALF_W, 0.5, -BELT_HALF_W);
+    pushSegLocal(-0.5, BELT_HALF_W, 0.5, BELT_HALF_W);
+    return;
   }
-  const nb = cellMap ? cellMap.get(`${floor}:${nbX},${nbY}`) : findBuildingAtCell(doc, nbX, nbY, floor);
-  if (!nb) return false;
-  return doesBuildingFeedCell(nb, targetX, targetY, pushDir);
+
+  if (!useStraight && hasLeft && !hasRight) {
+    // TURN_LEFT (-Z -> +X)
+    pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI * 0.5, 12);
+    pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
+    return;
+  }
+
+  if (!useStraight && hasRight && !hasLeft) {
+    // TURN_RIGHT (+Z -> +X)
+    pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI * 1.5, 12);
+    pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
+    return;
+  }
+
+  if (useStraight && hasLeft && !hasRight) {
+    // MERGE_LEFT (Back + Left -> +X)
+    pushSegLocal(-0.5, BELT_HALF_W, 0.5, BELT_HALF_W);
+    pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
+    pushSegLocal(-0.5, -BELT_HALF_W, BELT_STRAIGHT_MEET_X, -BELT_HALF_W);
+    pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI - BELT_STRAIGHT_MEET_ANG, 6);
+    return;
+  }
+
+  if (useStraight && hasRight && !hasLeft) {
+    // MERGE_RIGHT (Back + Right -> +X)
+    pushSegLocal(-0.5, -BELT_HALF_W, 0.5, -BELT_HALF_W);
+    pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
+    pushSegLocal(-0.5, BELT_HALF_W, BELT_STRAIGHT_MEET_X, BELT_HALF_W);
+    pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI + BELT_STRAIGHT_MEET_ANG, 6);
+    return;
+  }
+
+  if (!useStraight && hasLeft && hasRight) {
+    // MERGE_SIDES (Left + Right -> +X, closed arched back spine)
+    pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
+    pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
+    pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI - BELT_SIDES_MEET_ANG, 8);
+    pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI + BELT_SIDES_MEET_ANG, 8);
+    return;
+  }
+
+  // MERGE_ALL (Back + Left + Right -> +X)
+  pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
+  pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
+  pushSegLocal(-0.5, -BELT_HALF_W, BELT_STRAIGHT_MEET_X, -BELT_HALF_W);
+  pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI - BELT_STRAIGHT_MEET_ANG, 6);
+  pushSegLocal(-0.5, BELT_HALF_W, BELT_STRAIGHT_MEET_X, BELT_HALF_W);
+  pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI + BELT_STRAIGHT_MEET_ANG, 6);
 }
 
 /**
- * Minimalist continuous conveyor belt line-art:
- * - Straight-behind flow always takes priority over side merges (never breaks straight lines at T-junctions!).
- * - True C1-tangent circular quarter-arcs on L-turns (zero missing short segments, silky corner curves!).
- * - Solid pre-baked ink at opacity = 1.0 on focus floor (zero dotty tile joints!).
+ * Minimalist continuous conveyor belt line-art backed by the single-source `BeltNodeTopology.inMask`:
+ * renders all 7 native `EConveyorRotation` shapes identically to the GPU instanced SDF shader.
  */
 export function buildBeltLineArt(
   doc: BlueprintDocument,
@@ -638,57 +694,19 @@ export function buildBeltLineArt(
   opacity: number,
   isSelected: boolean,
   palette: CadThemePalette = CAD_THEMES['platinum-gold'],
-  cellMap?: Map<string, PlacedBuilding>
+  _cellMap?: Map<string, PlacedBuilding>
 ): THREE.Group {
   const group = new THREE.Group();
   const cx = b.x + 0.5;
   const cz = b.y + 0.5;
   const y = baseY + 0.04;
 
-  const [outDx, outDy] = rotationToDelta(b.rotation);
+  const { inMask } = getBeltNodeTopology(doc, b);
+  const hasBack = (inMask & BELT_IN_BACK) !== 0;
+  const hasLeft = (inMask & BELT_IN_LEFT) !== 0;
+  const hasRight = (inMask & BELT_IN_RIGHT) !== 0;
+  const useStraight = hasBack || (!hasLeft && !hasRight);
 
-  // 1. Check straight-behind FIRST so straight runs are never hijacked by side merges!
-  let inDir: [number, number] | null = null;
-  if (doesNeighborFeedCell(doc, b.x - outDx, b.y - outDy, b.floor, -outDx, -outDy, cellMap)) {
-    inDir = [outDx, outDy];
-  } else {
-    // 2. Otherwise inspect the two perpendicular sides for a clean L-turn
-    const perpDirs: Array<[number, number]> = [
-      [-outDy, outDx],
-      [outDy, -outDx],
-    ];
-    for (const [dx, dy] of perpDirs) {
-      if (doesNeighborFeedCell(doc, b.x + dx, b.y + dy, b.floor, dx, dy, cellMap)) {
-        inDir = [-dx, -dy];
-        break;
-      }
-    }
-  }
-
-  let localTurn: 'straight' | 'left' | 'right' = 'straight';
-  if (inDir) {
-    const cross = inDir[0] * outDy - inDir[1] * outDx;
-    if (cross > 0) localTurn = 'right';
-    else if (cross < 0) localTurn = 'left';
-  }
-
-  const r = 0.27;
-  let bedGeo: THREE.BufferGeometry;
-  if (localTurn === 'straight') {
-    bedGeo = new THREE.PlaneGeometry(0.98, r * 2);
-    bedGeo.rotateX(-Math.PI / 2);
-  } else if (localTurn === 'right') {
-    // RingGeometry in XY plane rotated by -PI/2 around X maps (cos(t), -sin(t)) to (X, Z)
-    // Pivot at (+0.5, +0.5); we need angles from X=-0.27,Z=+0.5 (t=PI) to X=+0.5,Z=-0.27 (t=PI/2) -> thetaStart = PI/2, length = PI/2
-    bedGeo = new THREE.RingGeometry(0.5 - r, 0.5 + r, 14, 1, Math.PI * 0.5, Math.PI * 0.5);
-    bedGeo.rotateX(-Math.PI / 2);
-    bedGeo.translate(0.5, 0, 0.5);
-  } else {
-    // Pivot at (+0.5, -0.5); we need (cos(t), -sin(t)) from (-1, 0) [t=PI] to (0, +1) [t=3*PI/2]
-    bedGeo = new THREE.RingGeometry(0.5 - r, 0.5 + r, 14, 1, Math.PI, Math.PI * 0.5);
-    bedGeo.rotateX(-Math.PI / 2);
-    bedGeo.translate(0.5, 0, -0.5);
-  }
   const bedMat = new THREE.MeshBasicMaterial({
     color: isSelected ? palette.baseFillSelected : palette.beltTrackFill,
     transparent: opacity < 0.99,
@@ -698,25 +716,38 @@ export function buildBeltLineArt(
     polygonOffsetUnits: 4,
     depthWrite: false,
   });
-  const bed = new THREE.Mesh(bedGeo, bedMat);
-  bed.position.set(cx, y - 0.01, cz);
-  bed.rotation.y = -b.rotation * (Math.PI / 2);
-  group.add(bed);
+
+  const addBedMesh = (geo: THREE.BufferGeometry) => {
+    const bed = new THREE.Mesh(geo, bedMat);
+    bed.position.set(cx, y - 0.01, cz);
+    bed.rotation.y = -b.rotation * (Math.PI / 2);
+    group.add(bed);
+  };
+
+  if (useStraight) {
+    const geo = new THREE.PlaneGeometry(0.98, BELT_HALF_W * 2);
+    geo.rotateX(-Math.PI / 2);
+    addBedMesh(geo);
+  }
+  if (hasRight) {
+    const geo = new THREE.RingGeometry(BELT_R_IN, BELT_R_OUT, 14, 1, Math.PI * 0.5, Math.PI * 0.5);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0.5, 0, 0.5);
+    addBedMesh(geo);
+  }
+  if (hasLeft) {
+    const geo = new THREE.RingGeometry(BELT_R_IN, BELT_R_OUT, 14, 1, Math.PI, Math.PI * 0.5);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0.5, 0, -0.5);
+    addBedMesh(geo);
+  }
 
   const railPts: number[] = [];
-
-  if (localTurn === 'straight') {
-    pushSeg(railPts, -0.5, -r, 0.5, -r, 0);
-    pushSeg(railPts, -0.5, r, 0.5, r, 0);
-  } else if (localTurn === 'right') {
-    // Clockwise smooth quarter-circle arc: entering +Z (South) -> exiting +X (East); pivot at (+0.5, +0.5)
-    pushArc(railPts, 0.5, 0.5, 0.5 + r, Math.PI, Math.PI * 1.5, 14, 0);
-    pushArc(railPts, 0.5, 0.5, 0.5 - r, Math.PI, Math.PI * 1.5, 10, 0);
-  } else {
-    // Counter-clockwise smooth quarter-circle arc: entering -Z (North) -> exiting +X (East); pivot at (+0.5, -0.5)
-    pushArc(railPts, 0.5, -0.5, 0.5 + r, Math.PI, Math.PI * 0.5, 14, 0);
-    pushArc(railPts, 0.5, -0.5, 0.5 - r, Math.PI, Math.PI * 0.5, 10, 0);
-  }
+  emitBeltLocalRailsForMask(
+    inMask,
+    (x1, z1, x2, z2) => pushSeg(railPts, x1, z1, x2, z2, 0),
+    (acx, acz, rad, a0, a1, steps) => pushArc(railPts, acx, acz, rad, a0, a1, steps, 0)
+  );
 
   const railColor = isSelected
     ? palette.lineSelected
@@ -731,16 +762,17 @@ export function buildBeltLineArt(
   railLines.rotation.y = -b.rotation * (Math.PI / 2);
   group.add(railLines);
 
+  const chevShift = useStraight ? 0 : 0.06;
   const chevPts: number[] = [];
   if (def.tier === 1) {
-    pushChevron(chevPts, 0, 0, 0.22, 0);
+    pushChevron(chevPts, chevShift, 0, 0.22, 0);
   } else if (def.tier === 2) {
-    pushChevron(chevPts, -0.09, 0, 0.2, 0);
-    pushChevron(chevPts, 0.11, 0, 0.2, 0);
+    pushChevron(chevPts, chevShift - 0.09, 0, 0.2, 0);
+    pushChevron(chevPts, chevShift + 0.11, 0, 0.2, 0);
   } else {
-    pushChevron(chevPts, -0.16, 0, 0.18, 0);
-    pushChevron(chevPts, 0.0, 0, 0.18, 0);
-    pushChevron(chevPts, 0.16, 0, 0.18, 0);
+    pushChevron(chevPts, chevShift - 0.16, 0, 0.18, 0);
+    pushChevron(chevPts, chevShift, 0, 0.18, 0);
+    pushChevron(chevPts, chevShift + 0.16, 0, 0.18, 0);
   }
   const chevLines = buildLineSegments(
     chevPts,
@@ -758,8 +790,8 @@ export function buildBeltLineArt(
 
 /**
  * Zero-allocation direct belt geometry emitter for batched FloorRenderBucket ingestion.
- * Produces pixel-identical straight/quarter-arc beds, rails, and Mk1-3 chevrons directly into
- * flat float arrays without creating any temporary THREE.Group/Geometry/Material objects.
+ * Consumes `getBeltNodeTopology(doc, b).inMask` to emit all 7 native `EConveyorRotation` shapes
+ * pixel-identically to `BeltInstancedFloorLayer`.
  */
 export function emitBeltDirectToBuffers(
   doc: BlueprintDocument,
@@ -775,31 +807,11 @@ export function emitBeltDirectToBuffers(
   const yRail = 0.05;
   const yChev = 0.055;
 
-  const [outDx, outDy] = rotationToDelta(b.rotation);
-
-  let inDir: [number, number] | null = null;
-  if (doesNeighborFeedCell(doc, b.x - outDx, b.y - outDy, b.floor, -outDx, -outDy)) {
-    inDir = [outDx, outDy];
-  } else {
-    const px1 = -outDy;
-    const py1 = outDx;
-    if (doesNeighborFeedCell(doc, b.x + px1, b.y + py1, b.floor, px1, py1)) {
-      inDir = [-px1, -py1];
-    } else {
-      const px2 = outDy;
-      const py2 = -outDx;
-      if (doesNeighborFeedCell(doc, b.x + px2, b.y + py2, b.floor, px2, py2)) {
-        inDir = [-px2, -py2];
-      }
-    }
-  }
-
-  let localTurn: 0 | 1 | 2 = 0; // 0=straight, 1=right, 2=left
-  if (inDir) {
-    const cross = inDir[0] * outDy - inDir[1] * outDx;
-    if (cross > 0) localTurn = 1;
-    else if (cross < 0) localTurn = 2;
-  }
+  const { inMask } = getBeltNodeTopology(doc, b);
+  const hasBack = (inMask & BELT_IN_BACK) !== 0;
+  const hasLeft = (inMask & BELT_IN_LEFT) !== 0;
+  const hasRight = (inMask & BELT_IN_RIGHT) !== 0;
+  const useStraight = hasBack || (!hasLeft && !hasRight);
 
   // Rotation around Y by -rot * PI/2 maps local (lx, lz) -> world:
   // rot 0: (+lx, +lz), rot 1: (-lz, +lx), rot 2: (-lx, -lz), rot 3: (+lz, -lx)
@@ -821,26 +833,17 @@ export function emitBeltDirectToBuffers(
     out.push(toWX(x1, z1), y, toWZ(x1, z1), toWX(x2, z2), y, toWZ(x2, z2));
   };
 
-  const r = 0.27;
-  if (localTurn === 0) {
-    // Straight bed quad (two CCW triangles looking from +Y)
-    pushTri(-0.49, -r, -0.49, r, 0.49, r);
-    pushTri(-0.49, -r, 0.49, r, 0.49, -r);
-    // Straight rails
-    pushWorldSeg(railPtsOut, -0.5, -r, 0.5, -r, yRail);
-    pushWorldSeg(railPtsOut, -0.5, r, 0.5, r, yRail);
-  } else {
-    // Quarter-circle arc bed + inner/outer rails
-    const isRight = localTurn === 1;
+  if (useStraight) {
+    pushTri(-0.49, -BELT_HALF_W, -0.49, BELT_HALF_W, 0.49, BELT_HALF_W);
+    pushTri(-0.49, -BELT_HALF_W, 0.49, BELT_HALF_W, 0.49, -BELT_HALF_W);
+  }
+  const emitArcBed = (isRight: boolean) => {
     const pivX = 0.5;
     const pivZ = isRight ? 0.5 : -0.5;
-    const rIn = 0.5 - r;
-    const rOut = 0.5 + r;
     const steps = 10;
     const aStart = Math.PI;
     const aEnd = isRight ? Math.PI * 1.5 : Math.PI * 0.5;
     const stepA = (aEnd - aStart) / steps;
-
     for (let i = 0; i < steps; i++) {
       const a0 = aStart + i * stepA;
       const a1 = a0 + stepA;
@@ -848,15 +851,14 @@ export function emitBeltDirectToBuffers(
       const s0 = Math.sin(a0);
       const c1 = Math.cos(a1);
       const s1 = Math.sin(a1);
-      const ix0 = pivX + c0 * rIn;
-      const iz0 = pivZ + s0 * rIn;
-      const ox0 = pivX + c0 * rOut;
-      const oz0 = pivZ + s0 * rOut;
-      const ix1 = pivX + c1 * rIn;
-      const iz1 = pivZ + s1 * rIn;
-      const ox1 = pivX + c1 * rOut;
-      const oz1 = pivZ + s1 * rOut;
-
+      const ix0 = pivX + c0 * BELT_R_IN;
+      const iz0 = pivZ + s0 * BELT_R_IN;
+      const ox0 = pivX + c0 * BELT_R_OUT;
+      const oz0 = pivZ + s0 * BELT_R_OUT;
+      const ix1 = pivX + c1 * BELT_R_IN;
+      const iz1 = pivZ + s1 * BELT_R_IN;
+      const ox1 = pivX + c1 * BELT_R_OUT;
+      const oz1 = pivZ + s1 * BELT_R_OUT;
       if (isRight) {
         pushTri(ix0, iz0, ox0, oz0, ox1, oz1);
         pushTri(ix0, iz0, ox1, oz1, ix1, iz1);
@@ -864,12 +866,32 @@ export function emitBeltDirectToBuffers(
         pushTri(ix0, iz0, ox1, oz1, ox0, oz0);
         pushTri(ix0, iz0, ix1, iz1, ox1, oz1);
       }
-      pushWorldSeg(railPtsOut, ox0, oz0, ox1, oz1, yRail);
-      pushWorldSeg(railPtsOut, ix0, iz0, ix1, iz1, yRail);
     }
-  }
+  };
+  if (hasLeft) emitArcBed(false);
+  if (hasRight) emitArcBed(true);
+
+  emitBeltLocalRailsForMask(
+    inMask,
+    (x1, z1, x2, z2) => pushWorldSeg(railPtsOut, x1, z1, x2, z2, yRail),
+    (acx, acz, rad, a0, a1, steps) => {
+      for (let i = 0; i < steps; i++) {
+        const t0 = a0 + ((a1 - a0) * i) / steps;
+        const t1 = a0 + ((a1 - a0) * (i + 1)) / steps;
+        pushWorldSeg(
+          railPtsOut,
+          acx + Math.cos(t0) * rad,
+          acz + Math.sin(t0) * rad,
+          acx + Math.cos(t1) * rad,
+          acz + Math.sin(t1) * rad,
+          yRail
+        );
+      }
+    }
+  );
 
   // Tier 1 / 2 / 3 chevrons
+  const chevShift = useStraight ? 0 : 0.06;
   const emitChev = (ox: number, size: number) => {
     const xL = ox - size * 0.45;
     const xR = ox + size * 0.48;
@@ -878,14 +900,14 @@ export function emitBeltDirectToBuffers(
     pushWorldSeg(chevPtsOut, xR, 0, xL, zH, yChev);
   };
   if (def.tier === 1) {
-    emitChev(0, 0.22);
+    emitChev(chevShift, 0.22);
   } else if (def.tier === 2) {
-    emitChev(-0.09, 0.2);
-    emitChev(0.11, 0.2);
+    emitChev(chevShift - 0.09, 0.2);
+    emitChev(chevShift + 0.11, 0.2);
   } else {
-    emitChev(-0.16, 0.18);
-    emitChev(0.0, 0.18);
-    emitChev(0.16, 0.18);
+    emitChev(chevShift - 0.16, 0.18);
+    emitChev(chevShift, 0.18);
+    emitChev(chevShift + 0.16, 0.18);
   }
 }
 

@@ -1,10 +1,12 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  applyExistingBeltMergeProtection,
   buildBeltStrokeSpecs,
   buildMultiWaypointBeltPath,
   extendBeltStrokeWithTunnels,
   getMatchingBeltType,
   getMatchingUndergroundType,
+  inferInitialBeltFlipCorner,
   selectConnectedBeltChain,
   stepBeltEndRotation,
   toggleBeltStrokeTunnel,
@@ -12,6 +14,7 @@ import {
   type BeltStrokeTunnel,
   type BeltWaypoint,
 } from './core/belt-router';
+import { formatBeltTopologySummary, getBeltNodeTopology } from './core/belt-topology';
 import { canModuleRotate, getBuildableDef, getItemName, getModuleDef, getRecipeDef, getRecipeName, isModuleRotationSymmetric } from './core/catalog';
 import { createStarterBlueprint, deserializeBlueprint, serializeBlueprint } from './core/codec';
 import { DEFAULT_LIBRARY_PRESETS } from './core/presets';
@@ -403,6 +406,9 @@ export const App: React.FC = () => {
           if (bw > 1 || bd > 1) {
             specs.push(`${bw}×${bd}`);
           }
+          if (def.kind === 'belt') {
+            specs.push(formatBeltTopologySummary(getBeltNodeTopology(curDoc, hit), curLang));
+          }
           if (def.kind === 'belt' || def.kind === 'underground' || def.kind === 'splitter' || def.kind === 'balancer') {
             const spd = def.tier === 3 ? 3 : def.tier === 2 ? 2 : 1;
             specs.push(`Mk.${def.tier} · ${spd}/s`);
@@ -677,27 +683,33 @@ export const App: React.FC = () => {
       const tool = stateRef.current.activeTool;
       const fallback = tool.kind === 'place-building' ? tool.rotation : 0;
       const endCell = targetCell ?? session.lastCursorCell;
-      if (session.mode === 'plan') {
-        return buildMultiWaypointBeltPath(
-          stateRef.current.doc,
-          session.floor,
-          session.waypoints,
-          endCell,
-          {
-            currentFlipCorner: session.flipCorner,
-            reverse: session.reverse,
-            fallbackRotation: fallback,
-            tunnelObstacles: session.planTunnel,
-            endRotation: session.endRotation,
-          }
-        );
-      }
-      return buildBeltStrokeSpecs(
-        session.strokeCells,
-        session.strokeTunnels,
-        fallback,
-        session.reverse,
-        session.endRotation
+      const rawSpecs =
+        session.mode === 'plan'
+          ? buildMultiWaypointBeltPath(
+              stateRef.current.doc,
+              session.floor,
+              session.waypoints,
+              endCell,
+              {
+                currentFlipCorner: session.flipCorner,
+                reverse: session.reverse,
+                fallbackRotation: fallback,
+                tunnelObstacles: session.planTunnel,
+                endRotation: session.endRotation,
+              }
+            )
+          : buildBeltStrokeSpecs(
+              session.strokeCells,
+              session.strokeTunnels,
+              fallback,
+              session.reverse,
+              session.endRotation
+            );
+      return applyExistingBeltMergeProtection(
+        stateRef.current.doc,
+        session.floor,
+        rawSpecs,
+        session.endRotation !== null
       );
     },
     []
@@ -2115,11 +2127,12 @@ export const App: React.FC = () => {
         }
         // First click: start click-to-click routing (default = L-plan with waypoints; Shift+click = freehand stroke)
         const mode: 'plan' | 'stroke' = e.shiftKey ? 'stroke' : 'plan';
+        const initialFlip = mode === 'plan' ? (inferInitialBeltFlipCorner(curDoc, fl, cell) ?? false) : false;
         beltSessionRef.current = {
           mode,
           floor: fl,
-          waypoints: [{ cell, flipCorner: false }],
-          flipCorner: false,
+          waypoints: [{ cell, flipCorner: initialFlip }],
+          flipCorner: initialFlip,
           planTunnel: false,
           strokeCells: [cell],
           strokeTunnels: [],
@@ -2237,6 +2250,7 @@ export const App: React.FC = () => {
         const cell: [number, number] = [Math.floor(world.x), Math.floor(world.y)];
         if (cell[0] !== session.lastCursorCell[0] || cell[1] !== session.lastCursorCell[1]) {
           session.lastCursorCell = cell;
+          session.endRotation = null;
           if (session.mode === 'stroke') {
             const ext = extendBeltStrokeWithTunnels(session.strokeCells, session.strokeTunnels, cell);
             if (ext.cells !== session.strokeCells || ext.tunnels !== session.strokeTunnels) {

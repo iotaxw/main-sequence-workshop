@@ -11,6 +11,7 @@
  */
 
 import { getBuildableDef, getItemName, getModuleDef, getRecipeDef } from './catalog';
+import { inferElevatorPortLocalOutDir } from './belt-topology';
 import {
   computeUndergroundLinks,
   findModuleAtWorldPoint,
@@ -244,15 +245,6 @@ function round3(n: number): number {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
-}
-
-function inferLocalOutDir(modType: string, lx: number, ly: number): Rotation {
-  if (modType === 'BPO_ElevatorBlock_03') {
-    if (Math.abs(ly) > Math.abs(lx)) return lx > 0 ? 2 : 0;
-    return ly > 0 ? 3 : 1;
-  }
-  if (Math.abs(lx) >= Math.abs(ly)) return lx < 0 ? 2 : 0;
-  return ly < 0 ? 3 : 1;
 }
 
 function ioKindLabel(kind: WorkbenchIoKind, direction: 'in' | 'out', lang: Lang): string {
@@ -517,7 +509,7 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
             const ep = fl.elevatorPorts[portIndex];
             const localCenterX = Number.isInteger(ep.x) ? ep.x + 0.5 : ep.x;
             const localCenterY = Number.isInteger(ep.y) ? ep.y + 0.5 : ep.y;
-            const localOutDir = inferLocalOutDir(mod.type, localCenterX, localCenterY);
+            const localOutDir = inferElevatorPortLocalOutDir(mod.type, localCenterX, localCenterY);
             const outDir = normalizeRotation(localOutDir + mod.rotation);
             const [rx, ry] = rotateVec2(localCenterX, localCenterY, mod.rotation);
             const portX = Math.floor(cx + rx);
@@ -891,7 +883,7 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
       const adjElevHits = fcGet(elevatorAdjPorts, b.floor, b.x, b.y);
       const matchedElevIn = adjElevHits ? adjElevHits.filter((ep) => b.rotation !== oppositeRot(ep.outDir)) : null;
       const adjDockHits = fcGet(dockAdjPorts, b.floor, b.x, b.y);
-      const matchedDockIn = adjDockHits ? adjDockHits.find((dp) => b.rotation !== oppositeRot(dp.outDir)) : undefined;
+      const matchedDockIn = adjDockHits ? adjDockHits.find((dp) => dp.mode !== 'load' && b.rotation !== oppositeRot(dp.outDir)) : undefined;
       if (matchedElevIn && matchedElevIn.length > 0) {
         entrySourceKind.set(b.id, 'elevator');
         for (const ep of matchedElevIn) {

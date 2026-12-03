@@ -1,4 +1,5 @@
 import { getBuildableDef, getItemNameZh, getModuleDef, getRecipeDef } from './catalog';
+import { inferElevatorPortLocalOutDir } from './belt-topology';
 import {
   computeUndergroundLinks,
   findModuleAtWorldPoint,
@@ -258,19 +259,6 @@ function collectElevatorPortStacks(doc: BlueprintDocument): {
     else byXY.set(key, [{ mod, def, modOrder }]);
   }
 
-  const inferLocalOutDir = (modType: string, lx: number, ly: number): Rotation => {
-    if (modType === 'BPO_ElevatorBlock_03') {
-      // 1x1 elevator ports sit on doorway side walls:
-      // |ly| > |lx| -> N/S doorway side wall (x = ±3.5 faces inward toward x=0 -> W if lx>0, E if lx<0)
-      // |lx| > |ly| -> E/W doorway side wall (y = ±3.5 faces inward toward y=0 -> N if ly>0, S if ly<0)
-      if (Math.abs(ly) > Math.abs(lx)) return lx > 0 ? 2 : 0;
-      return ly > 0 ? 3 : 1;
-    }
-    // 2x2 elevator ports sit on central shaft perimeter (±8.5) facing outward into the surrounding floor ring
-    if (Math.abs(lx) >= Math.abs(ly)) return lx < 0 ? 2 : 0;
-    return ly < 0 ? 3 : 1;
-  };
-
   for (const [xyKey, list] of byXY.entries()) {
     list.sort((a, b) => a.mod.floor - b.mod.floor);
     let stackSeq = 0;
@@ -325,7 +313,7 @@ function collectElevatorPortStacks(doc: BlueprintDocument): {
           // Convert integer cell-corner coords (1x1 catalog) to cell centers before rotating
           const localCenterX = Number.isInteger(ep.x) ? ep.x + 0.5 : ep.x;
           const localCenterY = Number.isInteger(ep.y) ? ep.y + 0.5 : ep.y;
-          const localOutDir = inferLocalOutDir(mod.type, localCenterX, localCenterY);
+          const localOutDir = inferElevatorPortLocalOutDir(mod.type, localCenterX, localCenterY);
           const outDir = normalizeRotation(localOutDir + mod.rotation);
           const [rx, ry] = rotateVec2(localCenterX, localCenterY, mod.rotation);
           const portX = Math.floor(cx + rx);
@@ -704,7 +692,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
       const adjElevHits = elevatorAdjPorts.get(cellKey(b.floor, b.x, b.y));
       const matchedElevIn = adjElevHits?.filter((ep) => b.rotation !== oppositeRot(ep.outDir)) ?? [];
       const adjDockHits = dockAdjPorts.get(cellKey(b.floor, b.x, b.y));
-      const matchedDockIn = adjDockHits?.find((dp) => b.rotation !== oppositeRot(dp.outDir));
+      const matchedDockIn = adjDockHits?.find((dp) => dp.mode !== 'load' && b.rotation !== oppositeRot(dp.outDir));
       if (matchedElevIn.length > 0) {
         entrySourceKind.set(b.id, 'elevator');
         for (const ep of matchedElevIn) {
