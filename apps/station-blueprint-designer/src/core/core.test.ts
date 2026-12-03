@@ -3050,9 +3050,10 @@ describe('Shapez 2 F / Shift+F Mirror Symmetry (geometry + commands + camera)', 
     doc = placeBuildingCmd(doc, { type: 'DAT_ConveyorBelt2', x: 64, y: 11, floor: 0, rotation: 0 }).doc;
     layer.rebuildFromDoc(doc, new Set([packBeltChunkKey(1, 0)]));
     expect(layer.beltCount).toBe(4);
-    expect(packBeltStyle(-1, 1)).toBe(1);
-    expect(packBeltStyle(0, 3)).toBe(7);
-    expect(packBeltStyle(1, 2)).toBe(10);
+    expect(packBeltStyle(0, 1)).toBe(1);
+    expect(packBeltStyle(2, 3)).toBe(11);
+    expect(packBeltStyle(6, 2)).toBe(26);
+    expect(packBeltStyle(7, 3)).toBe(31);
     layer.dispose();
 
     // Spatial-chunk boxSelectEntities must catch the 3x3 refinery anchored at x=63 when selecting strictly inside x=[64.5, 65.5]
