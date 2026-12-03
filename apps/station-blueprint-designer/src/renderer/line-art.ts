@@ -13,6 +13,7 @@ import {
 } from './../core/geometry';
 import type { BlueprintDocument, BuildableDef, PlacedBuilding, PlacedModule, StationModuleDef } from './../core/types';
 import { createCrispLineSegments, type CrispLineLodTier } from './crisp-lines';
+import { collectFloorModulePortFeeds, doesBuildingFeedCell } from './belt-instanced-layer';
 import { CAD_THEMES, type CadThemePalette } from './theme';
 
 /**
@@ -575,12 +576,19 @@ function buildPortFilterPip(
   return segs;
 }
 
-/** Precompute O(1) spatial lookup of all logistics cells for fast O(N) belt-turn rendering */
+/** Precompute O(1) spatial lookup of all port-bearing buildings for fast O(N) belt-turn rendering */
 export function buildLogisticsCellMap(doc: BlueprintDocument): Map<string, PlacedBuilding> {
   const map = new Map<string, PlacedBuilding>();
   for (const b of doc.buildings) {
     const def = getBuildableDef(b.type);
-    if (!def || !['belt', 'splitter', 'balancer', 'underground'].includes(def.kind)) continue;
+    if (
+      !def ||
+      !['belt', 'splitter', 'balancer', 'underground', 'crafter', 'research', 'container', 'reactor'].includes(
+        def.kind
+      )
+    ) {
+      continue;
+    }
     const [w, d] = getBuildingSizeCells(def, b.rotation);
     for (let dx = 0; dx < w; dx++) {
       for (let dy = 0; dy < d; dy++) {
@@ -591,7 +599,7 @@ export function buildLogisticsCellMap(doc: BlueprintDocument): Map<string, Place
   return map;
 }
 
-/** Check whether a neighbor cell outputs logistics flow into `(targetX, targetY)` */
+/** Check whether a neighbor cell (building or module elevator/dock port) outputs flow into `(targetX, targetY)` */
 function doesNeighborFeedCell(
   doc: BlueprintDocument,
   nbX: number,
@@ -599,16 +607,21 @@ function doesNeighborFeedCell(
   floor: number,
   dxFromTarget: number,
   dyFromTarget: number,
-  cellMap?: Map<string, PlacedBuilding>
+  cellMap?: Map<string, PlacedBuilding>,
+  modulePortFeeds?: ReadonlySet<string>
 ): boolean {
+  const targetX = nbX - dxFromTarget;
+  const targetY = nbY - dyFromTarget;
+  const pushDx = -dxFromTarget;
+  const pushDy = -dyFromTarget;
+  const pushDir = pushDx === 1 ? 0 : pushDy === 1 ? 1 : pushDx === -1 ? 2 : 3;
+  const feeds = modulePortFeeds ?? collectFloorModulePortFeeds(doc, floor);
+  if (feeds.has(`${targetX},${targetY}:${pushDir}`)) {
+    return true;
+  }
   const nb = cellMap ? cellMap.get(`${floor}:${nbX},${nbY}`) : findBuildingAtCell(doc, nbX, nbY, floor);
   if (!nb) return false;
-  const nbDef = getBuildableDef(nb.type);
-  if (!nbDef || !['belt', 'splitter', 'balancer', 'underground'].includes(nbDef.kind)) return false;
-  // Underground IN swallows items underground -> never feeds forward onto the surface tile!
-  if (nbDef.kind === 'underground' && nb.undergroundMode !== 'out') return false;
-  const [nbOutDx, nbOutDy] = rotationToDelta(nb.rotation);
-  return nbOutDx === -dxFromTarget && nbOutDy === -dyFromTarget;
+  return doesBuildingFeedCell(nb, targetX, targetY, pushDir);
 }
 
 /**

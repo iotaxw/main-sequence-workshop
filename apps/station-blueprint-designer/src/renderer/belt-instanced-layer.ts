@@ -1,7 +1,15 @@
 import * as THREE from 'three';
-import { getBuildableDef } from '../core/catalog';
-import { FLOOR_VISUAL_SPACING, getBuildingSpatialIndex, packCellKey } from '../core/geometry';
-import type { BlueprintDocument, PlacedBuilding } from '../core/types';
+import { getBuildableDef, getModuleDef } from '../core/catalog';
+import {
+  FLOOR_VISUAL_SPACING,
+  getBuildingSpatialIndex,
+  getBuildingWorldPorts,
+  getModuleCenterM,
+  getModuleWorldDockPorts,
+  packCellKey,
+  rotateVec2,
+} from '../core/geometry';
+import type { BlueprintDocument, CardinalSide, PlacedBuilding } from '../core/types';
 import type { CadThemePalette } from './theme';
 
 export const BELT_CHUNK_SIZE_M = 64;
@@ -17,42 +25,132 @@ export function packBeltChunkKey(cx: number, cy: number): number {
 // Cardinal direction unit vectors: 0=+X(E), 1=+Y(S), 2=-X(W), 3=-Y(N)
 const DIR_DX = [1, 0, -1, 0];
 const DIR_DY = [0, 1, 0, -1];
+const SIDE_TO_ROT: Record<CardinalSide, number> = { E: 0, S: 1, W: 2, N: 3 };
+
+/**
+ * Collect floor-level elevator and dock ports that can feed an adjacent belt cell `(adjX, adjY)`
+ * along outward direction `outDir`. Key format: `${adjX},${adjY}:${outDir}`.
+ */
+export function collectFloorModulePortFeeds(doc: BlueprintDocument, floor: number): Set<string> {
+  const feeds = new Set<string>();
+  for (let i = 0; i < doc.modules.length; i++) {
+    const mod = doc.modules[i];
+    const mdef = getModuleDef(mod.type);
+    if (!mdef) continue;
+
+    // 1. Elevator ports on this floor
+    const [cx, cy] = getModuleCenterM(mod, mdef);
+    for (let fi = 0; fi < mdef.floors.length; fi++) {
+      const fl = mdef.floors[fi];
+      if (!fl.elevatorPorts || fl.elevatorPorts.length === 0) continue;
+      const portFloor = mod.floor + fl.floorOffset;
+      if (portFloor !== floor) continue;
+      for (let pi = 0; pi < fl.elevatorPorts.length; pi++) {
+        const ep = fl.elevatorPorts[pi];
+        const [rx, ry] = rotateVec2(ep.x, ep.y, mod.rotation);
+        const portX = Math.floor(cx + rx);
+        const portY = Math.floor(cy + ry);
+        let odx = 0;
+        let ody = 0;
+        if (Math.abs(rx) >= Math.abs(ry)) odx = rx >= 0 ? 1 : -1;
+        else ody = ry >= 0 ? 1 : -1;
+        const outDir = odx === 1 ? 0 : ody === 1 ? 1 : odx === -1 ? 2 : 3;
+        feeds.add(`${portX + odx},${portY + ody}:${outDir}`);
+      }
+    }
+
+    // 2. Station dock ports on this floor
+    if (mod.floor === floor) {
+      const dps = getModuleWorldDockPorts(mod, mdef);
+      for (let di = 0; di < dps.length; di++) {
+        const dp = dps[di];
+        feeds.add(`${dp.adjX},${dp.adjY}:${dp.outDir}`);
+      }
+    }
+  }
+  return feeds;
+}
+
+/**
+ * Return true if placed building `nb` outputs logistics flow into `(targetX, targetY)` along `pushDir`.
+ * Matches Build 26885430 real-game `BP_ConveyorBeltObject_3` 3-side-input physics: belts directly
+ * adjacent to any enabled machine, container, splitter, balancer, ug-out, or belt output port bend natively!
+ */
+export function doesBuildingFeedCell(
+  nb: PlacedBuilding,
+  targetX: number,
+  targetY: number,
+  pushDir: number
+): boolean {
+  const ndef = getBuildableDef(nb.type);
+  if (!ndef) return false;
+  if (ndef.kind === 'belt') {
+    return nb.rotation === pushDir;
+  }
+  if (ndef.kind === 'underground') {
+    return nb.undergroundMode === 'out' && nb.rotation === pushDir;
+  }
+  if (
+    ndef.kind === 'splitter' ||
+    ndef.kind === 'balancer' ||
+    ndef.kind === 'crafter' ||
+    ndef.kind === 'research' ||
+    ndef.kind === 'container' ||
+    ndef.kind === 'reactor'
+  ) {
+    const wps = getBuildingWorldPorts(nb, ndef);
+    for (let i = 0; i < wps.length; i++) {
+      const wp = wps[i];
+      if (!wp.enabled || wp.port.role === 'in') continue;
+      if (
+        wp.outsideCellX === targetX &&
+        wp.outsideCellY === targetY &&
+        SIDE_TO_ROT[wp.side] === pushDir
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 /**
  * Determine straight (0), right turn (+1), or left turn (-1) for a belt cell using the
- * exact same neighbor-connectivity rules as `emitBeltDirectToBuffers` in `line-art.ts`.
+ * exact same neighbor-connectivity rules as `emitBeltDirectToBuffers` in `line-art.ts`
+ * and real-game `BP_ConveyorBeltObject_3` 3-side-input physics.
  */
 export function computeBeltLocalTurn(
   cellMap: Map<number, PlacedBuilding | PlacedBuilding[]> | undefined,
-  b: PlacedBuilding
+  b: PlacedBuilding,
+  modulePortFeeds?: ReadonlySet<string>
 ): -1 | 0 | 1 {
-  if (!cellMap) return 0;
+  if (!cellMap && !modulePortFeeds) return 0;
   const dx = DIR_DX[b.rotation];
   const dy = DIR_DY[b.rotation];
 
-  const isBeltFeedingHere = (nx: number, ny: number, expectedRot: number): boolean => {
+  const isSourceFeedingHere = (nx: number, ny: number, pushDir: number): boolean => {
+    if (modulePortFeeds && modulePortFeeds.has(`${b.x},${b.y}:${pushDir}`)) {
+      return true;
+    }
+    if (!cellMap) return false;
     const hit = cellMap.get(packCellKey(nx, ny));
     if (!hit) return false;
     if (Array.isArray(hit)) {
       for (let i = 0; i < hit.length; i++) {
-        const nb = hit[i];
-        const ndef = getBuildableDef(nb.type);
-        if (!ndef || ndef.kind !== 'belt') continue;
-        if (nb.rotation === expectedRot) return true;
+        if (doesBuildingFeedCell(hit[i], b.x, b.y, pushDir)) return true;
       }
       return false;
     }
-    const ndef = getBuildableDef(hit.type);
-    return Boolean(ndef && ndef.kind === 'belt' && hit.rotation === expectedRot);
+    return doesBuildingFeedCell(hit, b.x, b.y, pushDir);
   };
 
-  if (isBeltFeedingHere(b.x - dx, b.y - dy, b.rotation)) {
+  if (isSourceFeedingHere(b.x - dx, b.y - dy, b.rotation)) {
     return 0;
   }
   const fromLeftRot = (b.rotation + 1) % 4;
   const fromRightRot = (b.rotation + 3) % 4;
-  const hasFromLeft = isBeltFeedingHere(b.x - DIR_DX[fromLeftRot], b.y - DIR_DY[fromLeftRot], fromLeftRot);
-  const hasFromRight = isBeltFeedingHere(b.x - DIR_DX[fromRightRot], b.y - DIR_DY[fromRightRot], fromRightRot);
+  const hasFromLeft = isSourceFeedingHere(b.x - DIR_DX[fromLeftRot], b.y - DIR_DY[fromLeftRot], fromLeftRot);
+  const hasFromRight = isSourceFeedingHere(b.x - DIR_DX[fromRightRot], b.y - DIR_DY[fromRightRot], fromRightRot);
   if (hasFromLeft && !hasFromRight) return -1;
   if (hasFromRight && !hasFromLeft) return 1;
   return 0;
@@ -339,6 +437,7 @@ export class BeltInstancedFloorLayer {
     const idx = getBuildingSpatialIndex(doc.buildings);
     const floorBlds = idx.buildingsByFloor.get(this.floor);
     const cellMap = idx.buildingCellByFloor.get(this.floor);
+    const modulePortFeeds = collectFloorModulePortFeeds(doc, this.floor);
     const baseY = this.floor * FLOOR_VISUAL_SPACING;
 
     if (!dirtyChunkKeys) {
@@ -363,7 +462,7 @@ export class BeltInstancedFloorLayer {
       }
 
       for (const [ck, list] of grouped) {
-        this.mountChunk(this.buildChunk(ck, list, cellMap, baseY));
+        this.mountChunk(this.buildChunk(ck, list, cellMap, modulePortFeeds, baseY));
       }
       return;
     }
@@ -412,7 +511,7 @@ export class BeltInstancedFloorLayer {
     }
 
     for (const [ck, list] of grouped) {
-      this.mountChunk(this.buildChunk(ck, list, cellMap, baseY));
+      this.mountChunk(this.buildChunk(ck, list, cellMap, modulePortFeeds, baseY));
     }
   }
 
@@ -426,6 +525,7 @@ export class BeltInstancedFloorLayer {
     key: number,
     belts: PlacedBuilding[],
     cellMap: Map<number, PlacedBuilding | PlacedBuilding[]> | undefined,
+    modulePortFeeds: ReadonlySet<string>,
     baseY: number
   ): BeltSpatialChunk {
     const data = new Float32Array(belts.length * 4);
@@ -437,7 +537,7 @@ export class BeltInstancedFloorLayer {
     for (let i = 0; i < belts.length; i++) {
       const b = belts[i];
       const def = getBuildableDef(b.type);
-      const turn = computeBeltLocalTurn(cellMap, b);
+      const turn = computeBeltLocalTurn(cellMap, b, modulePortFeeds);
       const off = i * 4;
       data[off] = b.x + 0.5;
       data[off + 1] = b.y + 0.5;
