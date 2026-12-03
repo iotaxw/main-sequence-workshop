@@ -129,9 +129,9 @@ fn exhaustive_100_percent_module_buildable_recipe_item_coverage() {
                     _ => (0, -1),
                 };
                 let dist = match btype.as_str() {
-                    "DAT_UndergroundBelt" => 5 + (rot as i32),    // up to maxLength 8
-                    "DAT_UndergroundBelt_2" => 7 + (rot as i32),  // up to maxLength 10
-                    "DAT_UndergroundBelt_3" => 9 + (rot as i32),  // up to maxLength 12
+                    "DAT_UndergroundBelt" => 4 + (rot as i32),    // native maxLength 8 -> max span 7
+                    "DAT_UndergroundBelt_2" => 6 + (rot as i32),  // native maxLength 10 -> max span 9
+                    "DAT_UndergroundBelt_3" => 8 + (rot as i32),  // native maxLength 12 -> max span 11
                     _ => 2 + (rot as i32),
                 };
                 let id_in = format!("cov_b_{bi}_{rot}_in");

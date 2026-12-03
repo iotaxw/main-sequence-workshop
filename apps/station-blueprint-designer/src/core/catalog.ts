@@ -1,6 +1,6 @@
 import rawCatalog from '../data/catalog.json';
 import type { Lang } from './i18n';
-import type { BuildableDef, GameCatalog, RecipeDef, StationModuleDef } from './types';
+import type { BuildableDef, CatalogItemDef, GameCatalog, RecipeDef, StationModuleDef } from './types';
 
 export const CATALOG: GameCatalog = rawCatalog as unknown as GameCatalog;
 
@@ -101,14 +101,34 @@ export function humanizeGameId(rawId: string): string {
 
 const recipeMap = new Map<string, RecipeDef>();
 const recipesByCrafter = new Map<string, RecipeDef[]>();
+const itemDefMap = new Map<string, CatalogItemDef>();
 const itemNameZhMap = new Map<string, string>();
 const itemNameEnMap = new Map<string, string>();
+const fuelItemsList: CatalogItemDef[] = [];
+const researchItemsByType = new Map<string, CatalogItemDef[]>();
 
 if (Array.isArray(CATALOG.items) && CATALOG.items.length > 0) {
   for (const it of CATALOG.items) {
+    itemDefMap.set(it.id, it);
     itemNameZhMap.set(it.id, it.nameZh);
     itemNameEnMap.set(it.id, it.nameEn);
+    if (typeof it.fuelMJ === 'number' && it.fuelMJ > 0) {
+      fuelItemsList.push(it);
+    }
+    if (it.researchTypeId) {
+      const list = researchItemsByType.get(it.researchTypeId) ?? [];
+      list.push(it);
+      researchItemsByType.set(it.researchTypeId, list);
+    }
   }
+  // Prefer HydrogenFuel -> EnrichedFuel -> Graphite -> WaterIce as default fuel ordering
+  const FUEL_ORDER: Record<string, number> = {
+    ITEM_HydrogenFuel: 0,
+    ITEM_EnrichedFuel: 1,
+    ITEM_Graphite: 2,
+    ITEM_WaterIce: 3,
+  };
+  fuelItemsList.sort((a, b) => (FUEL_ORDER[a.id] ?? 99) - (FUEL_ORDER[b.id] ?? 99));
 }
 
 for (const r of CATALOG.recipes) {
@@ -230,6 +250,19 @@ export function getBuildableDef(id: string): BuildableDef | undefined {
 
 export function getRecipeDef(id: string): RecipeDef | undefined {
   return recipeMap.get(id);
+}
+
+export function getItemDef(id: string): CatalogItemDef | undefined {
+  return itemDefMap.get(id);
+}
+
+export function getFuelItems(): readonly CatalogItemDef[] {
+  return fuelItemsList;
+}
+
+export function getResearchItemsForType(researchTypeId?: string | null): readonly CatalogItemDef[] {
+  if (!researchTypeId) return [];
+  return researchItemsByType.get(researchTypeId) ?? [];
 }
 
 export function getRecipesForCrafter(crafterId: string | null): RecipeDef[] {

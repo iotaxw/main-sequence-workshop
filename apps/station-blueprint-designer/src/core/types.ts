@@ -153,6 +153,9 @@ export interface BuildableDef {
   maxLength?: number;
   powerKW?: number;
   powerGenKW?: number;
+  inventorySlots?: number;
+  stackBonusMultiplier?: number;
+  researchTypeId?: string;
   sourceAsset: string;
 }
 
@@ -171,6 +174,9 @@ export interface CatalogItemDef {
   tags?: string[];
   availability?: RecipeAvailability;
   nativeOrder?: number | null;
+  fuelMJ?: number;
+  researchTypeId?: string;
+  researchValue?: number;
 }
 
 export interface RecipeDef {

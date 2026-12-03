@@ -1,6 +1,6 @@
 import { CATALOG, getBuildableDef, getModuleDef, isCompatibleBuildId, resolveCompatId } from './catalog';
 import { createEntityId } from './commands';
-import { isPortToggleable } from './geometry';
+import { isPortStateSerializable } from './geometry';
 import type { BlueprintDocument, PlacedBuilding, PlacedModule, Rotation } from './types';
 
 export const CURRENT_FORMAT = 'station-blueprint-designer' as const;
@@ -121,12 +121,14 @@ export function deserializeBlueprintObject(parsed: unknown): DecodeResult | Deco
           if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [];
           const rec = entry as Record<string, unknown>;
           if (!isFiniteInt(rec.portIndex) || rec.portIndex < 0) return [];
-          if (typeof rec.itemId !== 'string' || !rec.itemId.trim()) return [];
+          if (typeof rec.itemId !== 'string') return [];
           if (rec.mode !== 'load' && rec.mode !== 'unload') return [];
+          const trimmedItem = rec.itemId.trim();
+          if (!trimmedItem && rec.mode !== 'load') return [];
           return [
             {
               portIndex: rec.portIndex,
-              itemId: resolveCompatId('items', rec.itemId.trim()),
+              itemId: trimmedItem ? resolveCompatId('items', trimmedItem) : '',
               mode: rec.mode as 'load' | 'unload',
             },
           ];
@@ -180,7 +182,7 @@ export function deserializeBlueprintObject(parsed: unknown): DecodeResult | Deco
           if (!isFiniteInt(p) || p < 0) return false;
           if (!bDef) return true;
           const pDef = bDef.ports.find((x) => x.index === p);
-          return pDef ? isPortToggleable(bDef, pDef) : false;
+          return pDef ? isPortStateSerializable(bDef, pDef) : false;
         })
       : undefined;
     let portFilters: Record<number, string> | undefined;

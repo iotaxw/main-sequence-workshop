@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::canonical::{
     BlueprintDocument, BuildingNativeMeta, LogisticFilterEntry, PlacedBuilding, PlacedModule,
@@ -367,6 +367,7 @@ fn inline_underground_valid(buildings: &[PlacedBuilding], entry: usize, exit: us
     let input = &buildings[entry];
     let output = &buildings[exit];
     if entry == exit
+        || input.building_type != output.building_type
         || input.floor != output.floor
         || input.rotation % 4 != output.rotation % 4
         || input.underground_mode.as_deref() == Some("out")
@@ -379,12 +380,14 @@ fn inline_underground_valid(buildings: &[PlacedBuilding], entry: usize, exit: us
         .get(&input.building_type)
         .and_then(|def| def.max_length)
         .unwrap_or(8);
+    // Build 26885430 binary-verified: Length <= MaxLength, so canonical span = Length - 1 <= MaxLength - 1
+    let max_span = (max_length - 1).max(1);
     let (dx, dy) = rotation_delta(input.rotation);
     let rx = output.x - input.x;
     let ry = output.y - input.y;
     let along = rx * dx + ry * dy;
     let perpendicular = (rx * dy - ry * dx).abs();
-    perpendicular == 0 && along >= 1 && along <= max_length
+    perpendicular == 0 && along >= 1 && along <= max_span
 }
 
 fn resolve_underground_pairs(
@@ -755,18 +758,54 @@ fn regular_build_step(building: &PlacedBuilding) -> Result<NativeMachineBuildSte
         config_kind,
         MachineConfigKind::Splitter | MachineConfigKind::Balancer
     )
-    .then(|| NativeSplitterBuildConfig {
-        priority_in: building.priority_in,
-        priority_out: building.priority_out,
-        port_filters: building.port_filters.clone(),
-        disabled_ports: building.disabled_ports.clone(),
+    .then(|| {
+        // Convert canonical output port indices (Splitter 1..3, Balancer 2..3) to native 0-based
+        // output array slots (Splitter 0..2, Balancer 0..1) so live Mod paste matches .sav encoding!
+        let (output_offset, output_count): (i32, i32) =
+            if config_kind == MachineConfigKind::Balancer {
+                (2, 2)
+            } else {
+                (1, 3)
+            };
+        let native_priority_out = building.priority_out.and_then(|p| {
+            let slot = p - output_offset;
+            (slot >= 0 && slot < output_count).then_some(slot)
+        });
+        let native_port_filters = building.port_filters.as_ref().and_then(|pf| {
+            let mut mapped = BTreeMap::new();
+            for (k, item_id) in pf {
+                if let Ok(port_idx) = k.parse::<i32>() {
+                    let slot = port_idx - output_offset;
+                    if slot >= 0 && slot < output_count {
+                        mapped.insert(slot.to_string(), item_id.clone());
+                    }
+                }
+            }
+            (!mapped.is_empty()).then_some(mapped)
+        });
+        let native_disabled_ports = building.disabled_ports.as_ref().and_then(|ports| {
+            let mapped: Vec<i32> = ports
+                .iter()
+                .filter_map(|&p| {
+                    let slot = p - output_offset;
+                    (slot >= 0 && slot < output_count).then_some(slot)
+                })
+                .collect();
+            (!mapped.is_empty()).then_some(mapped)
+        });
+        NativeSplitterBuildConfig {
+            priority_in: building.priority_in,
+            priority_out: native_priority_out,
+            port_filters: native_port_filters,
+            disabled_ports: native_disabled_ports,
+        }
     });
     let container =
         (config_kind == MachineConfigKind::Container).then(|| NativeContainerBuildConfig {
             b_creative: meta.b_creative.unwrap_or(false),
             creative_item: meta.creative_item.clone(),
             b_creative_consume: meta.b_creative_consume.unwrap_or(false),
-            logistic_filters: meta.logistic_filters.clone(),
+            logistic_filters: crate::convert::resolve_effective_container_filters(building),
             filter_items: building.filter_items.clone(),
             disabled_ports: building.disabled_ports.clone(),
         });

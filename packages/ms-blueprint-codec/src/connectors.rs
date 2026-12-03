@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::canonical::{BlueprintDocument, PlacedModule};
 use crate::catalog_map::{catalog, module_native_pivot_offset};
@@ -40,10 +40,11 @@ pub fn module_to_native_transform(m: &PlacedModule) -> (i32, i32, i32, u8) {
 /// Synthesizes exterior connector bulkhead caps (`Connectors_0`) for exposed/open module connectors,
 /// matching Main Sequence's native `STATION` DesignSaveGame structure.
 pub fn synthesize_connectors(modules: &[PlacedModule]) -> Vec<Value> {
-    // Track horizontal connectors: (cx, cy, ch, rot) -> conn_type
-    let mut horiz: HashMap<(i32, i32, i32, u8), String> = HashMap::new();
-    // Track vertical connectors: (cx, cy, ch, is_top) -> conn_type
-    let mut vert: HashMap<(i32, i32, i32, bool), String> = HashMap::new();
+    // Track horizontal connectors WITH connector type so mismatched types never falsely cancel caps:
+    // (cx, cy, ch, rot, conn_type)
+    let mut horiz: HashSet<(i32, i32, i32, u8, String)> = HashSet::new();
+    // Track vertical connectors WITH connector type: (cx, cy, ch, is_top, conn_type)
+    let mut vert: HashSet<(i32, i32, i32, bool, String)> = HashSet::new();
 
     for m in modules {
         let Some(def) = catalog().modules_by_id.get(&m.module_type) else {
@@ -59,10 +60,10 @@ pub fn synthesize_connectors(modules: &[PlacedModule]) -> Vec<Value> {
             match c.conn_type.as_str() {
                 "Vertical1x1" | "Vertical2x2" => {
                     let is_top = c.floor_offset > 0;
-                    vert.insert((cx, cy, ch, is_top), c.conn_type.clone());
+                    vert.insert((cx, cy, ch, is_top, c.conn_type.clone()));
                 }
                 _ => {
-                    horiz.insert((cx, cy, ch, crot), c.conn_type.clone());
+                    horiz.insert((cx, cy, ch, crot, c.conn_type.clone()));
                 }
             }
         }
@@ -71,10 +72,10 @@ pub fn synthesize_connectors(modules: &[PlacedModule]) -> Vec<Value> {
     let mut out = Vec::new();
     let mut emitted: HashSet<(String, i32, i32, i32, u8)> = HashSet::new();
 
-    // Exposed horizontal connectors (no matching opposite-facing connector at same point)
-    for (&(cx, cy, ch, crot), ctype) in &horiz {
-        let opp = (crot + 2) % 4;
-        if horiz.contains_key(&(cx, cy, ch, opp)) {
+    // Exposed horizontal connectors (no matching same-type opposite-facing connector at same point)
+    for (cx, cy, ch, crot, ctype) in &horiz {
+        let opp = (*crot + 2) % 4;
+        if horiz.contains(&(*cx, *cy, *ch, opp, ctype.clone())) {
             continue;
         }
         let class_path = match ctype.as_str() {
@@ -83,25 +84,25 @@ pub fn synthesize_connectors(modules: &[PlacedModule]) -> Vec<Value> {
             // XLarge connectors (Observatory / ShipyardCore_02) or other special types
             _ => continue,
         };
-        if emitted.insert((class_path.to_owned(), cx, cy, ch, crot)) {
-            out.push(make_connector_entry(class_path, cx, cy, ch, crot));
+        if emitted.insert((class_path.to_owned(), *cx, *cy, *ch, *crot)) {
+            out.push(make_connector_entry(class_path, *cx, *cy, *ch, *crot));
         }
     }
 
-    // Exposed vertical elevator caps (bottom cap when no top cap meets it; top cap when no bottom cap meets it)
-    for (&(cx, cy, ch, is_top), ctype) in &vert {
-        if vert.contains_key(&(cx, cy, ch, !is_top)) {
+    // Exposed vertical elevator caps (only canceled by a matching same-type opposing cap)
+    for (cx, cy, ch, is_top, ctype) in &vert {
+        if vert.contains(&(*cx, *cy, *ch, !*is_top, ctype.clone())) {
             continue;
         }
-        let class_path = match (ctype.as_str(), is_top) {
+        let class_path = match (ctype.as_str(), *is_top) {
             ("Vertical1x1", false) => "/Game/Blueprints/BuildingBlocks/BPO_Connector_08B.BPO_Connector_08B_C",
             ("Vertical1x1", true) => "/Game/Blueprints/BuildingBlocks/BPO_Connector_08T.BPO_Connector_08T_C",
             ("Vertical2x2", false) => "/Game/Blueprints/BuildingBlocks/BPO_Connector_07B.BPO_Connector_07B_C",
             ("Vertical2x2", true) => "/Game/Blueprints/BuildingBlocks/BPO_Connector_07T.BPO_Connector_07T_C",
             _ => continue,
         };
-        if emitted.insert((class_path.to_owned(), cx, cy, ch, 0)) {
-            out.push(make_connector_entry(class_path, cx, cy, ch, 0));
+        if emitted.insert((class_path.to_owned(), *cx, *cy, *ch, 0)) {
+            out.push(make_connector_entry(class_path, *cx, *cy, *ch, 0));
         }
     }
 

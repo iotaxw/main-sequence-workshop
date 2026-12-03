@@ -12,9 +12,10 @@ import {
   getModuleBoundsM,
   getModuleSizeUnits,
   getModuleSpatialIndex,
+  getUndergroundMaxSpan,
   isCellBuildable,
   isCellBuildableOnModule,
-  isPortToggleable,
+  isPortStateSerializable,
   type MirrorAxis,
   normalizeRotation,
   packCellKey,
@@ -65,7 +66,7 @@ function sanitizeDisabledPorts(def: BuildableDef | undefined, ports?: number[]):
   if (!def) return [...new Set(ports)].sort((a, z) => a - z);
   const valid = ports.filter((idx) => {
     const p = def.ports.find((x) => x.index === idx);
-    return p ? isPortToggleable(def, p) : false;
+    return p ? isPortStateSerializable(def, p) : false;
   });
   return valid.length > 0 ? [...new Set(valid)].sort((a, z) => a - z) : undefined;
 }
@@ -235,11 +236,10 @@ export function placeBuildingCmd(
   if (def.kind === 'underground' && !options.preserveEncodedPartner) {
     const mode = building.undergroundMode ?? 'in';
     building.undergroundMode = mode;
-    const maxLen = def.maxLength ?? 8;
+    const maxSpan = getUndergroundMaxSpan(def);
     const [dx, dy] = rotationToDelta(rot);
     const isPartnerInline = (cand: PlacedBuilding): boolean => {
-      const cDef = getBuildableDef(cand.type);
-      if (!cDef || cDef.kind !== 'underground') return false;
+      if (cand.type !== building.type) return false;
       if (cand.floor !== building.floor || cand.rotation !== rot) return false;
       const cMode = cand.undergroundMode ?? 'in';
       if (cMode === mode) return false;
@@ -249,7 +249,7 @@ export function placeBuildingCmd(
       const ry = exit.y - entry.y;
       const along = rx * dx + ry * dy;
       const perp = Math.abs(rx * dy - ry * dx);
-      return perp === 0 && along >= 1 && along <= maxLen;
+      return perp === 0 && along >= 1 && along <= maxSpan;
     };
 
     let matchedPartnerId: string | undefined;
@@ -260,12 +260,10 @@ export function placeBuildingCmd(
       }
     }
     if (!matchedPartnerId) {
-      // Auto-bind nearest compatible unpaired same-tier partner inline within maxLength
-      let bestDist = maxLen + 1;
+      // Auto-bind nearest compatible unpaired same-type partner inline within native maxSpan (maxLength - 1)
+      let bestDist = maxSpan + 1;
       for (const cand of remaining) {
         if (cand.undergroundPartnerId) continue;
-        const cDef = getBuildableDef(cand.type);
-        if (!cDef || cDef.tier !== def.tier) continue;
         if (!isPartnerInline(cand)) continue;
         const dist = Math.abs(cand.x - building.x) + Math.abs(cand.y - building.y);
         if (dist < bestDist) {
@@ -536,7 +534,7 @@ export function updateModuleConfigCmd(
     }
     if (patch.dockPorts !== undefined) {
       const cleaned = (patch.dockPorts ?? [])
-        .filter((p) => Number.isInteger(p.portIndex) && p.portIndex >= 0 && p.itemId.trim().length > 0)
+        .filter((p) => Number.isInteger(p.portIndex) && p.portIndex >= 0 && (p.itemId.trim().length > 0 || p.mode === 'load'))
         .map((p) => ({ portIndex: p.portIndex, itemId: p.itemId.trim(), mode: p.mode }))
         .sort((a, b) => a.portIndex - b.portIndex);
       if (cleaned.length === 0) delete next.dockPorts;
@@ -836,7 +834,7 @@ export function mirrorSelectionInPlaceCmd(
       if (partner) unlinkIds.add(partner.id);
       continue;
     }
-    const maxLen = def.maxLength ?? 8;
+    const maxSpan = getUndergroundMaxSpan(def);
     const mode = nb.undergroundMode ?? 'in';
     const [dx, dy] = rotationToDelta(nb.rotation);
     const entry = mode === 'in' ? nb : partner;
@@ -845,7 +843,14 @@ export function mirrorSelectionInPlaceCmd(
     const ry = exit.y - entry.y;
     const along = rx * dx + ry * dy;
     const perp = Math.abs(rx * dy - ry * dx);
-    if (partner.floor !== nb.floor || partner.rotation !== nb.rotation || perp !== 0 || along < 1 || along > maxLen) {
+    if (
+      partner.type !== nb.type ||
+      partner.floor !== nb.floor ||
+      partner.rotation !== nb.rotation ||
+      perp !== 0 ||
+      along < 1 ||
+      along > maxSpan
+    ) {
       unlinkIds.add(nb.id);
       unlinkIds.add(partner.id);
     }
@@ -1196,20 +1201,54 @@ export function getBlueprintBoundsM(bp: BlueprintDocument): { width: number; dep
   return bounds;
 }
 
-/** Rotate an entire blueprint 90° CW (`delta=1`) or CCW (`delta=-1`), preserving relative positions */
+function getBlueprintExtentM(bp: BlueprintDocument): { minX: number; minY: number; maxX: number; maxY: number } {
+  const unitM = getFrameGridSpec(bp.category).unitM;
+  let actualMinX = Infinity;
+  let actualMinY = Infinity;
+  let actualMaxX = -Infinity;
+  let actualMaxY = -Infinity;
+  for (const m of bp.modules) {
+    const def = getModuleDef(m.type);
+    const [wu, du] = def ? getModuleSizeUnits(def, m.rotation) : [1, 1];
+    actualMinX = Math.min(actualMinX, m.gx * unitM);
+    actualMinY = Math.min(actualMinY, m.gy * unitM);
+    actualMaxX = Math.max(actualMaxX, (m.gx + wu) * unitM);
+    actualMaxY = Math.max(actualMaxY, (m.gy + du) * unitM);
+  }
+  for (const b of bp.buildings) {
+    const def = getBuildableDef(b.type);
+    const [w, d] = def ? getBuildingSizeCells(def, b.rotation) : [1, 1];
+    actualMinX = Math.min(actualMinX, b.x);
+    actualMinY = Math.min(actualMinY, b.y);
+    actualMaxX = Math.max(actualMaxX, b.x + w);
+    actualMaxY = Math.max(actualMaxY, b.y + d);
+  }
+  if (!Number.isFinite(actualMinX)) {
+    return { minX: 0, minY: 0, maxX: 1, maxY: 1 };
+  }
+  const minX = actualMinX < 0 ? actualMinX : 0;
+  const minY = actualMinY < 0 ? actualMinY : 0;
+  const maxX = Math.max(minX + 1, actualMaxX);
+  const maxY = Math.max(minY + 1, actualMaxY);
+  return { minX, minY, maxX, maxY };
+}
+
+/** Rotate an entire blueprint 90° CW (`delta=1`) or CCW (`delta=-1`), preserving relative positions and non-zero/negative bounds */
 export function rotateBlueprint(bp: BlueprintDocument, delta: 1 | -1): BlueprintDocument {
   const unitM = getFrameGridSpec(bp.category).unitM;
-  const { width, depth } = getBlueprintBoundsM(bp);
-  const wUnits = Math.ceil(width / unitM);
-  const dUnits = Math.ceil(depth / unitM);
+  const { minX, minY, maxX, maxY } = getBlueprintExtentM(bp);
+  const minGx = Math.floor(minX / unitM);
+  const maxGx = Math.ceil(maxX / unitM);
+  const minGy = Math.floor(minY / unitM);
+  const maxGy = Math.ceil(maxY / unitM);
   const cw = delta === 1;
 
   const modules: PlacedModule[] = bp.modules.map((m) => {
     const def = getModuleDef(m.type);
     const [wu, du] = def ? getModuleSizeUnits(def, m.rotation) : [1, 1];
-    // 90° CW in Y-down: (x, y) -> (H - (y + d), x); CCW: (x, y) -> (y, W - (x + w))
-    const nextGx = cw ? dUnits - (m.gy + du) : m.gy;
-    const nextGy = cw ? m.gx : wUnits - (m.gx + wu);
+    // 90° CW in Y-down keeping bounding box anchored at (minGx, minGy)
+    const nextGx = cw ? minGx + (maxGy - (m.gy + du)) : minGx + (m.gy - minGy);
+    const nextGy = cw ? minGy + (m.gx - minGx) : minGy + (maxGx - (m.gx + wu));
     return {
       ...m,
       gx: nextGx,
@@ -1218,14 +1257,16 @@ export function rotateBlueprint(bp: BlueprintDocument, delta: 1 | -1): Blueprint
     };
   });
 
-  const baseW = bp.modules.length > 0 ? wUnits * unitM : width;
-  const baseD = bp.modules.length > 0 ? dUnits * unitM : depth;
+  const baseMinX = bp.modules.length > 0 ? minGx * unitM : minX;
+  const baseMaxX = bp.modules.length > 0 ? maxGx * unitM : maxX;
+  const baseMinY = bp.modules.length > 0 ? minGy * unitM : minY;
+  const baseMaxY = bp.modules.length > 0 ? maxGy * unitM : maxY;
 
   const buildings: PlacedBuilding[] = bp.buildings.map((b) => {
     const def = getBuildableDef(b.type);
     const [w, d] = def ? getBuildingSizeCells(def, b.rotation) : [1, 1];
-    const nextX = cw ? baseD - (b.y + d) : b.y;
-    const nextY = cw ? b.x : baseW - (b.x + w);
+    const nextX = cw ? baseMinX + (baseMaxY - (b.y + d)) : baseMinX + (b.y - baseMinY);
+    const nextY = cw ? baseMinY + (b.x - baseMinX) : baseMinY + (baseMaxX - (b.x + w));
     return {
       ...b,
       x: nextX,
@@ -1241,15 +1282,19 @@ export function rotateBlueprint(bp: BlueprintDocument, delta: 1 | -1): Blueprint
 /**
  * Mirror an entire blueprint across world `axis` ('x' = E<->W, 'y' = N<->S) — Shapez 2 `F` / `Shift+F`!
  * Preserves exact geometric symmetry for all 27 modules & 36 buildings (including diagonal corners,
- * Quantum Sci Lab, asymmetric docks, splitter/balancer port configs, and underground pairs).
+ * Quantum Sci Lab, asymmetric docks, splitter/balancer port configs, negative-origin bounds, and underground pairs).
  */
 export function mirrorBlueprint(bp: BlueprintDocument, axis: MirrorAxis = 'x'): BlueprintDocument {
   const unitM = getFrameGridSpec(bp.category).unitM;
-  const { width, depth } = getBlueprintBoundsM(bp);
-  const wUnits = Math.ceil(width / unitM);
-  const dUnits = Math.ceil(depth / unitM);
-  const baseW = bp.modules.length > 0 ? wUnits * unitM : width;
-  const baseD = bp.modules.length > 0 ? dUnits * unitM : depth;
+  const { minX, minY, maxX, maxY } = getBlueprintExtentM(bp);
+  const minGx = Math.floor(minX / unitM);
+  const maxGx = Math.ceil(maxX / unitM);
+  const minGy = Math.floor(minY / unitM);
+  const maxGy = Math.ceil(maxY / unitM);
+  const baseMinX = bp.modules.length > 0 ? minGx * unitM : minX;
+  const baseMaxX = bp.modules.length > 0 ? maxGx * unitM : maxX;
+  const baseMinY = bp.modules.length > 0 ? minGy * unitM : minY;
+  const baseMaxY = bp.modules.length > 0 ? maxGy * unitM : maxY;
 
   const modules: PlacedModule[] = bp.modules.map((m) => {
     const def = getModuleDef(m.type);
@@ -1266,8 +1311,8 @@ export function mirrorBlueprint(bp: BlueprintDocument, axis: MirrorAxis = 'x'): 
     return {
       ...m,
       type: swapMirrorType,
-      gx: axis === 'x' ? wUnits - (m.gx + wu) : m.gx,
-      gy: axis === 'y' ? dUnits - (m.gy + du) : m.gy,
+      gx: axis === 'x' ? minGx + maxGx - (m.gx + wu) : m.gx,
+      gy: axis === 'y' ? minGy + maxGy - (m.gy + du) : m.gy,
       rotation: nextRot,
       ...(remappedDockPorts ? { dockPorts: remappedDockPorts } : {}),
     };
@@ -1280,8 +1325,8 @@ export function mirrorBlueprint(bp: BlueprintDocument, axis: MirrorAxis = 'x'): 
     const remapped = mirrorBuildingPortConfig(def, b.rotation, nextRot, axis, b);
     return {
       ...b,
-      x: axis === 'x' ? baseW - (b.x + w) : b.x,
-      y: axis === 'y' ? baseD - (b.y + d) : b.y,
+      x: axis === 'x' ? baseMinX + baseMaxX - (b.x + w) : b.x,
+      y: axis === 'y' ? baseMinY + baseMaxY - (b.y + d) : b.y,
       rotation: nextRot,
       ...cloneBuildingExtras(b),
       ...remapped,

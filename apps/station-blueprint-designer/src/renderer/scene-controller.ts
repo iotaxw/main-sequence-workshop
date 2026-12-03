@@ -24,6 +24,7 @@ import {
   getModuleSizeUnits,
   getModuleSpatialIndex,
   getModuleWorldConnectors,
+  getUndergroundMaxSpan,
   getWorldConnectorKey,
   packBuildingChunkKey,
   packCellKey,
@@ -1734,7 +1735,7 @@ export class CadSceneController {
         }
       }
       if (def?.kind === 'underground') {
-        const reach = def.maxLength ?? 8;
+        const reach = getUndergroundMaxSpan(def);
         const rxMin = buildingChunkCoord(b.x - reach);
         const rxMax = buildingChunkCoord(b.x + reach);
         const ryMin = buildingChunkCoord(b.y - reach);
@@ -2953,10 +2954,23 @@ export class CadSceneController {
       batch.flush(this.previewGroup, 18);
       this.previewGroup.traverse((obj) => {
         if ((obj as LineSegments2).isLineSegments2) {
-          const tier = ((obj as LineSegments2).material?.userData?.lodTier ?? 'primary') as CrispLineLodTier;
-          obj.renderOrder = tier === 'micro' || tier === 'detail' ? 17 : 18;
+          const seg = obj as LineSegments2;
+          const tier = (seg.material?.userData?.lodTier ?? 'primary') as CrispLineLodTier;
+          seg.renderOrder = tier === 'micro' || tier === 'detail' ? 17 : 18;
+          if (seg.material) {
+            seg.material.depthTest = false;
+            seg.material.depthWrite = false;
+          }
         } else if ((obj as THREE.Mesh).isMesh) {
-          obj.renderOrder = 16;
+          const mesh = obj as THREE.Mesh;
+          mesh.renderOrder = 16;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) {
+            if (mat) {
+              mat.depthTest = false;
+              mat.depthWrite = false;
+            }
+          }
         }
       });
       this.previewLineBatch = null;
@@ -3017,11 +3031,12 @@ export class CadSceneController {
             if (issue) p.valid = false;
             pairEndpoints.set(seg.pairIndex, p);
           } else if (seg.kind === 'underground-in') {
-            // Armed underground dive (distance 0): draw dashed reach guide ray forward up to 8 cells
+            // Armed underground dive (distance 0): draw dashed reach guide ray forward up to native max span (maxLength - 1)
+            const ugMaxSpan = Math.max(1, (getBuildableDef(ugType)?.maxLength ?? 8) - 1);
             const dx = seg.rotation === 0 ? 1 : seg.rotation === 2 ? -1 : 0;
             const dy = seg.rotation === 1 ? 1 : seg.rotation === 3 ? -1 : 0;
             lines.add(
-              [seg.x + 0.5, baseY + 0.04, seg.y + 0.5, seg.x + 0.5 + dx * 8, baseY + 0.04, seg.y + 0.5 + dy * 8],
+              [seg.x + 0.5, baseY + 0.04, seg.y + 0.5, seg.x + 0.5 + dx * ugMaxSpan, baseY + 0.04, seg.y + 0.5 + dy * ugMaxSpan],
               { color: col, opacity: 0.85, widthPx: 1.4, dashed: true, dashSize: 0.35, gapSize: 0.24 }
             );
           }
@@ -3373,19 +3388,19 @@ export class CadSceneController {
       }
 
       if (def.kind === 'underground') {
-        const maxLen = def.maxLength ?? 8;
+        const maxSpan = Math.max(1, (def.maxLength ?? 8) - 1);
         const dirSign = state.activeTool.undergroundMode === 'out' ? -1 : 1;
         const dx = state.activeTool.rotation === 0 ? 1 : state.activeTool.rotation === 2 ? -1 : 0;
         const dy = state.activeTool.rotation === 1 ? 1 : state.activeTool.rotation === 3 ? -1 : 0;
         this.previewLineBatch!.add(
-          [bx + 0.5, baseY + 0.1, by + 0.5, bx + 0.5 + dx * dirSign * maxLen, baseY + 0.1, by + 0.5 + dy * dirSign * maxLen],
+          [bx + 0.5, baseY + 0.1, by + 0.5, bx + 0.5 + dx * dirSign * maxSpan, baseY + 0.1, by + 0.5 + dy * dirSign * maxSpan],
           { color: col, opacity: 0.8, widthPx: 1.15, dashed: true, dashSize: 0.35, gapSize: 0.25 }
         );
       }
       return;
     }
 
-    // 4. Blueprint Stamp Ghost
+    // 4. Blueprint Stamp Ghost (unified with single-placement line art, zero decimation, always depthTest=false)
     if (state.activeTool.kind === 'stamp-blueprint') {
       const tool = state.activeTool;
       const bp = tool.blueprint;
@@ -3402,63 +3417,177 @@ export class CadSceneController {
       const shiftGy = hasModules ? Math.floor(anchor.y / this.activeUnitM) : 0;
       const shiftX = hasModules ? shiftGx * this.activeUnitM : anchor.x;
       const shiftY = hasModules ? shiftGy * this.activeUnitM : anchor.y;
-      const moduleOffset = { gx: shiftGx, gy: shiftGy, floor: anchor.floor };
       const validPts: number[] = [];
       const invalidPts: number[] = [];
+      const detailedModules = bp.modules.length <= 48;
 
       for (let i = 0; i < bp.modules.length; i++) {
         const m = bp.modules[i];
         const def = getModuleDef(m.type);
         if (!def) continue;
         const isBad = Boolean(validation.moduleIssues[i] && !state.forceReplaceHeld);
-        const [wu, du] = getModuleSizeUnits(def, m.rotation);
-        const minX = (m.gx + shiftGx) * this.activeUnitM;
-        const minY = (m.gy + shiftGy) * this.activeUnitM;
-        const maxX = (m.gx + shiftGx + wu) * this.activeUnitM;
-        const maxY = (m.gy + shiftGy + du) * this.activeUnitM;
-        const y = (m.floor + anchor.floor) * this.activeFloorSpacing + 0.08;
+        const col = isBad ? palette.invalidGhost : palette.validGhost;
+        const [, , hu] = getModuleSizeUnits(def, m.rotation);
+        const shiftedMod: PlacedModule = {
+          ...m,
+          id: `__stamp_mod_${i}`,
+          gx: m.gx + shiftGx,
+          gy: m.gy + shiftGy,
+          floor: m.floor + anchor.floor,
+        };
+        const [minX, minY, maxX, maxY] = getModuleBoundsM(shiftedMod, def);
+        const modBaseY = shiftedMod.floor * this.activeFloorSpacing;
+        const x0 = minX + 0.14;
+        const z0 = minY + 0.14;
+        const x1 = maxX - 0.14;
+        const z1 = maxY - 0.14;
         const dst = isBad ? invalidPts : validPts;
-        dst.push(
-          minX + 0.15, y, minY + 0.15, maxX - 0.15, y, minY + 0.15,
-          maxX - 0.15, y, minY + 0.15, maxX - 0.15, y, maxY - 0.15,
-          maxX - 0.15, y, maxY - 0.15, minX + 0.15, y, maxY - 0.15,
-          minX + 0.15, y, maxY - 0.15, minX + 0.15, y, minY + 0.15
-        );
-        if (bp.modules.length <= 24) {
-          this.addGhostConnectors(
-            this.previewLineBatch!,
-            m,
-            def,
-            palette,
-            isBad ? palette.invalidGhost : palette.validGhost,
-            moduleOffset
+
+        if (detailedModules && !def.hasFactoryFloor) {
+          const ghostArt =
+            def.domain === 'ship'
+              ? buildShipModuleArt(shiftedMod, def, modBaseY + 0.04, 0.94, false, palette, col)
+              : buildStationModuleArt(shiftedMod, def, modBaseY + 0.04, 0.94, false, palette, col);
+          ghostArt.extrudeGroup.scale.y = yScale;
+          this.ghostExtrudeTargets.push(ghostArt.extrudeGroup);
+          this.previewGroup.add(ghostArt.root);
+          this.addFlatRectGhost(x0, z0, x1, z1, modBaseY + 0.06, col, 0.34);
+        } else if (detailedModules && def.id === 'BPO_StationCorner_01') {
+          const [cx, cy] = getModuleCenterM(shiftedMod, def);
+          const padSurf: StationFloorSurfaceDef = { ...def.floors[0], minX: -7.9, maxX: 7.9, minY: -7.9, maxY: 7.9 };
+          const shapeGeo = createFloorShapeGeometry(padSurf, 3.2);
+          const rimLine = createCrispLineSegments(edgesToPositions(new THREE.EdgesGeometry(shapeGeo)), {
+            color: col,
+            opacity: 0.94,
+            widthPx: 1.35,
+            depthTest: false,
+          });
+          shapeGeo.dispose();
+          rimLine.position.set(cx, modBaseY + 0.08, cy);
+          rimLine.rotation.y = -shiftedMod.rotation * (Math.PI / 2);
+          this.previewGroup.add(rimLine);
+        } else if (detailedModules && def.id === 'BPO_Dock_2') {
+          const ghostGantry = buildIndustrialDockGantryArt(shiftedMod, def, modBaseY + 0.04, 0.94, false, palette, col);
+          ghostGantry.extrudeGroup.scale.y = yScale;
+          this.ghostExtrudeTargets.push(ghostGantry.extrudeGroup);
+          this.previewGroup.add(ghostGantry.root);
+          const y = modBaseY + 0.08;
+          dst.push(
+            x0, y, z0, x1, y, z0,
+            x1, y, z0, x1, y, z1,
+            x1, y, z1, x0, y, z1,
+            x0, y, z1, x0, y, z0
           );
+        } else {
+          const y = modBaseY + 0.08;
+          dst.push(
+            x0, y, z0, x1, y, z0,
+            x1, y, z0, x1, y, z1,
+            x1, y, z1, x0, y, z1,
+            x0, y, z1, x0, y, z0
+          );
+          if (hu > 1) {
+            const yTop = modBaseY + this.activeFloorSpacing + 0.08;
+            dst.push(
+              x0, yTop, z0, x1, yTop, z0,
+              x1, yTop, z0, x1, yTop, z1,
+              x1, yTop, z1, x0, yTop, z1,
+              x0, yTop, z1, x0, yTop, z0
+            );
+          }
+        }
+
+        if (detailedModules) {
+          this.addGhostConnectors(this.previewLineBatch!, shiftedMod, def, palette, col);
         }
       }
 
-      const maxGhostBlds = 2500;
-      const stepBld = bp.buildings.length > maxGhostBlds ? Math.ceil(bp.buildings.length / maxGhostBlds) : 1;
-      for (let i = 0; i < bp.buildings.length; i += stepBld) {
+      // Buildings: zero decimation! Detailed machine line art up to 240 non-belt buildings; crisp batched footprints + chevrons for all
+      let nonBeltCount = 0;
+      for (const b of bp.buildings) {
+        const def = getBuildableDef(b.type);
+        if (def && def.kind !== 'belt') nonBeltCount++;
+      }
+      const detailedMachines = nonBeltCount <= 240;
+      const bldBadById = new Map<string, boolean>();
+
+      for (let i = 0; i < bp.buildings.length; i++) {
         const b = bp.buildings[i];
         const def = getBuildableDef(b.type);
         if (!def) continue;
         const [w, d] = getBuildingSizeCells(def, b.rotation);
         const isBad = validation.buildingIssues[i] !== null;
+        bldBadById.set(b.id, isBad);
+        const col = isBad ? palette.invalidGhost : palette.validGhost;
         const x = b.x + shiftX;
         const y = b.y + shiftY;
         const floor = b.floor + anchor.floor;
-        const drawY = floor * this.activeFloorSpacing + 0.09;
+        const bldBaseY = floor * this.activeFloorSpacing;
+        const drawY = bldBaseY + 0.09;
         const dst = isBad ? invalidPts : validPts;
-        dst.push(
-          x + 0.1, drawY, y + 0.1, x + w - 0.1, drawY, y + 0.1,
-          x + w - 0.1, drawY, y + 0.1, x + w - 0.1, drawY, y + d - 0.1,
-          x + w - 0.1, drawY, y + d - 0.1, x + 0.1, drawY, y + d - 0.1,
-          x + 0.1, drawY, y + d - 0.1, x + 0.1, drawY, y + 0.1
+
+        if (def.kind === 'belt') {
+          dst.push(
+            x + 0.14, drawY, y + 0.14, x + 0.86, drawY, y + 0.14,
+            x + 0.86, drawY, y + 0.14, x + 0.86, drawY, y + 0.86,
+            x + 0.86, drawY, y + 0.86, x + 0.14, drawY, y + 0.86,
+            x + 0.14, drawY, y + 0.86, x + 0.14, drawY, y + 0.14
+          );
+          addDirectionalChevron(
+            this.previewLineBatch!,
+            0.3,
+            col,
+            0.94,
+            x + 0.5,
+            drawY + 0.01,
+            y + 0.5,
+            b.rotation
+          );
+        } else if (detailedMachines) {
+          const shiftedBld: PlacedBuilding = {
+            ...b,
+            id: `__stamp_bld_${i}`,
+            x,
+            y,
+            floor,
+          };
+          const ghostArt = buildMachineLineArt(shiftedBld, def, bldBaseY + 0.05, 0.94, false, palette, col);
+          ghostArt.extrudeGroup.scale.y = yScale;
+          this.ghostExtrudeTargets.push(ghostArt.extrudeGroup);
+          this.previewGroup.add(ghostArt.root);
+          dst.push(
+            x + 0.05, drawY, y + 0.05, x + w - 0.05, drawY, y + 0.05,
+            x + w - 0.05, drawY, y + 0.05, x + w - 0.05, drawY, y + d - 0.05,
+            x + w - 0.05, drawY, y + d - 0.05, x + 0.05, drawY, y + d - 0.05,
+            x + 0.05, drawY, y + d - 0.05, x + 0.05, drawY, y + 0.05
+          );
+        } else {
+          dst.push(
+            x + 0.08, drawY, y + 0.08, x + w - 0.08, drawY, y + 0.08,
+            x + w - 0.08, drawY, y + 0.08, x + w - 0.08, drawY, y + d - 0.08,
+            x + w - 0.08, drawY, y + d - 0.08, x + 0.08, drawY, y + d - 0.08,
+            x + 0.08, drawY, y + d - 0.08, x + 0.08, drawY, y + 0.08
+          );
+        }
+      }
+
+      // Draw dashed tunnel links for all paired underground belts inside the stamp blueprint
+      const ugLinks = computeUndergroundLinks(bp);
+      for (const link of ugLinks) {
+        const isBad = Boolean(bldBadById.get(link.fromId) || bldBadById.get(link.toId));
+        const linkCol = isBad ? palette.invalidGhost : palette.validGhost;
+        const ly = (link.floor + anchor.floor) * this.activeFloorSpacing + 0.11;
+        this.previewLineBatch!.add(
+          [
+            link.x1 + shiftX, ly, link.y1 + shiftY,
+            link.x2 + shiftX, ly, link.y2 + shiftY,
+          ],
+          { color: linkCol, opacity: 0.9, widthPx: 1.5, dashed: true, dashSize: 0.34, gapSize: 0.22 }
         );
       }
 
       this.previewLineBatch!.add(validPts, { color: palette.validGhost, opacity: 0.88, widthPx: 1.3 });
-      this.previewLineBatch!.add(invalidPts, { color: palette.invalidGhost, opacity: 0.9, widthPx: 1.35 });
+      this.previewLineBatch!.add(invalidPts, { color: palette.invalidGhost, opacity: 0.92, widthPx: 1.35 });
     }
   }
 

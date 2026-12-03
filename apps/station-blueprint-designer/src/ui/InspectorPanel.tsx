@@ -873,12 +873,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
     const updateDockSlot = (portIndex: number, nextItemId: string, nextMode?: 'unload' | 'load') => {
       const existing = (singleModule.dockPorts ?? []).filter((p) => p.portIndex !== portIndex);
-      if (nextItemId) {
-        const cur = singleModule.dockPorts?.find((p) => p.portIndex === portIndex);
+      const cur = singleModule.dockPorts?.find((p) => p.portIndex === portIndex);
+      const resolvedMode = nextMode ?? cur?.mode ?? 'unload';
+      if (nextItemId || resolvedMode === 'load') {
         existing.push({
           portIndex,
           itemId: nextItemId,
-          mode: nextMode ?? cur?.mode ?? 'unload',
+          mode: resolvedMode,
         });
       }
       onUpdateModuleConfig(singleModule.id, { dockPorts: existing });
@@ -949,10 +950,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       </span>
                       <button
                         type="button"
-                        className={`cad-btn dock-mode-btn ${curItem ? (curMode === 'load' ? 'accent' : '') : ''}`}
-                        disabled={!curItem}
+                        className={`cad-btn dock-mode-btn ${curMode === 'load' ? 'accent' : ''}`}
                         onClick={() =>
-                          curItem && updateDockSlot(wp.portIndex, curItem, curMode === 'load' ? 'unload' : 'load')
+                          updateDockSlot(wp.portIndex, curItem, curMode === 'load' ? 'unload' : 'load')
                         }
                       >
                         {curMode === 'load' ? t('装', 'Load') : t('卸', 'Unload')}

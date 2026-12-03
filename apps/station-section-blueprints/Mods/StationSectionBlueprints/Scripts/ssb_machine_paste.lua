@@ -182,10 +182,13 @@ function M.build_config_actions(step, options)
         end
         for index, filter in ipairs(container.logistic_filters or {}) do
             local item_id = filter.itemId or filter.item_id
+            local amount = filter.amount
+            if amount == nil then amount = 1 end
             actions[#actions + 1] = {
                 kind = "set_logistic_filter",
                 index = filter.index or index - 1,
                 item_id = item_id,
+                amount = amount,
                 action = filter.action or 0,
                 remove = filter.remove == true or item_id == "",
             }
@@ -567,8 +570,10 @@ local function dispatch_config_action(controller, machine_id, action, cache, pla
         elseif action.kind == "set_logistic_filter" then
             local item = resolve_item(action.item_id, cache)
             if item ~= true and not item then error("item_not_found:" .. tostring(action.item_id)) end
+            local amount = action.amount
+            if amount == nil then amount = 1 end
             command = assert(command_cdo("/Script/MainSequence.Default__LogisticFilterInput"))
-                :CreateInputLogisticFilter(action.index, { Item = item ~= true and item or nil, Amount = 1 },
+                :CreateInputLogisticFilter(action.index, { Item = item ~= true and item or nil, Amount = amount },
                     action.action, action.remove)
         elseif action.kind == "set_creative_container" then
             local item = resolve_item(action.item_id, cache)

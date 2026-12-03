@@ -41,6 +41,8 @@ export interface CrispLineOptions {
   lodTier?: CrispLineLodTier;
   /** Explicit deterministic renderOrder override (prevents transparent boundingSphere Z-sort inversions!) */
   renderOrder?: number;
+  /** Whether to test against the scene depth buffer (default true; false for always-visible preview/ghost overlays) */
+  depthTest?: boolean;
 }
 
 /** Default deterministic renderOrder per semantic line tier on the focus floor */
@@ -70,7 +72,7 @@ export function createCrispLineMaterial(opts: CrispLineOptions): LineMaterial {
     transparent: true,
     opacity,
     depthWrite: false,
-    depthTest: true,
+    depthTest: opts.depthTest ?? true,
     worldUnits: false,
     dashed: Boolean(opts.dashed),
     dashSize: opts.dashSize ?? 0.35,
@@ -188,6 +190,7 @@ export class CrispLineBatcher {
       opts.gapSize ?? 0.28,
       opts.lodTier ?? 'primary',
       opts.renderOrder ?? '',
+      opts.depthTest === false ? 0 : 1,
     ].join('|');
     let bucket = this.buckets.get(key);
     if (!bucket) {

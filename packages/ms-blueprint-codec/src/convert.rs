@@ -105,6 +105,13 @@ pub fn sav_bytes_to_canonical(sav_bytes: &[u8]) -> Result<(BlueprintDocument, Co
         .get("Type_0")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
+    if let Some(ft) = frame_type.as_deref() {
+        if ft.ends_with("SHIP") || ft.ends_with("SHIP_PRESET") {
+            bail!(
+                "原生飞船蓝图 (`{ft}`) 暂不支持直接导入空间站编解码器（飞船采用 8m/4m 独立步进），请导入空间站 `.sav` 蓝图。"
+            );
+        }
+    }
     let version = bp.get("Version_0").and_then(Value::as_i64);
     let name = read_display_name(bp);
     let mut warnings = Vec::new();
@@ -197,10 +204,14 @@ pub fn sav_bytes_to_canonical(sav_bytes: &[u8]) -> Result<(BlueprintDocument, Co
                         }
                         let mut ports = Vec::new();
                         for (slot, f) in cfg.filters.iter().enumerate() {
-                            if !f.item_native.is_empty() {
+                            if !f.item_native.is_empty() || f.b_loading {
                                 ports.push(DockPortConfig {
                                     port_index: slot as i32,
-                                    item_id: item_native_to_canonical(&f.item_native),
+                                    item_id: if f.item_native.is_empty() {
+                                        String::new()
+                                    } else {
+                                        item_native_to_canonical(&f.item_native)
+                                    },
                                     mode: if f.b_loading {
                                         "load".to_owned()
                                     } else {
@@ -618,7 +629,11 @@ fn encode_default_machine_config(
             for p in ports {
                 if p.port_index >= 0 && (p.port_index as usize) < filters.len() {
                     filters[p.port_index as usize] = DockFilterEntry {
-                        item_native: item_canonical_to_native(&p.item_id),
+                        item_native: if p.item_id.is_empty() {
+                            String::new()
+                        } else {
+                            item_canonical_to_native(&p.item_id)
+                        },
                         b_loading: p.mode == "load",
                     };
                 }
@@ -649,6 +664,41 @@ fn encode_default_machine_config(
         });
     }
     fallback_bytes.to_vec()
+}
+
+pub(crate) fn resolve_effective_container_filters(
+    building: &PlacedBuilding,
+) -> Vec<LogisticFilterEntry> {
+    let meta = building.native_meta.as_ref();
+    let meta_by_item: HashMap<&str, &LogisticFilterEntry> = meta
+        .map(|native_meta| {
+            native_meta
+                .logistic_filters
+                .iter()
+                .map(|filter| (filter.item_id.as_str(), filter))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(items) = &building.filter_items {
+        items
+            .iter()
+            .map(|item| {
+                if let Some(previous) = meta_by_item.get(item.as_str()) {
+                    (*previous).clone()
+                } else {
+                    LogisticFilterEntry {
+                        item_id: item.clone(),
+                        amount: 0,
+                        action: 0,
+                    }
+                }
+            })
+            .collect()
+    } else if let Some(native_meta) = meta {
+        native_meta.logistic_filters.clone()
+    } else {
+        Vec::new()
+    }
 }
 
 pub(crate) fn encode_building_config(
@@ -700,33 +750,7 @@ pub(crate) fn encode_building_config(
                 }
             }
             let meta = building.native_meta.as_ref();
-            let meta_by_item: HashMap<&str, &LogisticFilterEntry> = meta
-                .map(|native_meta| {
-                    native_meta
-                        .logistic_filters
-                        .iter()
-                        .map(|filter| (filter.item_id.as_str(), filter))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let logistic_filters = if let Some(items) = &building.filter_items {
-                items
-                    .iter()
-                    .map(|item| {
-                        if let Some(previous) = meta_by_item.get(item.as_str()) {
-                            (*previous).clone()
-                        } else {
-                            LogisticFilterEntry {
-                                item_id: item.clone(),
-                                amount: 0,
-                                action: 0,
-                            }
-                        }
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
+            let logistic_filters = resolve_effective_container_filters(building);
             encode_container_config(
                 &ContainerConfig {
                     b_creative: meta
@@ -929,12 +953,15 @@ pub fn canonical_to_sav_bytes(
                 .get(&b.building_type)
                 .and_then(|def| def.max_length)
                 .unwrap_or(8);
+            // Build 26885430 binary-verified: Length = clamp(Length, 2, MaxLength), span = Length - 1
+            let max_span = (max_len - 1).max(1);
 
-            // 1) Try explicit encoded partner first
+            // 1) Try explicit encoded partner first (must match same building_type & valid max_span!)
             let mut partner: Option<&PlacedBuilding> = None;
             if let Some(pid) = &b.underground_partner_id {
                 if let Some(&cand) = bld_by_id.get(pid.as_str()) {
-                    if cand.underground_mode.as_deref() == Some("out")
+                    if cand.building_type == b.building_type
+                        && cand.underground_mode.as_deref() == Some("out")
                         && cand.floor == b.floor
                         && cand.rotation % 4 == rot
                         && !consumed_ug.contains(&cand.id)
@@ -943,14 +970,14 @@ pub fn canonical_to_sav_bytes(
                         let vy = cand.y - b.y;
                         let along = vx * dx + vy * dy;
                         let perp = vx * dy - vy * dx;
-                        if perp == 0 && along >= 1 {
+                        if perp == 0 && along >= 1 && along <= max_span {
                             partner = Some(cand);
                         }
                     }
                 }
             }
 
-            // 2) Fallback: nearest collinear unpaired exit of same type/rotation within max_len
+            // 2) Fallback: nearest collinear unpaired exit of same type/rotation within max_span
             if partner.is_none() {
                 let mut best_dist = i32::MAX;
                 for cand in &doc.buildings {
@@ -966,7 +993,7 @@ pub fn canonical_to_sav_bytes(
                     let vy = cand.y - b.y;
                     let along = vx * dx + vy * dy;
                     let perp = vx * dy - vy * dx;
-                    if perp == 0 && along >= 1 && along <= max_len && along < best_dist {
+                    if perp == 0 && along >= 1 && along <= max_span && along < best_dist {
                         best_dist = along;
                         partner = Some(cand);
                     }
@@ -999,6 +1026,17 @@ pub fn canonical_to_sav_bytes(
                 "SerializedMachineConfig_0": { "Byte": encode_underground_length(length) }
             }));
             continue;
+        }
+
+        if b.building_type == "DAT_SignWall"
+            && b.label
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+        {
+            warnings.push(format!(
+                "路牌 `{}` ({},{},L{}) 的自定义文字不会被原生 .sav 保存（USignpostObject 无配置序列化）。",
+                b.id, b.x, b.y, b.floor
+            ));
         }
 
         let mid = alloc_id(b.native_meta.as_ref().and_then(|nm| nm.machine_id));
@@ -1055,8 +1093,13 @@ pub fn canonical_to_sav_bytes(
                 .and_then(|nm| nm.camera_rotation.clone())
                 .unwrap_or_else(|| json!({ "x": -55.0, "y": 4.0, "z": 0.0 }));
 
+            let version = doc
+                .native_meta
+                .as_ref()
+                .and_then(|nm| nm.version)
+                .unwrap_or(1);
             json!({
-                "Version_0": 1,
+                "Version_0": version,
                 "DisplayName_0": {
                     "flags": 2,
                     "variant": { "None": { "culture_invariant": doc.name } }

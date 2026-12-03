@@ -23,6 +23,7 @@
 import { CATALOG, getBuildableDef, getModuleDef, getRecipeDef } from './catalog';
 import {
   FLOOR_HEIGHT_M,
+  computeUndergroundLinks,
   STATION_UNIT_M,
   getBuildingSizeCells,
   getModuleCenterM,
@@ -1303,20 +1304,12 @@ function runLayer4MultiRegime(
       }
     }
 
-    // Build reverse underground map (out -> in)
+    // Build reverse underground map (out -> in) via unified computeUndergroundLinks source of truth
     const ugOutToIn = new Map<string, PlacedBuilding>();
-    const ugs = doc.buildings.filter((b) => getBuildableDef(b.type)?.kind === 'underground');
-    for (const b of ugs) {
-      if (b.undergroundMode !== 'in') continue;
-      const [dx, dy] = rotationToDelta(b.rotation);
-      const maxLen = getBuildableDef(b.type)?.maxLength ?? 8;
-      for (let dist = 1; dist <= maxLen; dist++) {
-        const cand = cellToBld.get(`${b.floor}:${b.x + dx * dist},${b.y + dy * dist}`);
-        if (cand && cand.type === b.type && cand.undergroundMode === 'out' && cand.rotation === b.rotation) {
-          ugOutToIn.set(cand.id, b);
-          break;
-        }
-      }
+    const bldById = new Map(doc.buildings.map((b) => [b.id, b]));
+    for (const link of computeUndergroundLinks(doc)) {
+      const inBld = bldById.get(link.fromId);
+      if (inBld) ugOutToIn.set(link.toId, inBld);
     }
 
     const q: string[] = [...sink.inboundCells];

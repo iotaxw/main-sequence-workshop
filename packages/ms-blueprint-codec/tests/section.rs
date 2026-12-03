@@ -702,13 +702,73 @@ fn build_plan_emits_structured_live_configuration() {
     assert_eq!(splitter_step.config_kind, MachineConfigKind::Splitter);
     let splitter_config = splitter_step.splitter.as_ref().unwrap();
     assert_eq!(splitter_config.priority_in, Some(0));
-    assert_eq!(splitter_config.priority_out, Some(2));
-    assert_eq!(splitter_config.disabled_ports, Some(vec![1]));
+    assert_eq!(splitter_config.priority_out, Some(1));
+    assert_eq!(splitter_config.disabled_ports, Some(vec![0]));
+    assert_eq!(
+        splitter_config
+            .port_filters
+            .as_ref()
+            .and_then(|m| m.get("1"))
+            .map(String::as_str),
+        Some("ITEM_WaterIce")
+    );
     let splitter_raw = decode_splitter_config(&decode_hex(&splitter_step.raw_config_hex)).unwrap();
     assert_eq!(splitter_raw.filters_native[1], "waterice");
     assert_eq!(splitter_raw.priority_output_index, 1);
     assert_eq!(splitter_raw.priority_input_index, 0);
     assert_eq!(splitter_raw.port_states, vec![0, 1, 1]);
+
+    // Also verify balancer 0-based native slot conversion & container filter_items fallback
+    let mut balancer = building("balancer", "DAT_BeltBalancer_02", 4, 2, 0, 0);
+    balancer.priority_in = Some(1);
+    balancer.priority_out = Some(3);
+    balancer.disabled_ports = Some(vec![2]);
+    balancer.port_filters = Some(BTreeMap::from([(
+        "3".to_owned(),
+        "ITEM_TitaniumPlates".to_owned(),
+    )]));
+    let mut plain_container = building("plain_container", "DAT_Container", 7, 5, 0, 0);
+    plain_container.filter_items = Some(vec!["ITEM_HydrogenFuel".to_owned()]);
+    let doc2 = document(
+        vec![placed_module(1, "BPO_Station_02A", 0, 0, 0, 0)],
+        vec![balancer, plain_container],
+    );
+    let plan2 = transform_section(
+        &doc2,
+        &SectionTransform {
+            dgx: 0,
+            dgy: 0,
+            dfloor: 0,
+            drot: 0,
+        },
+    )
+    .unwrap();
+    let bal_step = plan2
+        .machine_build_plan
+        .iter()
+        .find(|s| s.id == "balancer")
+        .unwrap();
+    let bal_cfg = bal_step.splitter.as_ref().unwrap();
+    assert_eq!(bal_cfg.priority_in, Some(1));
+    assert_eq!(bal_cfg.priority_out, Some(1));
+    assert_eq!(bal_cfg.disabled_ports, Some(vec![0]));
+    assert_eq!(
+        bal_cfg
+            .port_filters
+            .as_ref()
+            .and_then(|m| m.get("1"))
+            .map(String::as_str),
+        Some("ITEM_TitaniumPlates")
+    );
+    let plain_cnt_step = plan2
+        .machine_build_plan
+        .iter()
+        .find(|s| s.id == "plain_container")
+        .unwrap();
+    let plain_cnt_cfg = plain_cnt_step.container.as_ref().unwrap();
+    assert_eq!(plain_cnt_cfg.logistic_filters.len(), 1);
+    assert_eq!(plain_cnt_cfg.logistic_filters[0].item_id, "ITEM_HydrogenFuel");
+    assert_eq!(plain_cnt_cfg.logistic_filters[0].amount, 0);
 
     let container_step = plan
         .machine_build_plan

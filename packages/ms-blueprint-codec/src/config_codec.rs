@@ -12,9 +12,26 @@ impl<'a> ByteReader<'a> {
         Self { buf, pos: 0 }
     }
 
-    #[allow(dead_code)]
     pub fn remaining(&self) -> usize {
         self.buf.len().saturating_sub(self.pos)
+    }
+
+    pub fn expect_eof(&self, ctx: &str) -> Result<()> {
+        if self.remaining() != 0 {
+            bail!(
+                "unexpected {} trailing byte(s) in {ctx} config",
+                self.remaining()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn read_config_version(&mut self, ctx: &str) -> Result<u16> {
+        let ver = self.read_u16()?;
+        if ver != 1 {
+            bail!("unsupported {ctx} config version {ver} (expected 1)");
+        }
+        Ok(ver)
     }
 
     pub fn read_u8(&mut self) -> Result<u8> {
@@ -117,7 +134,7 @@ impl<'a> ByteReader<'a> {
             let _key = self.read_fstring()?;
             Ok(Some(self.read_fstring()?))
         } else {
-            Ok(None)
+            bail!("unsupported FText history_type {history_type}");
         }
     }
 }
@@ -201,9 +218,10 @@ pub fn decode_assembler_config(bytes: &[u8]) -> Result<AssemblerConfig> {
         });
     }
     let mut r = ByteReader::new(bytes);
-    let _ver = r.read_u16()?;
+    let _ver = r.read_config_version("Assembler")?;
     let recipe_native = r.read_fstring()?;
     let port_states = r.read_u8_array()?;
+    r.expect_eof("Assembler")?;
     Ok(AssemblerConfig {
         recipe_native,
         port_states,
@@ -241,7 +259,7 @@ pub fn decode_container_config(
         });
     }
     let mut r = ByteReader::new(bytes);
-    let _ver = r.read_u16()?;
+    let _ver = r.read_config_version("Container")?;
     let b_creative = r.read_u32()? != 0;
     let creative_item_native = r.read_fstring()?;
     let b_creative_consume = r.read_u32()? != 0;
@@ -261,6 +279,7 @@ pub fn decode_container_config(
         });
     }
     let port_states = r.read_u8_array()?;
+    r.expect_eof("Container")?;
     Ok(ContainerConfig {
         b_creative,
         creative_item_native,
@@ -307,7 +326,7 @@ pub fn decode_splitter_config(bytes: &[u8]) -> Result<SplitterConfig> {
         });
     }
     let mut r = ByteReader::new(bytes);
-    let _ver = r.read_u16()?;
+    let _ver = r.read_config_version("Splitter")?;
     let filter_count = r.read_i32()?;
     if filter_count < 0 {
         bail!("negative Splitter Filters count {filter_count}");
@@ -321,6 +340,7 @@ pub fn decode_splitter_config(bytes: &[u8]) -> Result<SplitterConfig> {
     let priority_output_index = r.read_i32()?;
     let priority_input_index = r.read_i32()?;
     let port_states = r.read_u8_array()?;
+    r.expect_eof("Splitter")?;
     Ok(SplitterConfig {
         filters_native,
         priority_output_index,
@@ -347,9 +367,13 @@ pub fn decode_underground_length(bytes: &[u8]) -> Result<i32> {
         return Ok(2);
     }
     let mut r = ByteReader::new(bytes);
-    let _ver = r.read_u16()?;
+    let _ver = r.read_config_version("UndergroundBelt")?;
     let length = r.read_i32()?;
-    Ok(length.max(2))
+    r.expect_eof("UndergroundBelt")?;
+    if length < 2 {
+        bail!("invalid UndergroundBelt length {length} (minimum 2)");
+    }
+    Ok(length)
 }
 
 pub fn encode_underground_length(length: i32) -> Vec<u8> {
@@ -364,8 +388,10 @@ pub fn decode_mining_drone_bay_item(bytes: &[u8]) -> Result<String> {
         return Ok(String::new());
     }
     let mut r = ByteReader::new(bytes);
-    let _ver = r.read_u16()?;
-    r.read_fstring()
+    let _ver = r.read_config_version("MiningDroneBay")?;
+    let item = r.read_fstring()?;
+    r.expect_eof("MiningDroneBay")?;
+    Ok(item)
 }
 
 pub fn encode_mining_drone_bay_item(item_native: &str) -> Vec<u8> {
@@ -380,8 +406,10 @@ pub fn decode_elevator_or_teleporter_label(bytes: &[u8]) -> Result<Option<String
         return Ok(None);
     }
     let mut r = ByteReader::new(bytes);
-    let _ver = r.read_u16()?;
-    r.read_ftext_simple()
+    let _ver = r.read_config_version("ElevatorOrTeleporter")?;
+    let label = r.read_ftext_simple()?;
+    r.expect_eof("ElevatorOrTeleporter")?;
+    Ok(label)
 }
 
 pub fn encode_elevator_or_teleporter_label(label: Option<&str>) -> Vec<u8> {
@@ -413,7 +441,7 @@ pub fn decode_dock_config(bytes: &[u8]) -> Result<DockConfig> {
         });
     }
     let mut r = ByteReader::new(bytes);
-    let _ver = r.read_u16()?;
+    let _ver = r.read_config_version("Dock")?;
     let display_name = r.read_fstring()?;
     let count = r.read_i32()?;
     if count < 0 {
@@ -428,6 +456,7 @@ pub fn decode_dock_config(bytes: &[u8]) -> Result<DockConfig> {
             b_loading,
         });
     }
+    r.expect_eof("Dock")?;
     Ok(DockConfig {
         display_name,
         filters,

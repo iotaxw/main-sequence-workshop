@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$CatalogPath = (Join-Path $PSScriptRoot '../../../packages/ms-blueprint-codec/data/catalog-26639889.json'),
+    [string]$CatalogPath = (Join-Path $PSScriptRoot '../../../packages/ms-blueprint-codec/data/catalog.json'),
     [string]$OutputPath = (Join-Path $PSScriptRoot '../Mods/StationSectionBlueprints/Scripts/ssb_catalog_data.lua')
 )
 
@@ -8,8 +8,9 @@ $ErrorActionPreference = 'Stop'
 $catalogFullPath = [IO.Path]::GetFullPath($CatalogPath)
 $outputFullPath = [IO.Path]::GetFullPath($OutputPath)
 $catalog = Get-Content -LiteralPath $catalogFullPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if ([string]$catalog.game.buildId -ne '26639889') {
-    throw "Unexpected game build: $($catalog.game.buildId)"
+$gameBuild = [string]$catalog.game.buildId
+if ([string]::IsNullOrWhiteSpace($gameBuild)) {
+    throw 'Catalog is missing game.buildId.'
 }
 
 function Lua-String([object]$Value) {
@@ -71,7 +72,7 @@ if ($modules.Count -ne 27 -or $buildables.Count -ne 36) {
 $lines = [Collections.Generic.List[string]]::new()
 $lines.Add('local M = {}')
 $lines.Add('')
-$lines.Add('M.game_build = "26639889"')
+$lines.Add("M.game_build = $((Lua-String $gameBuild))")
 $lines.Add('')
 $lines.Add('M.modules = {')
 foreach ($module in $modules) {

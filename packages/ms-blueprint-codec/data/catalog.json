@@ -106,7 +106,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_01"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_01",
+      "weightT": 20,
+      "hull": 30
     },
     {
       "id": "BPO_Station_2x1",
@@ -169,7 +171,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_2x1"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_2x1",
+      "weightT": 20,
+      "hull": 30
     },
     {
       "id": "BPO_Station_02A",
@@ -304,7 +308,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_02A"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_02A",
+      "weightT": 80,
+      "hull": 120
     },
     {
       "id": "BPO_Station_02",
@@ -550,7 +556,9 @@
           "note": "二层回字形挑台（宽3格，中央24×24挑空中空，二进制核验可建）"
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_02"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_02",
+      "weightT": 160,
+      "hull": 240
     },
     {
       "id": "BPO_StationAdapter_01",
@@ -649,7 +657,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationAdapter_01"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationAdapter_01",
+      "weightT": 20,
+      "hull": 30
     },
     {
       "id": "BPO_Station_03",
@@ -736,7 +746,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_03"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Station_03",
+      "weightT": 160,
+      "hull": 240
     },
     {
       "id": "BPO_StationCorner_01",
@@ -799,7 +811,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationCorner_01"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationCorner_01",
+      "weightT": 20,
+      "hull": 30
     },
     {
       "id": "BPO_StationCorridor_01",
@@ -862,7 +876,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationCorridor_01"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationCorridor_01",
+      "weightT": 20,
+      "hull": 30
     },
     {
       "id": "BPO_StationCorridor_02",
@@ -925,7 +941,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationCorridor_02"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationCorridor_02",
+      "weightT": 20,
+      "hull": 30
     },
     {
       "id": "BPO_ElevatorBlock_03",
@@ -1065,7 +1083,9 @@
           "note": "内置1×1垂直电梯井与8个跨层传送带接口"
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ElevatorBlock_03"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ElevatorBlock_03",
+      "weightT": 20,
+      "hull": 30
     },
     {
       "id": "BPO_ElevatorBlock_02A",
@@ -1269,7 +1289,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ElevatorBlock_02A"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ElevatorBlock_02A",
+      "weightT": 160,
+      "hull": 240
     },
     {
       "id": "BPO_StationTurretBlock_01",
@@ -1305,7 +1327,9 @@
       "hasFactoryFloor": false,
       "floors": [],
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationTurretBlock_01",
-      "powerKW": 6000
+      "powerKW": 6000,
+      "weightT": 10,
+      "hull": 30
     },
     {
       "id": "BPO_StationArmour_01",
@@ -1332,7 +1356,10 @@
       "connectors": [],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationArmour_01"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationArmour_01",
+      "mirrorId": "BPO_StationArmour_01B",
+      "weightT": 10,
+      "hull": 30
     },
     {
       "id": "BPO_StationArmour_01B",
@@ -1359,7 +1386,11 @@
       "connectors": [],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationArmour_01B"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_StationArmour_01B",
+      "mirrorId": "BPO_StationArmour_01",
+      "isMirrorVariant": true,
+      "weightT": 10,
+      "hull": 30
     },
     {
       "id": "BPO_Dock",
@@ -1394,7 +1425,9 @@
       ],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Dock"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Dock",
+      "weightT": 10,
+      "hull": 20
     },
     {
       "id": "BPO_Dock_2",
@@ -1481,7 +1514,9 @@
           ]
         }
       ],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Dock_2"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_Dock_2",
+      "weightT": 10,
+      "hull": 20
     },
     {
       "id": "BPO_CommandModule",
@@ -1516,7 +1551,9 @@
       ],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_CommandModule"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_CommandModule",
+      "weightT": 10,
+      "hull": 30
     },
     {
       "id": "BPO_ScannerModule",
@@ -1551,7 +1588,9 @@
       ],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ScannerModule"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ScannerModule",
+      "weightT": 10,
+      "hull": 30
     },
     {
       "id": "BPO_MiningDroneBayBlock",
@@ -1587,7 +1626,9 @@
       "hasFactoryFloor": false,
       "floors": [],
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_MiningDroneBayBlock",
-      "powerKW": 6000
+      "powerKW": 6000,
+      "weightT": 10,
+      "hull": 20
     },
     {
       "id": "BPO_MiningDroneBayBlock_2",
@@ -1623,7 +1664,9 @@
       "hasFactoryFloor": false,
       "floors": [],
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_MiningDroneBayBlock_2",
-      "powerKW": 12000
+      "powerKW": 12000,
+      "weightT": 10,
+      "hull": 20
     },
     {
       "id": "BPO_SolarPanelBlock",
@@ -1666,7 +1709,9 @@
       "hasFactoryFloor": false,
       "floors": [],
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_SolarPanelBlock",
-      "powerGenKW": 12000
+      "powerGenKW": 12000,
+      "weightT": 5,
+      "hull": 5
     },
     {
       "id": "BPO_SolarPanelBlock_02",
@@ -1709,7 +1754,9 @@
       "hasFactoryFloor": false,
       "floors": [],
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_SolarPanelBlock_02",
-      "powerGenKW": 48000
+      "powerGenKW": 48000,
+      "weightT": 5,
+      "hull": 5
     },
     {
       "id": "BPO_SolarPanelBlock_03",
@@ -1752,7 +1799,9 @@
       "hasFactoryFloor": false,
       "floors": [],
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_SolarPanelBlock_03",
-      "powerGenKW": 288000
+      "powerGenKW": 288000,
+      "weightT": 5,
+      "hull": 5
     },
     {
       "id": "BPO_DeepSpaceObservatory",
@@ -1788,7 +1837,9 @@
       "hasFactoryFloor": false,
       "floors": [],
       "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_DeepSpaceObservatory",
-      "powerKW": 96000
+      "powerKW": 96000,
+      "weightT": 160,
+      "hull": 240
     },
     {
       "id": "BPO_ShipyardCore",
@@ -1837,7 +1888,9 @@
       ],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipyardCore"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipyardCore",
+      "weightT": 10,
+      "hull": 20
     },
     {
       "id": "BPO_ShipyardCore_02",
@@ -1893,7 +1946,9 @@
       ],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipyardCore_02"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipyardCore_02",
+      "weightT": 10,
+      "hull": 20
     },
     {
       "id": "BPO_ShipyardSide",
@@ -1942,7 +1997,9 @@
       ],
       "hasFactoryFloor": false,
       "floors": [],
-      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipyardSide"
+      "sourceAsset": "/Game/Blueprints/BuildingBlocks/BPO_ShipyardSide",
+      "weightT": 10,
+      "hull": 20
     }
   ],
   "buildables": [
@@ -2714,7 +2771,8 @@
       ],
       "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_MatSciLab",
-      "powerKW": 6000
+      "powerKW": 6000,
+      "researchTypeId": "DAT_MaterialScience"
     },
     {
       "id": "DAT_CompSciLab",
@@ -2743,7 +2801,8 @@
       ],
       "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_CompSciLab",
-      "powerKW": 6000
+      "powerKW": 6000,
+      "researchTypeId": "DAT_ComputationScience"
     },
     {
       "id": "DAT_ElectroSciLab",
@@ -2772,7 +2831,8 @@
       ],
       "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_ElectroSciLab",
-      "powerKW": 12000
+      "powerKW": 12000,
+      "researchTypeId": "DAT_ElectromagneticScience"
     },
     {
       "id": "DAT_QuantumSciLab",
@@ -2808,7 +2868,8 @@
       ],
       "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_QuantumSciLab",
-      "powerKW": 12000
+      "powerKW": 12000,
+      "researchTypeId": "DAT_QuantumScience"
     },
     {
       "id": "DAT_AstroSciLab",
@@ -2837,7 +2898,8 @@
       ],
       "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_AstroSciLab",
-      "powerKW": 12000
+      "powerKW": 12000,
+      "researchTypeId": "DAT_AstronomyScience"
     },
     {
       "id": "DAT_XenoSciLab",
@@ -2866,7 +2928,8 @@
       ],
       "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_XenoSciLab",
-      "powerKW": 12000
+      "powerKW": 12000,
+      "researchTypeId": "DAT_XenobiologyScience"
     },
     {
       "id": "DAT_RelicAnalyzer",
@@ -2895,7 +2958,8 @@
       ],
       "configurablePorts": false,
       "sourceAsset": "/Game/Data/Buildables/DAT_RelicAnalyzer",
-      "powerKW": 6000
+      "powerKW": 6000,
+      "researchTypeId": "DAT_AlienTechnology"
     },
     {
       "id": "DAT_ConveyorBelt",
@@ -3521,7 +3585,9 @@
         }
       ],
       "configurablePorts": true,
-      "sourceAsset": "/Game/Data/Buildables/DAT_Container"
+      "sourceAsset": "/Game/Data/Buildables/DAT_Container",
+      "inventorySlots": 16,
+      "stackBonusMultiplier": 0
     },
     {
       "id": "DAT_Container_2",
@@ -3654,7 +3720,9 @@
         }
       ],
       "configurablePorts": true,
-      "sourceAsset": "/Game/Data/Buildables/DAT_Container_2"
+      "sourceAsset": "/Game/Data/Buildables/DAT_Container_2",
+      "inventorySlots": 32,
+      "stackBonusMultiplier": 10
     },
     {
       "id": "DAT_Chair",
@@ -3749,6 +3817,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 0
     },
@@ -3760,6 +3829,7 @@
       "shortCode": "ET",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 1
     },
@@ -3774,6 +3844,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 2
     },
@@ -3785,6 +3856,7 @@
       "shortCode": "EN",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 3
     },
@@ -3799,6 +3871,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 4
     },
@@ -3810,6 +3883,7 @@
       "shortCode": "EC",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 5
     },
@@ -3824,6 +3898,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 6
     },
@@ -3838,6 +3913,8 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
+      "fuelMJ": 48,
       "availability": "reachable",
       "nativeOrder": 7
     },
@@ -3852,6 +3929,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 8
     },
@@ -3866,6 +3944,8 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
+      "fuelMJ": 576,
       "availability": "reachable",
       "nativeOrder": 9
     },
@@ -3880,6 +3960,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 10
     },
@@ -3894,6 +3975,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 11
     },
@@ -3908,6 +3990,7 @@
       "tags": [
         "ore"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 12
     },
@@ -3919,6 +4002,7 @@
       "shortCode": "PR",
       "category": "raw",
       "registryCategory": "Raw Resources",
+      "maxStackSize": 50,
       "availability": "reachable",
       "nativeOrder": 13
     },
@@ -3930,6 +4014,7 @@
       "shortCode": "TP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 14
     },
@@ -3941,6 +4026,7 @@
       "shortCode": "NP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 15
     },
@@ -3952,6 +4038,7 @@
       "shortCode": "CP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 16
     },
@@ -3963,6 +4050,7 @@
       "shortCode": "IP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 17
     },
@@ -3974,6 +4062,8 @@
       "shortCode": "HF",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
+      "fuelMJ": 288,
       "availability": "reachable",
       "nativeOrder": 18
     },
@@ -3988,6 +4078,8 @@
       "tags": [
         "warpfuel"
       ],
+      "maxStackSize": 25,
+      "fuelMJ": 1152,
       "availability": "reachable",
       "nativeOrder": 19
     },
@@ -4002,6 +4094,7 @@
       "tags": [
         "warpfuel"
       ],
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 20
     },
@@ -4013,6 +4106,7 @@
       "shortCode": "CO2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 21
     },
@@ -4024,6 +4118,7 @@
       "shortCode": "SW",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 22
     },
@@ -4035,6 +4130,7 @@
       "shortCode": "GR",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 23
     },
@@ -4046,6 +4142,9 @@
       "shortCode": "HP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 15,
+      "researchTypeId": "DAT_MaterialScience",
+      "researchValue": 1,
       "availability": "reachable",
       "nativeOrder": 24
     },
@@ -4057,6 +4156,7 @@
       "shortCode": "RP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 15,
       "availability": "reachable",
       "nativeOrder": 25
     },
@@ -4068,6 +4168,7 @@
       "shortCode": "AP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 15,
       "availability": "reachable",
       "nativeOrder": 26
     },
@@ -4079,6 +4180,7 @@
       "shortCode": "BM4",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 50,
       "availability": "reachable",
       "nativeOrder": 27
     },
@@ -4090,6 +4192,7 @@
       "shortCode": "SE",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 50,
       "availability": "reachable",
       "nativeOrder": 28
     },
@@ -4101,6 +4204,7 @@
       "shortCode": "SP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "unreachable-ea",
       "nativeOrder": 29
     },
@@ -4112,6 +4216,7 @@
       "shortCode": "LF",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 30
     },
@@ -4123,6 +4228,7 @@
       "shortCode": "SF",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 31
     },
@@ -4134,6 +4240,7 @@
       "shortCode": "MC2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 32
     },
@@ -4145,6 +4252,7 @@
       "shortCode": "CA",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 33
     },
@@ -4156,6 +4264,7 @@
       "shortCode": "CC2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 34
     },
@@ -4167,6 +4276,9 @@
       "shortCode": "SC",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
+      "researchTypeId": "DAT_QuantumScience",
+      "researchValue": 5,
       "availability": "reachable",
       "nativeOrder": 35
     },
@@ -4178,6 +4290,9 @@
       "shortCode": "BC",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
+      "researchTypeId": "DAT_ComputationScience",
+      "researchValue": 1,
       "availability": "reachable",
       "nativeOrder": 36
     },
@@ -4189,6 +4304,7 @@
       "shortCode": "AC",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 37
     },
@@ -4200,6 +4316,7 @@
       "shortCode": "RG",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 38
     },
@@ -4211,6 +4328,9 @@
       "shortCode": "DA",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
+      "researchTypeId": "DAT_ElectromagneticScience",
+      "researchValue": 1,
       "availability": "reachable",
       "nativeOrder": 39
     },
@@ -4222,6 +4342,7 @@
       "shortCode": "MC",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 50,
       "availability": "reachable",
       "nativeOrder": 40
     },
@@ -4233,6 +4354,7 @@
       "shortCode": "SU",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 41
     },
@@ -4244,6 +4366,7 @@
       "shortCode": "CA2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 42
     },
@@ -4255,6 +4378,7 @@
       "shortCode": "MU",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 43
     },
@@ -4266,6 +4390,7 @@
       "shortCode": "RK",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 44
     },
@@ -4277,6 +4402,7 @@
       "shortCode": "HR",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "unreachable-ea",
       "nativeOrder": 45
     },
@@ -4288,6 +4414,7 @@
       "shortCode": "ER",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "unreachable-ea",
       "nativeOrder": 46
     },
@@ -4299,6 +4426,7 @@
       "shortCode": "MI",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 5,
       "availability": "reachable",
       "nativeOrder": 47
     },
@@ -4310,6 +4438,7 @@
       "shortCode": "SS",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 48
     },
@@ -4321,6 +4450,7 @@
       "shortCode": "ES",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 49
     },
@@ -4332,6 +4462,9 @@
       "shortCode": "ES2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
+      "researchTypeId": "DAT_AstronomyScience",
+      "researchValue": 3,
       "availability": "reachable",
       "nativeOrder": 50
     },
@@ -4343,6 +4476,7 @@
       "shortCode": "NU",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 51
     },
@@ -4354,6 +4488,7 @@
       "shortCode": "XE2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 52
     },
@@ -4365,6 +4500,7 @@
       "shortCode": "XE",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 53
     },
@@ -4376,6 +4512,7 @@
       "shortCode": "XE3",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 54
     },
@@ -4387,6 +4524,7 @@
       "shortCode": "BI2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 55
     },
@@ -4398,6 +4536,7 @@
       "shortCode": "EN2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 56
     },
@@ -4409,6 +4548,7 @@
       "shortCode": "AP2",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 57
     },
@@ -4420,6 +4560,7 @@
       "shortCode": "BP",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 58
     },
@@ -4431,6 +4572,9 @@
       "shortCode": "BI",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
+      "researchTypeId": "DAT_XenobiologyScience",
+      "researchValue": 1,
       "availability": "reachable",
       "nativeOrder": 59
     },
@@ -4442,6 +4586,7 @@
       "shortCode": "CC",
       "category": "item",
       "registryCategory": "Crafting Items",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 60
     },
@@ -4453,6 +4598,9 @@
       "shortCode": "RS",
       "category": "relic",
       "registryCategory": "Relic Technology",
+      "maxStackSize": 25,
+      "researchTypeId": "DAT_AlienTechnology",
+      "researchValue": 1,
       "availability": "reachable",
       "nativeOrder": 61
     },
@@ -4464,6 +4612,7 @@
       "shortCode": "RC2",
       "category": "relic",
       "registryCategory": "Relic Technology",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 62
     },
@@ -4475,6 +4624,7 @@
       "shortCode": "RC",
       "category": "relic",
       "registryCategory": "Relic Technology",
+      "maxStackSize": 25,
       "availability": "reachable",
       "nativeOrder": 63
     },
@@ -4486,6 +4636,7 @@
       "shortCode": "BM",
       "category": "equipment",
       "registryCategory": "Equipment",
+      "maxStackSize": 1,
       "availability": "reachable",
       "nativeOrder": 64
     },
@@ -4497,6 +4648,7 @@
       "shortCode": "BM2",
       "category": "equipment",
       "registryCategory": "Equipment",
+      "maxStackSize": 1,
       "availability": "reachable",
       "nativeOrder": 65
     },
@@ -4508,6 +4660,7 @@
       "shortCode": "BM3",
       "category": "equipment",
       "registryCategory": "Equipment",
+      "maxStackSize": 1,
       "availability": "reachable",
       "nativeOrder": 66
     },
@@ -4519,6 +4672,7 @@
       "shortCode": "EM",
       "category": "equipment",
       "registryCategory": "Equipment",
+      "maxStackSize": 1,
       "availability": "reachable",
       "nativeOrder": 67
     },
@@ -4530,6 +4684,7 @@
       "shortCode": "EM2",
       "category": "equipment",
       "registryCategory": "Equipment",
+      "maxStackSize": 1,
       "availability": "reachable",
       "nativeOrder": 68
     },
@@ -4541,6 +4696,7 @@
       "shortCode": "EM3",
       "category": "equipment",
       "registryCategory": "Equipment",
+      "maxStackSize": 1,
       "availability": "reachable",
       "nativeOrder": 69
     },
@@ -4552,6 +4708,7 @@
       "shortCode": "EX",
       "category": "equipment",
       "registryCategory": "Equipment",
+      "maxStackSize": 1,
       "availability": "reachable",
       "nativeOrder": 70
     }

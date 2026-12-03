@@ -1,4 +1,12 @@
-import { getBuildableDef, getItemNameZh, getModuleDef, getRecipeDef } from './catalog';
+import {
+  getBuildableDef,
+  getFuelItems,
+  getItemDef,
+  getItemNameZh,
+  getModuleDef,
+  getRecipeDef,
+  getResearchItemsForType,
+} from './catalog';
 import { inferElevatorPortLocalOutDir } from './belt-topology';
 import {
   computeUndergroundLinks,
@@ -7,6 +15,7 @@ import {
   getBuildingWorldPorts,
   getModuleCenterM,
   getModuleWorldDockPorts,
+  getUndergroundMaxSpan,
   isCellBuildable,
   normalizeRotation,
   rotateVec2,
@@ -97,8 +106,10 @@ export interface PowerBreakdown {
   minGenMW: number;
   /** Max generation from Solar Panels (12 / 48 / 288 MW each) */
   solarGenMW: number;
-  /** Max generation from Reactor Machines (48 MW each, requires fuel) */
+  /** Max rated generation from Reactor Machines (48 MW each when fueled) */
   reactorGenMW: number;
+  /** Actual fueled steady-state generation from Reactor Machines (0 MW when unfueled; fuelMJ * rate capped at 48 MW each) */
+  reactorActiveGenMW: number;
   /** Number of generator entities (solar modules + reactors) */
   generatorCount: number;
   /** Net power margin against peak load: maxGenMW - peakDrawMW (MW) */
@@ -712,7 +723,8 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
       const frontElev = elevatorPorts.get(cellKey(b.floor, fx, fy));
       const frontElevMatch = frontElev && b.rotation === oppositeRot(frontElev.outDir) ? frontElev : null;
       const frontDock = dockPorts.get(cellKey(b.floor, fx, fy));
-      const frontDockMatch = frontDock && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
+      const frontDockMatch =
+        frontDock && frontDock.mode !== 'unload' && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
       const { target: machHit, disabledHit } = findEnabledMachinePortAccepting(b.floor, b.x, b.y, b.rotation);
       if (machHit) {
         addEdge(b.id, machHit.building.id, speed, undefined, machHit.portIndex);
@@ -799,7 +811,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
           pushIssue(
             'error',
             'unpaired-underground',
-            `地下带 (${b.x},${b.y}) 未在 8 格射程内找到配对出/入口`,
+            `地下带 (${b.x},${b.y}) 未在 ${getUndergroundMaxSpan(def)} 格射程内找到配对出/入口`,
             b.floor,
             b.x,
             b.y,
@@ -812,7 +824,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
         const adjElevHits = elevatorAdjPorts.get(cellKey(b.floor, b.x, b.y));
         const matchedElevIn = adjElevHits?.filter((ep) => ep.outDir === b.rotation) ?? [];
         const adjDockHits = dockAdjPorts.get(cellKey(b.floor, b.x, b.y));
-        const matchedDockIn = adjDockHits?.find((dp) => dp.outDir === b.rotation);
+        const matchedDockIn = adjDockHits?.find((dp) => dp.mode !== 'load' && dp.outDir === b.rotation);
         if (matchedElevIn.length > 0) {
           entrySourceKind.set(b.id, 'elevator');
           for (const ep of matchedElevIn) {
@@ -830,7 +842,8 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
         const frontElev = elevatorPorts.get(cellKey(b.floor, fx, fy));
         const frontElevMatch = frontElev && b.rotation === oppositeRot(frontElev.outDir) ? frontElev : null;
         const frontDock = dockPorts.get(cellKey(b.floor, fx, fy));
-        const frontDockMatch = frontDock && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
+        const frontDockMatch =
+          frontDock && frontDock.mode !== 'unload' && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
         const { target: machHit, disabledHit } = findEnabledMachinePortAccepting(b.floor, b.x, b.y, b.rotation);
         if (machHit) {
           addEdge(b.id, machHit.building.id, speed, undefined, machHit.portIndex);
@@ -874,7 +887,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
       }
     } else if (def.kind === 'splitter') {
       const splAdjElev = elevatorAdjPorts.get(cellKey(b.floor, b.x, b.y))?.filter((ep) => ep.outDir === b.rotation) ?? [];
-      const splAdjDock = dockAdjPorts.get(cellKey(b.floor, b.x, b.y))?.find((dp) => dp.outDir === b.rotation);
+      const splAdjDock = dockAdjPorts.get(cellKey(b.floor, b.x, b.y))?.find((dp) => dp.mode !== 'load' && dp.outDir === b.rotation);
       if (splAdjElev.length > 0) {
         entrySourceKind.set(b.id, 'elevator');
         for (const ep of splAdjElev) {
@@ -935,7 +948,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
           continue;
         }
         const splDock = dockPorts.get(cellKey(b.floor, tx, ty));
-        if (splDock && pDir === oppositeRot(splDock.outDir)) {
+        if (splDock && splDock.mode !== 'unload' && pDir === oppositeRot(splDock.outDir)) {
           exitSinkKind.set(b.id, 'dock');
           boundaryExits.add(b.id);
           continue;
@@ -963,7 +976,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
           const ownY = Math.floor(wp.worldY + dy * 0.5);
           const balAdjElev =
             elevatorAdjPorts.get(cellKey(b.floor, ownX, ownY))?.filter((ep) => ep.outDir === b.rotation) ?? [];
-          const balAdjDock = dockAdjPorts.get(cellKey(b.floor, ownX, ownY))?.find((dp) => dp.outDir === b.rotation);
+          const balAdjDock = dockAdjPorts.get(cellKey(b.floor, ownX, ownY))?.find((dp) => dp.mode !== 'load' && dp.outDir === b.rotation);
           if (balAdjElev.length > 0) {
             entrySourceKind.set(b.id, 'elevator');
             for (const ep of balAdjElev) {
@@ -981,6 +994,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
           }
           continue;
         }
+        if (!wp.enabled) continue;
         const ownX = Math.floor(wp.worldX - dx * 0.5);
         const ownY = Math.floor(wp.worldY - dy * 0.5);
         const tx = wp.outsideCellX;
@@ -1019,7 +1033,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
           continue;
         }
         const balDock = dockPorts.get(cellKey(b.floor, tx, ty));
-        if (balDock && b.rotation === oppositeRot(balDock.outDir)) {
+        if (balDock && balDock.mode !== 'unload' && b.rotation === oppositeRot(balDock.outDir)) {
           exitSinkKind.set(b.id, 'dock');
           boundaryExits.add(b.id);
           continue;
@@ -1141,7 +1155,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
             ? nextB.filterItems[0]
             : undefined;
         const hint = e.filterItem ?? containerHint ?? cur.filterHint;
-        if (nextDef.kind === 'crafter' || nextDef.kind === 'research') {
+        if (nextDef.kind === 'crafter' || nextDef.kind === 'research' || nextDef.kind === 'reactor') {
           const inE = (inEdges.get(e.toId) ?? []).find((x) => x.fromId === cur.id);
           hits.push({ crafterId: e.toId, portIndex: inE?.portIndex ?? -1, filterHint: hint });
         } else if ((isLogistics(e.toId) || (traverseContainers && nextDef.kind === 'container')) && !visited.has(e.toId)) {
@@ -1334,21 +1348,43 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
       continue;
     }
 
-    const firstRec = getRecipeDef(buildingById.get(hits[0].crafterId)?.recipeId ?? '');
-    if (!firstRec || firstRec.inputs.length === 0) continue;
+    const getConsumerAcceptedItems = (consumerId: string): string[] => {
+      const cb = buildingById.get(consumerId);
+      const cDef = defById.get(consumerId);
+      if (!cb || !cDef) return [];
+      if (cDef.kind === 'crafter') {
+        const rec = getRecipeDef(cb.recipeId ?? '');
+        return rec ? rec.inputs.map((i) => i.itemId) : [];
+      }
+      if (cDef.kind === 'research') {
+        return getResearchItemsForType(cDef.researchTypeId).map((i) => i.id);
+      }
+      if (cDef.kind === 'reactor') {
+        return getFuelItems().map((i) => i.id);
+      }
+      return [];
+    };
 
-    const candidateItems = firstRec.inputs
-      .map((i) => i.itemId)
-      .filter((itemId) =>
-        hits.every((h) => {
-          const r = getRecipeDef(buildingById.get(h.crafterId)?.recipeId ?? '');
-          return !r || r.inputs.some((ri) => ri.itemId === itemId);
-        })
-      );
+    const firstAccepted = getConsumerAcceptedItems(hits[0].crafterId);
+    if (firstAccepted.length === 0) continue;
+
+    const candidateItems = firstAccepted.filter((itemId) =>
+      hits.every((h) => {
+        const accepted = getConsumerAcceptedItems(h.crafterId);
+        return accepted.length === 0 || accepted.includes(itemId);
+      })
+    );
     if (candidateItems.length === 0) continue;
 
     const { sortKey, symKey } = getEntryModuleSymSig(eb);
-    const targetRecipesSig = Array.from(new Set(hits.map((h) => buildingById.get(h.crafterId)?.recipeId ?? '')))
+    const targetRecipesSig = Array.from(
+      new Set(
+        hits.map((h) => {
+          const hb = buildingById.get(h.crafterId);
+          return hb?.recipeId ?? hb?.type ?? '';
+        })
+      )
+    )
       .sort()
       .join(',');
     const groupSig = `${eb.floor}:${symKey}:${targetRecipesSig}`;
@@ -1722,11 +1758,40 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
         if (dm.size > 0) enqueuePreds(b.id);
       }
     } else if (def.kind === 'research') {
+      // Build 26885430 binary-verified UResearcherObject: ResearchSpeed = 0.10 research pts/s;
+      // accepts ONLY items matching def.researchTypeId at exact rate `0.10 / ResearchValue` items/s!
       fixedDemandNodes.add(b.id);
       const dm = new Map<string, number>();
       if (!isSaturated) {
         const inCap = (inEdges.get(b.id) ?? []).reduce((s, e) => s + e.capacity, 0);
-        if (inCap > 1e-9) dm.set('*', inCap);
+        if (inCap > 1e-9) {
+          const validResearchItems = getResearchItemsForType(def.researchTypeId);
+          if (validResearchItems.length > 0) {
+            for (const it of validResearchItems) {
+              const rate = 0.1 / Math.max(1, it.researchValue ?? 1);
+              dm.set(it.id, Math.min(inCap, rate));
+            }
+          } else {
+            dm.set('*', Math.min(inCap, 0.1));
+          }
+        }
+      }
+      nodeDemand.set(b.id, dm);
+      if (dm.size > 0) enqueuePreds(b.id);
+    } else if (def.kind === 'reactor') {
+      // Build 26885430 binary-verified UReactorObject: consumes fuel items (`bIsFuel = true`) at `ratedMW / fuelMJ` items/s!
+      fixedDemandNodes.add(b.id);
+      const dm = new Map<string, number>();
+      if (!isSaturated) {
+        const inCap = (inEdges.get(b.id) ?? []).reduce((s, e) => s + e.capacity, 0);
+        const ratedMW = (def.powerGenKW ?? 48000) / 1000;
+        if (inCap > 1e-9 && ratedMW > 0) {
+          for (const fuel of getFuelItems()) {
+            if (fuel.fuelMJ && fuel.fuelMJ > 0) {
+              dm.set(fuel.id, Math.min(inCap, ratedMW / fuel.fuelMJ));
+            }
+          }
+        }
       }
       nodeDemand.set(b.id, dm);
       if (dm.size > 0) enqueuePreds(b.id);
@@ -2791,6 +2856,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
   let intermittentPeakKW = 0;
   let solarGenKW = 0;
   let reactorGenKW = 0;
+  let reactorActiveGenKW = 0;
   let generatorCount = 0;
 
   for (const mod of doc.modules) {
@@ -2819,6 +2885,72 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
     if (def.powerGenKW) {
       reactorGenKW += def.powerGenKW;
       generatorCount++;
+      if (def.kind === 'reactor') {
+        const ratedKW = def.powerGenKW;
+        const ratedMW = ratedKW / 1000;
+        const inFlow = getNodeInFlow(b.id);
+        let fuelMW = 0;
+        const checkedItems = new Set<string>();
+        for (const [it, r] of inFlow.entries()) {
+          if (r <= 1e-4) continue;
+          checkedItems.add(it);
+          const itemDef = getItemDef(it);
+          if (itemDef?.fuelMJ && itemDef.fuelMJ > 0) {
+            fuelMW += r * itemDef.fuelMJ;
+          } else {
+            pushIssue(
+              'error',
+              'machine-wrong-item',
+              `${def.nameZh} (${b.x},${b.y}) 混入非燃料物品：${getItemNameZh(it)}`,
+              b.floor,
+              b.x,
+              b.y,
+              b.id
+            );
+          }
+        }
+        for (const it of staticNodeItems.get(b.id) ?? []) {
+          if (checkedItems.has(it)) continue;
+          const itemDef = getItemDef(it);
+          if (!itemDef?.fuelMJ || itemDef.fuelMJ <= 0) {
+            pushIssue(
+              'error',
+              'machine-wrong-item',
+              `${def.nameZh} (${b.x},${b.y}) 混入非燃料物品：${getItemNameZh(it)}`,
+              b.floor,
+              b.x,
+              b.y,
+              b.id
+            );
+          }
+        }
+        const activeKW = Math.min(ratedKW, fuelMW * 1000);
+        reactorActiveGenKW += activeKW;
+        if (activeKW < ratedKW - 1) {
+          const hasInEdge = (inEdges.get(b.id) ?? []).length > 0;
+          if (!hasInEdge) {
+            pushIssue(
+              'warn',
+              'external-input-needed',
+              `${def.nameZh} (${b.x},${b.y}) 需接入燃料（实机无燃料发电 0 MW；满载 ${ratedMW} MW 需氢燃料 ${(ratedMW / 288).toFixed(2)}/s 或浓缩燃料 ${(ratedMW / 1152).toFixed(2)}/s）`,
+              b.floor,
+              b.x,
+              b.y,
+              b.id
+            );
+          } else {
+            pushIssue(
+              'warn',
+              'machine-missing-input',
+              `${def.nameZh} (${b.x},${b.y}) 燃料不足：当前实际发电 ${(activeKW / 1000).toFixed(1)} / ${ratedMW} MW`,
+              b.floor,
+              b.x,
+              b.y,
+              b.id
+            );
+          }
+        }
+      }
     }
 
     if (def.kind === 'teleporter' && def.powerKW) {
@@ -2831,8 +2963,45 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
       const pKW = def.powerKW ?? 0;
       labPeakKW += pKW;
       const inFlow = getNodeInFlow(b.id);
-      if (sumFlow(inFlow) > 1e-4) {
-        labActiveKW += pKW;
+      const validResearchItems = getResearchItemsForType(def.researchTypeId);
+      const validIds = new Set(validResearchItems.map((i) => i.id));
+      let researchPtsPerSec = 0;
+      const checkedLabItems = new Set<string>();
+      for (const [it, r] of inFlow.entries()) {
+        if (r <= 1e-4) continue;
+        checkedLabItems.add(it);
+        if (validIds.size === 0 || validIds.has(it)) {
+          const rv = Math.max(1, getItemDef(it)?.researchValue ?? 1);
+          researchPtsPerSec += r * rv;
+        } else {
+          pushIssue(
+            'error',
+            'machine-wrong-item',
+            `${def.nameZh} (${b.x},${b.y}) 混入非本实验室科研品：${getItemNameZh(it)}`,
+            b.floor,
+            b.x,
+            b.y,
+            b.id
+          );
+        }
+      }
+      if (validIds.size > 0) {
+        for (const it of staticNodeItems.get(b.id) ?? []) {
+          if (checkedLabItems.has(it) || validIds.has(it)) continue;
+          pushIssue(
+            'error',
+            'machine-wrong-item',
+            `${def.nameZh} (${b.x},${b.y}) 混入非本实验室科研品：${getItemNameZh(it)}`,
+            b.floor,
+            b.x,
+            b.y,
+            b.id
+          );
+        }
+      }
+      const labEff = Math.min(1, researchPtsPerSec / 0.1);
+      if (labEff > 1e-4) {
+        labActiveKW += pKW * labEff;
       }
       continue;
     }
@@ -2954,10 +3123,11 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
   const activeDrawMW = round2((crafterActiveKW + labActiveKW + facilityPeakKW) / 1000);
   const solarGenMW = round2(solarGenKW / 1000);
   const reactorGenMW = round2(reactorGenKW / 1000);
+  const reactorActiveGenMW = round2(reactorActiveGenKW / 1000);
   const maxGenMW = round2((solarGenKW + reactorGenKW) / 1000);
   const minGenMW = round2((solarGenKW * 0.2 + reactorGenKW) / 1000);
   const netBalanceMW = round2(maxGenMW - peakDrawMW);
-  const netBalanceActiveMW = round2(maxGenMW - activeDrawMW);
+  const netBalanceActiveMW = round2((solarGenKW + reactorActiveGenKW) / 1000 - activeDrawMW);
 
   if (maxGenMW > 0 && netBalanceMW < -1e-2) {
     const anchor =
@@ -2985,6 +3155,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
     minGenMW,
     solarGenMW,
     reactorGenMW,
+    reactorActiveGenMW,
     generatorCount,
     netBalanceMW,
     netBalanceActiveMW,

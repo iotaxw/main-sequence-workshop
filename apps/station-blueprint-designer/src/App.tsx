@@ -52,6 +52,7 @@ import {
   getMirroredModuleRotation,
   getModuleBoundsM,
   getModuleSizeUnits,
+  getUndergroundMaxSpan,
   normalizeRotation,
 } from './core/geometry';
 import {
@@ -682,6 +683,10 @@ export const App: React.FC = () => {
       if (!session) return [];
       const tool = stateRef.current.activeTool;
       const fallback = tool.kind === 'place-building' ? tool.rotation : 0;
+      const ugMaxSpan =
+        tool.kind === 'place-building'
+          ? getUndergroundMaxSpan(getBuildableDef(getMatchingUndergroundType(tool.buildingType) ?? 'DAT_UndergroundBelt'))
+          : 7;
       const endCell = targetCell ?? session.lastCursorCell;
       const rawSpecs =
         session.mode === 'plan'
@@ -696,6 +701,7 @@ export const App: React.FC = () => {
                 fallbackRotation: fallback,
                 tunnelObstacles: session.planTunnel,
                 endRotation: session.endRotation,
+                maxLength: ugMaxSpan,
               }
             )
           : buildBeltStrokeSpecs(
@@ -2113,7 +2119,10 @@ export const App: React.FC = () => {
           // Second click: commit entire planned/freehand belt path atomically!
           existing.lastCursorCell = cell;
           if (existing.mode === 'stroke') {
-            const ext = extendBeltStrokeWithTunnels(existing.strokeCells, existing.strokeTunnels, cell);
+            const ugMaxSpan = getUndergroundMaxSpan(
+              getBuildableDef(getMatchingUndergroundType(tool.buildingType) ?? 'DAT_UndergroundBelt')
+            );
+            const ext = extendBeltStrokeWithTunnels(existing.strokeCells, existing.strokeTunnels, cell, ugMaxSpan);
             existing.strokeCells = ext.cells;
             existing.strokeTunnels = ext.tunnels;
           }
@@ -2252,7 +2261,14 @@ export const App: React.FC = () => {
           session.lastCursorCell = cell;
           session.endRotation = null;
           if (session.mode === 'stroke') {
-            const ext = extendBeltStrokeWithTunnels(session.strokeCells, session.strokeTunnels, cell);
+            const curTool = stateRef.current.activeTool;
+            const ugMaxSpan =
+              curTool.kind === 'place-building'
+                ? getUndergroundMaxSpan(
+                    getBuildableDef(getMatchingUndergroundType(curTool.buildingType) ?? 'DAT_UndergroundBelt')
+                  )
+                : 7;
+            const ext = extendBeltStrokeWithTunnels(session.strokeCells, session.strokeTunnels, cell, ugMaxSpan);
             if (ext.cells !== session.strokeCells || ext.tunnels !== session.strokeTunnels) {
               session.strokeCells = ext.cells;
               session.strokeTunnels = ext.tunnels;

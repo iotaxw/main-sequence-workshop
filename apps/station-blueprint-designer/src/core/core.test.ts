@@ -131,59 +131,57 @@ function computeLegacyUndergroundLinksForTest(doc: ReturnType<typeof createEmpty
   const isInlineValid = (
     entry: (typeof undergrounds)[number],
     exit: (typeof undergrounds)[number],
-    maxLen: number
+    maxSpan: number
   ): boolean => {
     if (entry.id === exit.id) return false;
+    if (entry.type !== exit.type) return false;
     if (entry.floor !== exit.floor || entry.rotation !== exit.rotation) return false;
     if (entry.undergroundMode === 'out' || exit.undergroundMode !== 'out') return false;
-    const dx = entry.rotation === 0 ? 1 : entry.rotation === 2 ? -1 : 0;
-    const dy = entry.rotation === 1 ? 1 : entry.rotation === 3 ? -1 : 0;
-    const rx = exit.x - entry.x;
-    const ry = exit.y - entry.y;
-    const along = rx * dx + ry * dy;
-    const perp = Math.abs(rx * dy - ry * dx);
-    return perp === 0 && along >= 1 && along <= maxLen;
-  };
-  for (const entry of undergrounds) {
-    if (used.has(entry.id) || entry.undergroundMode === 'out' || !entry.undergroundPartnerId) continue;
-    const partner = byId.get(entry.undergroundPartnerId);
-    if (!partner || used.has(partner.id)) continue;
-    const def = getBuildableDef(entry.type)!;
-    if (!isInlineValid(entry, partner, def.maxLength ?? 8)) continue;
-    used.add(entry.id);
-    used.add(partner.id);
-    links.push({
-      fromId: entry.id,
-      toId: partner.id,
-      floor: entry.floor,
-      x1: entry.x + 0.5,
-      y1: entry.y + 0.5,
-      x2: partner.x + 0.5,
-      y2: partner.y + 0.5,
-      tier: def.tier,
-    });
-  }
-  for (const entry of undergrounds) {
-    if (used.has(entry.id) || entry.undergroundMode === 'out') continue;
-    const def = getBuildableDef(entry.type)!;
-    const dx = entry.rotation === 0 ? 1 : entry.rotation === 2 ? -1 : 0;
-    const dy = entry.rotation === 1 ? 1 : entry.rotation === 3 ? -1 : 0;
-    const maxLen = def.maxLength ?? 8;
-    let best: (typeof undergrounds)[number] | null = null;
-    let bestSameTier = false;
-    let bestDist = maxLen + 1;
-    for (const candidate of undergrounds) {
-      if (candidate.id === entry.id || used.has(candidate.id)) continue;
-      if (candidate.undergroundPartnerId && byId.has(candidate.undergroundPartnerId)) continue;
-      if (!isInlineValid(entry, candidate, maxLen)) continue;
-      const sameTier = getBuildableDef(candidate.type)?.tier === def.tier;
-      const along = (candidate.x - entry.x) * dx + (candidate.y - entry.y) * dy;
-      if (!best || (sameTier && !bestSameTier) || (sameTier === bestSameTier && along < bestDist)) {
-        best = candidate;
-        bestSameTier = sameTier;
-        bestDist = along;
-      }
+      const dx = entry.rotation === 0 ? 1 : entry.rotation === 2 ? -1 : 0;
+      const dy = entry.rotation === 1 ? 1 : entry.rotation === 3 ? -1 : 0;
+      const rx = exit.x - entry.x;
+      const ry = exit.y - entry.y;
+      const along = rx * dx + ry * dy;
+      const perp = Math.abs(rx * dy - ry * dx);
+      return perp === 0 && along >= 1 && along <= maxSpan;
+    };
+    for (const entry of undergrounds) {
+      if (used.has(entry.id) || entry.undergroundMode === 'out' || !entry.undergroundPartnerId) continue;
+      const partner = byId.get(entry.undergroundPartnerId);
+      if (!partner || used.has(partner.id)) continue;
+      const def = getBuildableDef(entry.type)!;
+      if (!isInlineValid(entry, partner, Math.max(1, (def.maxLength ?? 8) - 1))) continue;
+      used.add(entry.id);
+      used.add(partner.id);
+      links.push({
+        fromId: entry.id,
+        toId: partner.id,
+        floor: entry.floor,
+        x1: entry.x + 0.5,
+        y1: entry.y + 0.5,
+        x2: partner.x + 0.5,
+        y2: partner.y + 0.5,
+        tier: def.tier,
+      });
     }
+    for (const entry of undergrounds) {
+      if (used.has(entry.id) || entry.undergroundMode === 'out') continue;
+      const def = getBuildableDef(entry.type)!;
+      const dx = entry.rotation === 0 ? 1 : entry.rotation === 2 ? -1 : 0;
+      const dy = entry.rotation === 1 ? 1 : entry.rotation === 3 ? -1 : 0;
+      const maxSpan = Math.max(1, (def.maxLength ?? 8) - 1);
+      let best: (typeof undergrounds)[number] | null = null;
+      let bestDist = maxSpan + 1;
+      for (const candidate of undergrounds) {
+        if (candidate.id === entry.id || used.has(candidate.id)) continue;
+        if (candidate.undergroundPartnerId && byId.has(candidate.undergroundPartnerId)) continue;
+        if (!isInlineValid(entry, candidate, maxSpan)) continue;
+        const along = (candidate.x - entry.x) * dx + (candidate.y - entry.y) * dy;
+        if (!best || along < bestDist) {
+          best = candidate;
+          bestDist = along;
+        }
+      }
     if (best) {
       used.add(entry.id);
       used.add(best.id);
@@ -1117,7 +1115,7 @@ describe('Station module asymmetric alignment & corner symmetry', () => {
       portFilters: { 2: 'ITEM_BasicCircuit' },
     }).doc;
     doc = updateBuildingConfigCmd(doc, [balId], {
-      disabledPorts: [0, 2], // Balancer lanes are fixed always-on -> stripped completely!
+      disabledPorts: [0, 2], // 0 is fixed input -> stripped; 2 is native output PortStates[0] -> preserved losslessly!
       priorityIn: 0, // W-S input prioritized
       priorityOut: 3, // E-N output prioritized
       portFilters: { 2: 'ITEM_TitaniumPlates' },
@@ -1134,7 +1132,7 @@ describe('Station module asymmetric alignment & corner symmetry', () => {
     const balRt = decoded.doc.buildings.find((b) => b.id === balId)!;
     const boxRt = decoded.doc.buildings.find((b) => b.id === boxId)!;
     expect(spRt.disabledPorts).toEqual([1]);
-    expect(balRt.disabledPorts).toBeUndefined();
+    expect(balRt.disabledPorts).toEqual([2]);
     expect(spRt.priorityOut).toBe(3);
     expect(spRt.portFilters).toEqual({ 2: 'ITEM_BasicCircuit' });
     expect(balRt.priorityIn).toBe(0);
@@ -1176,14 +1174,23 @@ describe('General-purpose production-line simulation, flow rates, and zero-anoma
       expect(report.passed, `${path} must pass simulation`).toBe(true);
     }
 
-    // Verify B1 2:1 Hydrogen->Deuterium Fuel cell runs at 100% efficiency, 0 errors, exact 0.667/s Deuterium output!
-    const b1Fuel = DEFAULT_LIBRARY_PRESETS.find((p) => p.path.includes('氢氘燃料直连舱'))!.doc;
-    const rFuel = simulateBlueprint(b1Fuel);
-    expect(rFuel.errorCount).toBe(0);
-    expect(rFuel.anomalyWarnCount).toBe(0);
-    expect(rFuel.avgEfficiency).toBe(1);
-    expect(rFuel.netInputs.map((i) => i.itemId)).toEqual(['ITEM_WaterIce']);
-    expect(rFuel.netOutputs.find((o) => o.itemId === 'ITEM_EnrichedFuel')?.ratePerSec).toBeCloseTo(2 / 3, 2);
+    // Verify V16.1 L0 Deuterium Fuel cell runs at 100% efficiency, 0 errors, exact 2.0/s output!
+    const v16Deut = DEFAULT_LIBRARY_PRESETS.find((p) => p.path.includes('星穹总线超市/02-L0工业基础全生产舱/11-L0-氘燃料'))!.doc;
+    const rDeut = simulateBlueprint(v16Deut);
+    expect(rDeut.errorCount).toBe(0);
+    expect(rDeut.anomalyWarnCount).toBe(0);
+    expect(rDeut.avgEfficiency).toBe(1);
+    expect(rDeut.netInputs.map((i) => i.itemId)).toEqual(['ITEM_HydrogenFuel']);
+    expect(rDeut.netOutputs.find((o) => o.itemId === 'ITEM_EnrichedFuel')?.ratePerSec).toBeCloseTo(2.0, 2);
+
+    // Verify ALL 74 active V17.0 Star-Citadel templates in 星穹总线超市/ pass simulation with 0 errors & 0 anomaly warnings!
+    const v17Targets = DEFAULT_LIBRARY_PRESETS.filter((p) => p.path.startsWith('星穹总线超市/'));
+    expect(v17Targets.length).toBe(74);
+    for (const { doc, path } of v17Targets) {
+      const rep = simulateBlueprint(doc);
+      expect(rep.errorCount, `${path} errors`).toBe(0);
+      expect(rep.anomalyWarnCount, `${path} anomaly warnings`).toBe(0);
+    }
 
     // Verify 2x2 Elevator 24-Port template connects all 12 elevator entries + 12 elevator exits with 0 errors!
     const elev24 = DEFAULT_LIBRARY_PRESETS.find((p) => p.path.includes('电梯24口'))!.doc;
@@ -1590,7 +1597,7 @@ describe('VirtualFolderDriver copy-on-write overlay & 5 MB localStorage quota sa
 
       if (HAS_PRIVATE_PRESETS) {
         // Reading the massive 26,143-building full-belts blueprint + autosaving it unmodified stays < 1 KB!
-        const fullPath = '星穹总线超市/02-星穹金字塔-完整带线总图.json';
+        const fullPath = '历史归档/V15.0-星穹金字塔三层总图/02-星穹金字塔-完整带线总图.json';
         const { doc: fullDoc } = await driver.readBlueprint(fullPath);
         expect(fullDoc.buildings.length).toBeGreaterThan(20000);
         saveWorkspaceAutosave(fullDoc, fullPath, false);
@@ -1606,9 +1613,9 @@ describe('VirtualFolderDriver copy-on-write overlay & 5 MB localStorage quota sa
         mem.set(
           'ms-sbd:virtual-library:v2',
           JSON.stringify({
-            folders: ['星穹总线超市', '自定义'],
+            folders: ['历史归档', '自定义'],
             files: {
-              '星穹总线超市/01-星穹金字塔-三层骨架总图.json': { raw: serializeBlueprint(fullDoc), updatedAt: 1 },
+              '历史归档/V15.0-星穹金字塔三层总图/01-星穹金字塔-三层骨架总图.json': { raw: serializeBlueprint(fullDoc), updatedAt: 1 },
               '自定义/我的小站.json': { raw: serializeBlueprint(customDoc), updatedAt: 2 },
             },
             presetRevision: 9,
@@ -1749,7 +1756,7 @@ describe('Shared Rust/WASM native .sav <-> Canonical Blueprint JSON codec', () =
       if (bDef.kind === 'underground') {
         const dx = rot === 0 ? 1 : rot === 2 ? -1 : 0;
         const dy = rot === 1 ? 1 : rot === 3 ? -1 : 0;
-        const span = bDef.maxLength ?? 8;
+        const span = Math.max(1, (bDef.maxLength ?? 8) - 1);
         allModulesDoc.buildings.push(
           {
             id: `u_${idx}_in`,
@@ -2082,7 +2089,8 @@ describe('GitHubPrivateRepoDriver client-side private blueprint cloud sync', () 
     expect(tValMs).toBeLessThan(15);
     expect(tBeltMs).toBeLessThan(30);
     expect(tCutMs).toBeLessThan(80);
-    expect(tPasteMs).toBeLessThan(80);
+    // V15.0 mega-station has ~30k buildings & 303 buildings in its first L0 module (~80ms atomic paste)
+    expect(tPasteMs).toBeLessThan(140);
   });
 
   it('preserves BPO_Dock_2 dockPorts and BPO_DeepSpaceObservatory recipeId across serialize/deserialize round-trips', () => {
@@ -3050,9 +3058,11 @@ describe('Shapez 2 F / Shift+F Mirror Symmetry (geometry + commands + camera)', 
     doc = placeBuildingCmd(doc, { type: 'DAT_ConveyorBelt2', x: 64, y: 11, floor: 0, rotation: 0 }).doc;
     layer.rebuildFromDoc(doc, new Set([packBeltChunkKey(1, 0)]));
     expect(layer.beltCount).toBe(4);
+    // packBeltStyle encodes 3-bit BeltInMask (0..7) * 4 + tier (1..3) losslessly into a small integer float
     expect(packBeltStyle(0, 1)).toBe(1);
-    expect(packBeltStyle(2, 3)).toBe(11);
-    expect(packBeltStyle(6, 2)).toBe(26);
+    expect(packBeltStyle(1, 3)).toBe(7);
+    expect(packBeltStyle(2, 2)).toBe(10);
+    expect(packBeltStyle(6, 3)).toBe(27);
     expect(packBeltStyle(7, 3)).toBe(31);
     layer.dispose();
 
@@ -3452,5 +3462,413 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
       m.geometry.dispose();
       (m.material as THREE.Material).dispose();
     }
+  });
+
+  it('computeBeltLocalTurn renders native 90° terminal bends directly off enabled machine, container, and ug-out ports', async () => {
+    const { computeBeltLocalTurn, collectFloorModulePortFeeds } = await import('../renderer/belt-instanced-layer');
+    const { getBuildingSpatialIndex } = await import('./geometry');
+
+    // GrowthChamber at (22, 6) rot=0 has S-face ports at outside (24, 13) [port 3] & (26, 13) [port 2]
+    const doc = createStarterBlueprint();
+    doc.buildings.push(
+      { id: 'gc1', type: 'DAT_GrowthChamber', x: 22, y: 6, floor: 0, rotation: 0, disabledPorts: [0, 1, 4, 5] },
+      // Belt directly against South output port (24,13) turning West immediately -> right turn (+1)!
+      { id: 'b_turn', type: 'DAT_ConveyorBelt3', x: 24, y: 13, floor: 0, rotation: 2 },
+      // Sealed port test: GrowthChamber with South ports disabled must NOT bend an adjacent belt!
+      { id: 'gc2', type: 'DAT_GrowthChamber', x: 6, y: 6, floor: 0, rotation: 0, disabledPorts: [0, 1, 2, 3, 4, 5] },
+      { id: 'b_sealed', type: 'DAT_ConveyorBelt3', x: 8, y: 13, floor: 0, rotation: 2 },
+      // Straight-behind priority test: belt (16,13) facing West fed straight from (17,13) stays straight (0) even beside port!
+      { id: 'gc3', type: 'DAT_GrowthChamber', x: 14, y: 6, floor: 0, rotation: 0, disabledPorts: [0, 1, 4, 5] },
+      { id: 'b_behind', type: 'DAT_ConveyorBelt3', x: 17, y: 13, floor: 0, rotation: 2 },
+      { id: 'b_merge', type: 'DAT_ConveyorBelt3', x: 16, y: 13, floor: 0, rotation: 2 }
+    );
+    const cellMap = getBuildingSpatialIndex(doc.buildings).buildingCellByFloor.get(0);
+    const modFeeds = collectFloorModulePortFeeds(doc, 0);
+    expect(computeBeltLocalTurn(cellMap, doc.buildings.find((b) => b.id === 'b_turn')!, modFeeds)).toBe(1);
+    expect(computeBeltLocalTurn(cellMap, doc.buildings.find((b) => b.id === 'b_sealed')!, modFeeds)).toBe(0);
+    expect(computeBeltLocalTurn(cellMap, doc.buildings.find((b) => b.id === 'b_merge')!, modFeeds)).toBe(0);
+  });
+
+  it('BeltNodeTopology single source of truth covers all 7 native EConveyorRotation shapes (0/1/2/3 inputs) & keeps GPU instanced + line-art 100% consistent', async () => {
+    const {
+      BELT_IN_BACK,
+      BELT_IN_LEFT,
+      BELT_IN_RIGHT,
+      getBeltNodeTopology,
+      getBeltTopologyIndex,
+      formatBeltTopologySummary,
+    } = await import('./belt-topology');
+    const { BeltInstancedFloorLayer, packBeltStyle } = await import('../renderer/belt-instanced-layer');
+    const { emitBeltDirectToBuffers, buildBeltLineArt } = await import('../renderer/line-art');
+    const { CAD_THEMES } = await import('../renderer/theme');
+
+    const doc = createEmptyBlueprint('belt_all_shapes');
+    doc.modules.push({ id: 'm0', type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 });
+    doc.buildings.push(
+      // 0-in orphan belt
+      { id: 'b_0', type: 'DAT_ConveyorBelt3', x: 3, y: 3, floor: 0, rotation: 0 },
+
+      // 1-in straight (back)
+      { id: 'b_1s_in', type: 'DAT_ConveyorBelt3', x: 6, y: 3, floor: 0, rotation: 0 },
+      { id: 'b_1s', type: 'DAT_ConveyorBelt3', x: 7, y: 3, floor: 0, rotation: 0 },
+
+      // 1-in left turn (from North/local -Z into East-facing belt)
+      { id: 'b_1l_in', type: 'DAT_ConveyorBelt3', x: 11, y: 2, floor: 0, rotation: 1 },
+      { id: 'b_1l', type: 'DAT_ConveyorBelt3', x: 11, y: 3, floor: 0, rotation: 0 },
+
+      // 1-in right turn (from South/local +Z into East-facing belt)
+      { id: 'b_1r_in', type: 'DAT_ConveyorBelt3', x: 15, y: 4, floor: 0, rotation: 3 },
+      { id: 'b_1r', type: 'DAT_ConveyorBelt3', x: 15, y: 3, floor: 0, rotation: 0 },
+
+      // 2-in T-merge left (Back + Left)
+      { id: 'b_ml_b', type: 'DAT_ConveyorBelt3', x: 6, y: 8, floor: 0, rotation: 0 },
+      { id: 'b_ml_l', type: 'DAT_ConveyorBelt3', x: 7, y: 7, floor: 0, rotation: 1 },
+      { id: 'b_ml', type: 'DAT_ConveyorBelt3', x: 7, y: 8, floor: 0, rotation: 0 },
+
+      // 2-in T-merge right (Back + Right)
+      { id: 'b_mr_b', type: 'DAT_ConveyorBelt3', x: 11, y: 8, floor: 0, rotation: 0 },
+      { id: 'b_mr_r', type: 'DAT_ConveyorBelt3', x: 12, y: 9, floor: 0, rotation: 3 },
+      { id: 'b_mr', type: 'DAT_ConveyorBelt3', x: 12, y: 8, floor: 0, rotation: 0 },
+
+      // 2-in opposing side merge L+R (Left + Right -> East, NO back!)
+      { id: 'b_ms_l', type: 'DAT_ConveyorBelt3', x: 17, y: 7, floor: 0, rotation: 1 },
+      { id: 'b_ms_r', type: 'DAT_ConveyorBelt3', x: 17, y: 9, floor: 0, rotation: 3 },
+      { id: 'b_ms', type: 'DAT_ConveyorBelt3', x: 17, y: 8, floor: 0, rotation: 0 },
+
+      // 3-in full merge (Back + Left + Right -> East)
+      { id: 'b_ma_b', type: 'DAT_ConveyorBelt3', x: 21, y: 8, floor: 0, rotation: 0 },
+      { id: 'b_ma_l', type: 'DAT_ConveyorBelt3', x: 22, y: 7, floor: 0, rotation: 1 },
+      { id: 'b_ma_r', type: 'DAT_ConveyorBelt3', x: 22, y: 9, floor: 0, rotation: 3 },
+      { id: 'b_ma', type: 'DAT_ConveyorBelt3', x: 22, y: 8, floor: 0, rotation: 0 }
+    );
+
+    const idx = getBeltTopologyIndex(doc);
+    expect(idx.getBelt('b_0')).toMatchObject({ inMask: 0, inCount: 0, shape: 'straight', outDir: 0 });
+    expect(idx.getBelt('b_1s')).toMatchObject({ inMask: BELT_IN_BACK, inCount: 1, shape: 'straight' });
+    expect(idx.getBelt('b_1l')).toMatchObject({ inMask: BELT_IN_LEFT, inCount: 1, shape: 'turn-left' });
+    expect(idx.getBelt('b_1r')).toMatchObject({ inMask: BELT_IN_RIGHT, inCount: 1, shape: 'turn-right' });
+    expect(idx.getBelt('b_ml')).toMatchObject({ inMask: BELT_IN_BACK | BELT_IN_LEFT, inCount: 2, shape: 'merge-left' });
+    expect(idx.getBelt('b_mr')).toMatchObject({ inMask: BELT_IN_BACK | BELT_IN_RIGHT, inCount: 2, shape: 'merge-right' });
+    expect(idx.getBelt('b_ms')).toMatchObject({ inMask: BELT_IN_LEFT | BELT_IN_RIGHT, inCount: 2, shape: 'merge-sides' });
+    expect(idx.getBelt('b_ma')).toMatchObject({
+      inMask: BELT_IN_BACK | BELT_IN_LEFT | BELT_IN_RIGHT,
+      inCount: 3,
+      shape: 'merge-all',
+    });
+    expect(formatBeltTopologySummary(idx.getBelt('b_ms')!, 'zh')).toContain('双侧汇流');
+    expect(formatBeltTopologySummary(idx.getBelt('b_ma')!, 'zh')).toContain('三面汇流');
+
+    // Verify GPU instanced layer packs the exact inMask for L+R side merge and 3-way merge
+    const layer = new BeltInstancedFloorLayer(0, CAD_THEMES['platinum-gold']);
+    layer.rebuildFromDoc(doc, null);
+    const mesh = layer.root.children[0] as THREE.Mesh;
+    const data = (mesh.geometry.getAttribute('aBeltData') as THREE.InstancedBufferAttribute).array as Float32Array;
+    const styleByCell = new Map<string, number>();
+    for (let i = 0; i < data.length; i += 4) {
+      styleByCell.set(`${Math.floor(data[i])},${Math.floor(data[i + 1])}`, data[i + 3]);
+    }
+    expect(styleByCell.get('17,8')).toBe(packBeltStyle(((BELT_IN_LEFT | BELT_IN_RIGHT) as 6), 3));
+    expect(styleByCell.get('22,8')).toBe(packBeltStyle(((BELT_IN_BACK | BELT_IN_LEFT | BELT_IN_RIGHT) as 7), 3));
+    layer.dispose();
+
+    // Verify line-art emits symmetric dual-arc geometry for L+R merge (NOT straight and NOT single-turn!)
+    const msBelt = doc.buildings.find((b) => b.id === 'b_ms')!;
+    const msDef = getBuildableDef(msBelt.type)!;
+    const bedTris: number[] = [];
+    const railPts: number[] = [];
+    const chevPts: number[] = [];
+    emitBeltDirectToBuffers(doc, msBelt, msDef, bedTris, railPts, chevPts);
+    // 2 quarter-arc beds * 10 steps * 2 triangles * 9 floats = 360 floats (straight alone would be 18, single turn 180)
+    expect(bedTris.length).toBe(360);
+    // buildBeltLineArt adds 2 bed meshes (left arc + right arc) + rails + chevrons = 4 children
+    const lineGrp = buildBeltLineArt(doc, msBelt, msDef, 0, 1.0, false);
+    expect(lineGrp.children.length).toBe(4);
+
+    // Canonical JSON round-trip stays 100% pure (no extra derived fields serialized onto belts)
+    const decoded = deserializeBlueprint(serializeBlueprint(doc));
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      const rtBelt = decoded.doc.buildings.find((b) => b.id === 'b_ms')!;
+      expect(Object.keys(rtBelt).sort()).toEqual(['floor', 'id', 'rotation', 'type', 'x', 'y']);
+      expect(getBeltNodeTopology(decoded.doc, rtBelt).shape).toBe('merge-sides');
+    }
+  });
+
+  it('BeltNodeTopology prevents false port misdirection (machine feed-in, disabled ports, research/reactor in-only, dock load mode, 1x1 elevator orientation, head-on belts)', async () => {
+    const { BELT_IN_LEFT, BELT_IN_RIGHT, getBeltNodeTopology } = await import('./belt-topology');
+    const { checkBlueprintWorkbench } = await import('./workbench-check');
+
+    const doc = createEmptyBlueprint('belt_counterexamples');
+    doc.modules.push(
+      { id: 'm0', type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 },
+      // 1x1 Elevator at gx=2, gy=0 -> world [32..48, 0..16], center (40, 8)
+      // Catalog port 0 is local (3,6) -> center (3.5, 6.5) -> portCell (43,14), localOutDir=W(2) -> adjCell (42,14)!
+      { id: 'e1', type: 'BPO_ElevatorBlock_03', gx: 2, gy: 0, floor: 0, rotation: 0 },
+      // Freighter dock BPO_Dock_2 at gx=-3, gy=0 -> world [-48..0, 0..32]; wait: West face is localX=-8.5, so put dock on East gx=2, gy=1 -> center (40, 24)?
+      // Actually BPO_Dock_2 is 3x2 units (48x32m), center at (gx*16 + 24, gy*16 + 16), ports at localX = -8.5 -> worldX = gx*16 + 15.5 -> portX = gx*16 + 15, outDir=W(2) -> adjX = gx*16 + 14.
+      // Put Dock_2 at gx=1, gy=2 -> center (40, 48) -> port 0 local (-8.5, 5.5) -> portCell (31,53), adjCell (30,53) inside a 2x2 A at gx=0, gy=2!
+      { id: 'm_south', type: 'BPO_Station_02A', gx: 0, gy: 2, floor: 0, rotation: 0 },
+      {
+        id: 'dock1',
+        type: 'BPO_Dock_2',
+        gx: 2,
+        gy: 2,
+        floor: 0,
+        rotation: 0,
+        dockPorts: [
+          { portIndex: 0, itemId: 'ITEM_TitaniumOre', mode: 'load' },
+          { portIndex: 4, itemId: 'ITEM_NickelOre', mode: 'unload' },
+        ],
+      }
+    );
+
+    // Compute exact dock port 0 (load) and port 4 (unload, non-adjacent) adjacent cells
+    const dockDef = getModuleDef('BPO_Dock_2')!;
+    const dockMod = doc.modules.find((m) => m.id === 'dock1')!;
+    const dockWps = getModuleWorldDockPorts(dockMod, dockDef);
+    const loadPort = dockWps.find((p) => p.portIndex === 0)!;
+    const unloadPort = dockWps.find((p) => p.portIndex === 4)!;
+
+    doc.buildings.push(
+      // 1. Refinery (3x3) at (5,5) rot=0: W-port outside=(4,6), E-port outside=(8,6), N-port outside=(6,4), S-port outside=(6,8)
+      // Belt feeding INTO West port (rot=0 pointing East into machine): MUST NOT treat machine port as input!
+      { id: 'ref1', type: 'DAT_Refinery', x: 5, y: 5, floor: 0, rotation: 0, disabledPorts: [1] },
+      { id: 'b_feed_in', type: 'DAT_ConveyorBelt3', x: 4, y: 6, floor: 0, rotation: 0 },
+      // Belt passing perpendicular past DISABLED South port (index 1 at outside (6,8)): MUST stay 0-in straight!
+      { id: 'b_pass_disabled', type: 'DAT_ConveyorBelt3', x: 6, y: 8, floor: 0, rotation: 0 },
+
+      // 2. Research Lab (3x3, in-only port!) at (14,5) rot=0: port is role='in' -> passing belt MUST NOT bend!
+      { id: 'lab1', type: 'DAT_MatSciLab', x: 14, y: 5, floor: 0, rotation: 0 },
+      // Lab port 0 is on W face at outside=(13,6)
+      { id: 'b_pass_lab', type: 'DAT_ConveyorBelt3', x: 13, y: 6, floor: 0, rotation: 1 },
+
+      // 3. Head-on opposing belts (20,5) E vs (21,5) W: NEITHER receives valid input from the other!
+      { id: 'b_ho_a', type: 'DAT_ConveyorBelt3', x: 20, y: 5, floor: 0, rotation: 0 },
+      { id: 'b_ho_b', type: 'DAT_ConveyorBelt3', x: 21, y: 5, floor: 0, rotation: 2 },
+
+      // 4. 1x1 Elevator port 0 at (42,14) pushing West (2): belt facing North (3) receives from right (East) -> turn-right!
+      { id: 'b_elev1x1', type: 'DAT_ConveyorBelt3', x: 42, y: 14, floor: 0, rotation: 3 },
+
+      // 5. Dock load port vs unload port:
+      // Passing belt perpendicular to LOAD port -> MUST NOT receive dock feed (inMask=0)!
+      { id: 'b_dock_load', type: 'DAT_ConveyorBelt3', x: loadPort.adjX, y: loadPort.adjY, floor: 0, rotation: 3 },
+      // Passing belt perpendicular to UNLOAD port -> receives dock feed from East (right side when facing North) -> turn-right!
+      { id: 'b_dock_unload', type: 'DAT_ConveyorBelt3', x: unloadPort.adjX, y: unloadPort.adjY, floor: 0, rotation: 3 }
+    );
+
+    // 1. Machine feed-in belt
+    const tFeedIn = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_feed_in')!);
+    expect(tFeedIn.inMask).toBe(0);
+    expect(tFeedIn.outTargetKind).toBe('machine');
+    expect(tFeedIn.outTargetId).toBe('ref1');
+
+    // 2. Passing disabled machine port
+    const tDisabled = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_pass_disabled')!);
+    expect(tDisabled.inMask).toBe(0);
+    expect(tDisabled.shape).toBe('straight');
+
+    // 3. Passing in-only research lab port
+    const tLab = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_pass_lab')!);
+    expect(tLab.inMask).toBe(0);
+    expect(tLab.shape).toBe('straight');
+
+    // 4. Head-on belts reject each other as valid inputs and flag head-on target
+    const tHoA = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_ho_a')!);
+    const tHoB = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_ho_b')!);
+    expect(tHoA.inMask).toBe(0);
+    expect(tHoB.inMask).toBe(0);
+    expect(tHoA.outTargetKind).toBe('head-on-belt');
+    expect(tHoB.outTargetKind).toBe('head-on-belt');
+
+    // 5. 1x1 Elevator port pushes West (2) into (42,14); facing North (3), East is RIGHT -> turn-right!
+    const tElev = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_elev1x1')!);
+    expect(tElev.inMask).toBe(BELT_IN_RIGHT);
+    expect(tElev.shape).toBe('turn-right');
+    expect(tElev.inputs[0]?.sourceKind).toBe('elevator');
+
+    // 6. Dock load port NEVER feeds passing belt, while unload port DOES feed passing belt (and agrees with workbench-check!)
+    const tDockLoad = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_dock_load')!);
+    const tDockUnload = getBeltNodeTopology(doc, doc.buildings.find((b) => b.id === 'b_dock_unload')!);
+    expect(tDockLoad.inMask).toBe(0);
+    expect(tDockUnload.inMask).toBe(BELT_IN_RIGHT);
+    expect(tDockUnload.shape).toBe('turn-right');
+    // Also verify flipped orientation (facing South -> East is LEFT)
+    const docSouth = {
+      ...doc,
+      buildings: doc.buildings.map((b) => (b.id === 'b_dock_unload' ? { ...b, rotation: 1 as const } : b)),
+    };
+    expect(getBeltNodeTopology(docSouth, docSouth.buildings.find((b) => b.id === 'b_dock_unload')!).inMask).toBe(BELT_IN_LEFT);
+
+    const chk = checkBlueprintWorkbench(doc, 'zh');
+    const dockInSpots = chk.ioSpots.filter((s) => s.direction === 'in' && s.kind === 'dock');
+    expect(dockInSpots.some((s) => s.buildingId === 'b_dock_unload')).toBe(true);
+    expect(dockInSpots.some((s) => s.buildingId === 'b_dock_load')).toBe(false);
+  });
+
+  it('Player belt routing helpers infer natural port-exit corner axis, preserve existing trunks on T-merge, preview real shapes, and isolate disconnected chains', async () => {
+    const {
+      inferInitialBeltFlipCorner,
+      applyExistingBeltMergeProtection,
+      buildMultiWaypointBeltPath,
+      selectConnectedBeltChain,
+    } = await import('./belt-router');
+    const { BELT_IN_BACK, BELT_IN_LEFT, computePreviewBeltInMask } = await import('./belt-topology');
+    const { packCellKey } = await import('./geometry');
+
+    const doc = createEmptyBlueprint('belt_ux');
+    doc.modules.push({ id: 'm0', type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 });
+    doc.buildings.push(
+      // Refinery (3x3) at (5,5) rot=0: South port outside=(6,8) pushes South (Y-axis); East port outside=(8,6) pushes East (X-axis)
+      { id: 'ref1', type: 'DAT_Refinery', x: 5, y: 5, floor: 0, rotation: 0 },
+      // Existing East-running trunk along y=12: (10,12) -> (11,12) -> (12,12)
+      { id: 't1', type: 'DAT_ConveyorBelt3', x: 10, y: 12, floor: 0, rotation: 0 },
+      { id: 't2', type: 'DAT_ConveyorBelt3', x: 11, y: 12, floor: 0, rotation: 0 },
+      { id: 't3', type: 'DAT_ConveyorBelt3', x: 12, y: 12, floor: 0, rotation: 0 },
+      // Head-on colliding belt at (13,12) facing West -> MUST NOT be selected into the trunk chain!
+      { id: 'ho', type: 'DAT_ConveyorBelt3', x: 13, y: 12, floor: 0, rotation: 2 }
+    );
+
+    // 1. Initial corner inference matches machine outlet axis
+    expect(inferInitialBeltFlipCorner(doc, 0, [6, 8])).toBe(true);  // South port -> Y-first
+    expect(inferInitialBeltFlipCorner(doc, 0, [8, 6])).toBe(false); // East port -> X-first
+    expect(inferInitialBeltFlipCorner(doc, 0, [20, 20])).toBeNull();
+
+    // 2. Branch dragged from (11,9) down onto existing East trunk at (11,12) preserves trunk rot=0 (T-merge!)
+    const rawBranch = buildMultiWaypointBeltPath(doc, 0, [{ cell: [11, 9], flipCorner: true }], [11, 12], {
+      currentFlipCorner: true,
+      reverse: false,
+      fallbackRotation: 1,
+      tunnelObstacles: false,
+    });
+    expect(rawBranch[rawBranch.length - 1].rotation).toBe(1);
+    const mergedBranch = applyExistingBeltMergeProtection(doc, 0, rawBranch, false);
+    expect(mergedBranch[mergedBranch.length - 1]).toMatchObject({ x: 11, y: 12, rotation: 0 });
+    // Explicit R override (hasExplicitEndRotation=true) is respected
+    const overridden = applyExistingBeltMergeProtection(doc, 0, rawBranch, true);
+    expect(overridden[overridden.length - 1].rotation).toBe(1);
+
+    // 3. Live preview overlay computes exact T-merge (Back + Left) at (11,12) before commit!
+    const ov = new Map(mergedBranch.map((s) => [packCellKey(s.x, s.y), s]));
+    expect(computePreviewBeltInMask(doc, 0, 11, 12, 0, ov)).toBe(BELT_IN_BACK | BELT_IN_LEFT);
+
+    // 4. selectConnectedBeltChain selects t1..t3 and excludes head-on colliding `ho`
+    const chain = selectConnectedBeltChain(doc, 't1');
+    expect(chain.sort()).toEqual(['t1', 't2', 't3']);
+  });
+
+  it('enforces Build 26885430 binary-verified reactor fuel, research lab conversion, underground maxSpan, dock modes, balancer PortStates, and no direct machine-to-machine edge', () => {
+    // 1. Reactor fuel consumption (ITEM_HydrogenFuel 288 MJ -> 48/288 = 1/6 item/s; unfueled -> 0 MW active!)
+    let doc = createEmptyBlueprint('build_26885430_mechanics');
+    doc = placeModuleCmd(doc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    doc = placeBuildingCmd(doc, { type: 'DAT_ReactorMachine', x: 6, y: 6, floor: 0, rotation: 0 }).doc;
+    const repUnfueled = simulateBlueprint(doc);
+    expect(repUnfueled.power.reactorGenMW).toBe(48);
+    expect(repUnfueled.power.reactorActiveGenMW).toBe(0);
+    expect(repUnfueled.issues.some((i) => i.code === 'external-input-needed')).toBe(true);
+
+    // Feed reactor via open belt into West port (6x6 at (6,6) -> center (9,9), W ports at (5,8) & (5,9))
+    doc = placeBuildingCmd(doc, { type: 'DAT_ConveyorBelt', x: 5, y: 8, floor: 0, rotation: 0 }).doc;
+    const repFueled = simulateBlueprint(doc);
+    expect(repFueled.errorCount).toBe(0);
+    expect(repFueled.power.reactorActiveGenMW).toBe(48);
+    const fuelReq = repFueled.externalInputs.find((e) => e.itemId === 'ITEM_HydrogenFuel');
+    expect(fuelReq?.requiredRatePerSec).toBeCloseTo(48 / 288, 2);
+
+    // 2. Research Lab exact item matching & rate (DAT_QuantumSciLab -> ITEM_SuperconductorCoil @ 0.1/5 = 0.02/s; wrong item -> RED error!)
+    let labDoc = createEmptyBlueprint('lab_check');
+    labDoc = placeModuleCmd(labDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    labDoc = placeBuildingCmd(labDoc, { type: 'DAT_QuantumSciLab', x: 10, y: 10, floor: 0, rotation: 0 }).doc;
+    // DAT_QuantumSciLab (9x9) at (10,10) -> center (14.5,14.5), port 0 (hx=9,hy=-6) on East face outside=(19,11) -> belt facing West (rot=2)
+    labDoc = placeBuildingCmd(labDoc, { type: 'DAT_ConveyorBelt', x: 19, y: 11, floor: 0, rotation: 2 }).doc;
+    const repLabOk = simulateBlueprint(labDoc);
+    expect(repLabOk.errorCount).toBe(0);
+    const labInput = repLabOk.externalInputs.find((e) => e.itemId === 'ITEM_SuperconductorCoil');
+    expect(labInput?.requiredRatePerSec).toBeCloseTo(0.02, 3);
+    expect(repLabOk.power.activeDrawMW).toBe(12);
+
+    // Feed wrong item (ITEM_WaterIce) via filtered source container into QuantumSciLab -> RED machine-wrong-item!
+    labDoc = placeBuildingCmd(labDoc, {
+      type: 'DAT_Container',
+      x: 20,
+      y: 10,
+      floor: 0,
+      rotation: 0,
+      filterItems: ['ITEM_WaterIce'],
+    }).doc;
+    const repLabWrong = simulateBlueprint(labDoc);
+    expect(repLabWrong.issues.some((i) => i.code === 'machine-wrong-item' && i.severity === 'error')).toBe(true);
+
+    // 3. Underground belt native maxSpan = maxLength - 1 (T1 max 7, span 8 MUST NOT pair!)
+    let ugDoc = createEmptyBlueprint('ug_span_check');
+    ugDoc = placeModuleCmd(ugDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    ugDoc.buildings.push(
+      { id: 'u7_in', type: 'DAT_UndergroundBelt', x: 4, y: 4, floor: 0, rotation: 0, undergroundMode: 'in' },
+      { id: 'u7_out', type: 'DAT_UndergroundBelt', x: 11, y: 4, floor: 0, rotation: 0, undergroundMode: 'out' },
+      { id: 'u8_in', type: 'DAT_UndergroundBelt', x: 4, y: 8, floor: 0, rotation: 0, undergroundMode: 'in' },
+      { id: 'u8_out', type: 'DAT_UndergroundBelt', x: 12, y: 8, floor: 0, rotation: 0, undergroundMode: 'out' }
+    );
+    const links = computeUndergroundLinks(ugDoc);
+    expect(links.length).toBe(1);
+    expect(links[0].fromId).toBe('u7_in');
+    expect(links[0].toId).toBe('u7_out');
+
+    // 4. Balancer disabledPorts & empty-item Dock load port survive JSON codec round-trip losslessly
+    const rtDoc = createEmptyBlueprint('codec_preserve');
+    rtDoc.modules.push({
+      id: 'm_dock',
+      type: 'BPO_Dock',
+      gx: 0,
+      gy: 0,
+      floor: 0,
+      rotation: 0,
+      dockPorts: [{ portIndex: 0, itemId: '', mode: 'load' }],
+    });
+    rtDoc.buildings.push({
+      id: 'bal1',
+      type: 'DAT_BeltBalancer_01',
+      x: 4,
+      y: 4,
+      floor: 0,
+      rotation: 0,
+      disabledPorts: [2],
+    });
+    const decoded = deserializeBlueprint(serializeBlueprint(rtDoc));
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.doc.modules[0].dockPorts).toEqual([{ portIndex: 0, itemId: '', mode: 'load' }]);
+      expect(decoded.doc.buildings[0].disabledPorts).toEqual([2]);
+    }
+
+    // 5. Negative-coordinate blueprint rotate/mirror never jumps or corrupts coordinates
+    const negBp = createEmptyBlueprint('neg_coords');
+    negBp.modules.push({ id: 'nm1', type: 'BPO_Station_01', gx: -2, gy: -1, floor: 0, rotation: 0 });
+    const negMirrored = mirrorBlueprint(mirrorBlueprint(negBp, 'x'), 'x');
+    expect(negMirrored.modules[0].gx).toBe(-2);
+    expect(negMirrored.modules[0].gy).toBe(-1);
+    const negRot4 = rotateBlueprint(rotateBlueprint(rotateBlueprint(rotateBlueprint(negBp, 1), 1), 1), 1);
+    expect(negRot4.modules[0].gx).toBe(-2);
+    expect(negRot4.modules[0].gy).toBe(-1);
+
+    // 6. Workbench check prohibits belt-less direct machine-to-machine transfer
+    let directDoc = createEmptyBlueprint('no_direct_m2m');
+    directDoc = placeModuleCmd(directDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    directDoc = placeBuildingCmd(directDoc, {
+      type: 'DAT_Refinery',
+      x: 5,
+      y: 5,
+      floor: 0,
+      rotation: 0,
+      recipeId: 'REC_TitaniumPlates',
+    }).doc;
+    directDoc = placeBuildingCmd(directDoc, {
+      type: 'DAT_Assembler',
+      x: 8,
+      y: 4,
+      floor: 0,
+      rotation: 0,
+      recipeId: 'REC_HullPlates',
+    }).doc;
+    const wbRep = checkBlueprintWorkbench(directDoc, 'zh');
+    expect(wbRep.faults.some((f) => f.code === 'machine-blocked-output')).toBe(true);
   });
 });

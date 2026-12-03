@@ -1040,13 +1040,33 @@ export interface WorldMachinePort {
   enabled: boolean;
 }
 
-/** Return whether a given port on `def` supports being enabled/disabled by the player. */
+/**
+ * Build 26885430 binary-verified underground belt maximum grid span (`exit - entry`):
+ * Native `UUndergroundBeltObject` stores `Length = clamp(Length, 2, MaxLength)` (total endpoint-inclusive cells),
+ * so canonical `span = Length - 1` has maximum `MaxLength - 1` (T1: 7, T2: 9, T3: 11).
+ */
+export function getUndergroundMaxSpan(def?: BuildableDef | null): number {
+  return Math.max(1, (def?.maxLength ?? 8) - 1);
+}
+
+/** Return whether a given port on `def` supports being enabled/disabled by the player in the UI. */
 export function isPortToggleable(def: BuildableDef, port: MachinePortDef): boolean {
   if (!def.configurablePorts) return false;
   // Splitter's single input port is fixed always-on; only its 3 output ports can be toggled.
   if (def.kind === 'splitter') return port.role === 'out';
-  // Belt Balancer lanes are all fixed always-on (priority & item filter only, no port disable).
+  // Belt Balancer lanes are not player-toggled in the UI (priority & item filter only),
+  // though native PortStates can still carry disabled output lanes losslessly via `isPortStateSerializable`.
   if (def.kind === 'balancer') return false;
+  return true;
+}
+
+/**
+ * Return whether `port` has a native `PortStates` entry serialized in `.sav` (Build 26885430 `USplitterObject::OnPostLoad`
+ * initializes `PortStates` for all output ports on BOTH Splitters and Balancers).
+ */
+export function isPortStateSerializable(def: BuildableDef, port: MachinePortDef): boolean {
+  if (def.kind === 'splitter' || def.kind === 'balancer') return port.role === 'out';
+  if (!def.configurablePorts) return false;
   return true;
 }
 
@@ -1066,7 +1086,7 @@ export function getBuildingWorldPorts(b: PlacedBuilding, def: BuildableDef): Wor
     const [dx, dy] = sideToDelta(side);
     const wx = cx + rx;
     const wy = cy + ry;
-    const canToggle = isPortToggleable(def, port);
+    const canDisable = isPortStateSerializable(def, port);
     return {
       port,
       worldX: wx,
@@ -1074,7 +1094,7 @@ export function getBuildingWorldPorts(b: PlacedBuilding, def: BuildableDef): Wor
       side,
       outsideCellX: Math.floor(wx + dx * 0.5),
       outsideCellY: Math.floor(wy + dy * 0.5),
-      enabled: canToggle ? !disabled.has(port.index) : true,
+      enabled: canDisable ? !disabled.has(port.index) : true,
     };
   });
 }
@@ -1107,8 +1127,9 @@ export function computeUndergroundLinks(doc: BlueprintDocument): UndergroundLink
   const links: UndergroundLink[] = [];
   const used = new Set<string>();
 
-  const isInlineValid = (entry: PlacedBuilding, exit: PlacedBuilding, maxLen: number): boolean => {
+  const isInlineValid = (entry: PlacedBuilding, exit: PlacedBuilding, maxSpan: number): boolean => {
     if (entry.id === exit.id) return false;
+    if (entry.type !== exit.type) return false;
     if (entry.floor !== exit.floor || entry.rotation !== exit.rotation) return false;
     if (entry.undergroundMode === 'out' || exit.undergroundMode !== 'out') return false;
     const [dx, dy] = rotationToDelta(entry.rotation);
@@ -1116,7 +1137,7 @@ export function computeUndergroundLinks(doc: BlueprintDocument): UndergroundLink
     const ry = exit.y - entry.y;
     const along = rx * dx + ry * dy;
     const perp = Math.abs(rx * dy - ry * dx);
-    return perp === 0 && along >= 1 && along <= maxLen;
+    return perp === 0 && along >= 1 && along <= maxSpan;
   };
 
   // Pass 1: Explicit encoded pairs (undergroundPartnerId)
@@ -1125,8 +1146,8 @@ export function computeUndergroundLinks(doc: BlueprintDocument): UndergroundLink
     const partner = byId.get(entry.undergroundPartnerId);
     if (!partner || used.has(partner.id)) continue;
     const def = getBuildableDef(entry.type)!;
-    const maxLen = def.maxLength ?? 8;
-    if (!isInlineValid(entry, partner, maxLen)) continue;
+    const maxSpan = getUndergroundMaxSpan(def);
+    if (!isInlineValid(entry, partner, maxSpan)) continue;
     used.add(entry.id);
     used.add(partner.id);
     links.push({
@@ -1151,26 +1172,25 @@ export function computeUndergroundLinks(doc: BlueprintDocument): UndergroundLink
     else exitsByCell.set(key, [candidate]);
   }
 
-  // Pass 2: Backward-compatible fallback for unencoded undergrounds (prefer same-tier first, then nearest inline)
+  // Pass 2: Backward-compatible fallback for unencoded undergrounds (strict same type within maxSpan)
   for (const entry of undergrounds) {
     if (used.has(entry.id) || entry.undergroundMode === 'out') continue;
     const def = getBuildableDef(entry.type)!;
     const [dx, dy] = rotationToDelta(entry.rotation);
-    const maxLen = def.maxLength ?? 8;
+    const maxSpan = getUndergroundMaxSpan(def);
     let best: PlacedBuilding | null = null;
 
-    search: for (let along = 1; along <= maxLen; along++) {
+    search: for (let along = 1; along <= maxSpan; along++) {
       const x = entry.x + dx * along;
       const y = entry.y + dy * along;
       const candidates = exitsByCell.get(`${entry.floor}|${entry.rotation}|${packCellKey(x, y)}`);
       if (!candidates) continue;
       for (const candidate of candidates) {
         if (candidate.id === entry.id || used.has(candidate.id)) continue;
-        if (getBuildableDef(candidate.type)?.tier === def.tier) {
+        if (candidate.type === entry.type) {
           best = candidate;
           break search;
         }
-        if (!best) best = candidate;
       }
     }
 

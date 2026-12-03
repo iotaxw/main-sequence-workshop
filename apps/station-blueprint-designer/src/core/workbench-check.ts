@@ -20,6 +20,7 @@ import {
   getModuleBoundsM,
   getModuleCenterM,
   getModuleWorldDockPorts,
+  getUndergroundMaxSpan,
   isCellBuildable,
   normalizeRotation,
   packCellKey,
@@ -904,7 +905,8 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
       const frontElev = fcGet(elevatorPorts, b.floor, fx, fy);
       const frontElevMatch = frontElev && b.rotation === oppositeRot(frontElev.outDir) ? frontElev : null;
       const frontDock = fcGet(dockPorts, b.floor, fx, fy);
-      const frontDockMatch = frontDock && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
+      const frontDockMatch =
+        frontDock && frontDock.mode !== 'unload' && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
       if (frontElevMatch) {
         exitSinkKind.set(b.id, 'elevator');
         boundaryExits.add(b.id);
@@ -1006,8 +1008,8 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
               'error',
               'unpaired-underground',
               en
-                ? `Underground IN (${b.x},${b.y}) has no matching OUT within ${def.maxLength ?? 8} tiles`
-                : `地下带入口 (${b.x},${b.y}) 在 ${def.maxLength ?? 8} 格内未配对到同向出口`,
+                ? `Underground IN (${b.x},${b.y}) has no matching OUT within ${getUndergroundMaxSpan(def)} tiles`
+                : `地下带入口 (${b.x},${b.y}) 在 ${getUndergroundMaxSpan(def)} 格内未配对到同向出口`,
               b.floor,
               b.x,
               b.y,
@@ -1039,7 +1041,8 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
         const frontElev = fcGet(elevatorPorts, b.floor, fx, fy);
         const frontElevMatch = frontElev && b.rotation === oppositeRot(frontElev.outDir) ? frontElev : null;
         const frontDock = fcGet(dockPorts, b.floor, fx, fy);
-        const frontDockMatch = frontDock && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
+        const frontDockMatch =
+          frontDock && frontDock.mode !== 'unload' && b.rotation === oppositeRot(frontDock.outDir) ? frontDock : null;
         if (frontElevMatch) {
           exitSinkKind.set(b.id, 'elevator');
           boundaryExits.add(b.id);
@@ -1126,7 +1129,7 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
               modOrder: elevHit.modOrder,
               toPortIndex: wp.port.index,
             });
-          } else if (dockHit) {
+          } else if (dockHit && dockHit.mode !== 'load' && inDir === oppositeRot(dockHit.outDir)) {
             entrySourceKind.set(b.id, 'dock');
             if (dockHit.itemId) dockEntryItem.set(b.id, dockHit.itemId);
           } else if (
@@ -1161,7 +1164,7 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
           });
           continue;
         }
-        if (frontDock && outDir === oppositeRot(frontDock.outDir)) {
+        if (frontDock && frontDock.mode !== 'unload' && outDir === oppositeRot(frontDock.outDir)) {
           exitSinkKind.set(b.id, 'dock');
           boundaryExits.add(b.id);
           continue;
@@ -1250,15 +1253,8 @@ export function checkBlueprintWorkbench(doc: BlueprintDocument, lang: Lang = 'zh
         } else if (fDef.kind === 'splitter' || fDef.kind === 'balancer') {
           const res = canLogisticsAcceptFrom(front, fDef, outDir, ox, oy);
           if (res.ok) addEdge(b.id, front.id, wp.port.index, res.inPortIndex, filterItem);
-        } else if (fDef.kind === 'crafter' || fDef.kind === 'research' || fDef.kind === 'container') {
-          const oppSide = oppositeRot(outDir);
-          const [odx, ody] = rotationToDelta(outDir);
-          const fPorts = getBuildingWorldPorts(front, fDef);
-          const matched = fPorts.find(
-            (fp) => SIDE_TO_ROT[fp.side] === oppSide && fp.outsideCellX === ox - odx && fp.outsideCellY === oy - ody
-          );
-          if (matched) addEdge(b.id, front.id, wp.port.index, matched.port.index, filterItem);
         }
+        // Build 26885430 native rule (UContainerObject::Update): machines/containers ONLY push into logistics (`bAcceptsPushItems != 0`), never directly machine-to-machine!
       }
     }
   }

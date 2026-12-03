@@ -8,6 +8,7 @@ import {
   deltaToRotation,
   findBuildingAtCell,
   getBuildingSizeCells,
+  getUndergroundMaxSpan,
   isCellBuildable,
   normalizeRotation,
   rotationToDelta,
@@ -189,7 +190,7 @@ export function extendBeltStrokeWithTunnels(
   stroke: Array<[number, number]>,
   tunnels: BeltStrokeTunnel[],
   nextCell: [number, number],
-  maxLength = 8
+  maxLength = 7
 ): { cells: Array<[number, number]>; tunnels: BeltStrokeTunnel[] } {
   const active = tunnels.length > 0 && tunnels[tunnels.length - 1].outIndex === null
     ? tunnels[tunnels.length - 1]
@@ -507,7 +508,7 @@ export function buildMultiWaypointBeltPath(
     return applyEndRotationOverride(baseSpecs, options.endRotation);
   }
 
-  const maxLen = options.maxLength ?? 8;
+  const maxLen = options.maxLength ?? 7;
   const isObstacleForLeg = (cellX: number, cellY: number, legRot: Rotation): boolean => {
     if (!isCellBuildable(doc, cellX, cellY, floor)) return true;
     const hit = findBuildingAtCell(doc, cellX, cellY, floor);
@@ -673,15 +674,15 @@ export function selectConnectedBeltChain(doc: BlueprintDocument, startBuildingId
         }
       }
       const [outDx, outDy] = rotationToDelta(cur.rotation);
-      const maxLen = curDef.maxLength ?? 8;
+      const maxSpan = getUndergroundMaxSpan(curDef);
       const searchDir = cur.undergroundMode === 'out' ? [-outDx, -outDy] : [outDx, outDy];
-      for (let dist = 1; dist <= maxLen; dist++) {
+      for (let dist = 1; dist <= maxSpan; dist++) {
         const nb = findBuildingAtCell(doc, cur.x + searchDir[0] * dist, cur.y + searchDir[1] * dist, cur.floor);
         if (
           nb &&
           !visited.has(nb.id) &&
+          nb.type === cur.type &&
           nb.rotation === cur.rotation &&
-          getBuildableDef(nb.type)?.kind === 'underground' &&
           nb.undergroundMode !== cur.undergroundMode
         ) {
           visited.add(nb.id);

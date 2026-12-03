@@ -752,3 +752,171 @@ fn class_level_block_bounds_pivot_aligns_asymmetric_and_ceiling_modules() {
                    (back.module_type.as_str(), back.gx, back.gy, back.floor, back.rotation));
     }
 }
+
+#[test]
+fn build_26885430_audit_fixes_strict_validation_and_edge_cases() {
+    // 1. config_codec strict version, trailing bytes, and underground min length
+    assert!(decode_underground_length(&[2, 0, 5, 0, 0, 0]).is_err());
+    assert!(decode_underground_length(&[1, 0, 1, 0, 0, 0]).is_err());
+    assert!(decode_underground_length(&[1, 0, 5, 0, 0, 0, 99]).is_err());
+
+    // 2. Empty-item dock port with mode="load" survives round-trip + DAT_SignWall warns + underground max_span = max_len - 1
+    let doc = BlueprintDocument {
+        format: CANONICAL_FORMAT.to_owned(),
+        format_version: CANONICAL_FORMAT_VERSION,
+        id: "bp_audit_edge".to_owned(),
+        name: "Audit Edge Cases".to_owned(),
+        description: None,
+        game_data: GameDataMeta {
+            build_id: GAME_BUILD_ID.to_owned(),
+            catalog_version: CATALOG_VERSION,
+        },
+        modules: vec![
+            PlacedModule {
+                id: "m_dock".to_owned(),
+                module_type: "BPO_Dock".to_owned(),
+                gx: 0,
+                gy: 0,
+                floor: 0,
+                rotation: 0,
+                label: None,
+                recipe_id: None,
+                dock_ports: Some(vec![
+                    DockPortConfig {
+                        port_index: 0,
+                        item_id: "".to_owned(),
+                        mode: "load".to_owned(),
+                    },
+                    DockPortConfig {
+                        port_index: 1,
+                        item_id: "ITEM_WaterIce".to_owned(),
+                        mode: "unload".to_owned(),
+                    },
+                ]),
+                palette_id: None,
+                mining_item: None,
+                dock_name: Some("空载装载口".to_owned()),
+                native_meta: None,
+            },
+            PlacedModule {
+                id: "m_floor".to_owned(),
+                module_type: "BPO_Station_02A".to_owned(),
+                gx: 1,
+                gy: 0,
+                floor: 0,
+                rotation: 0,
+                label: None,
+                recipe_id: None,
+                dock_ports: None,
+                palette_id: None,
+                mining_item: None,
+                dock_name: None,
+                native_meta: None,
+            },
+        ],
+        buildings: vec![
+            PlacedBuilding {
+                id: "sign1".to_owned(),
+                building_type: "DAT_SignWall".to_owned(),
+                x: 18,
+                y: 2,
+                floor: 0,
+                rotation: 0,
+                recipe_id: None,
+                label: Some("不会被原生保存".to_owned()),
+                disabled_ports: None,
+                underground_mode: None,
+                underground_partner_id: None,
+                priority_in: None,
+                priority_out: None,
+                port_filters: None,
+                filter_items: None,
+                palette_id: None,
+                native_meta: None,
+            },
+            // T1 underground span=8 exceeds native max span 7 -> must NOT pair
+            PlacedBuilding {
+                id: "ug_in".to_owned(),
+                building_type: "DAT_UndergroundBelt".to_owned(),
+                x: 18,
+                y: 4,
+                floor: 0,
+                rotation: 0,
+                recipe_id: None,
+                label: None,
+                disabled_ports: None,
+                underground_mode: Some("in".to_owned()),
+                underground_partner_id: Some("ug_out".to_owned()),
+                priority_in: None,
+                priority_out: None,
+                port_filters: None,
+                filter_items: None,
+                palette_id: None,
+                native_meta: None,
+            },
+            PlacedBuilding {
+                id: "ug_out".to_owned(),
+                building_type: "DAT_UndergroundBelt".to_owned(),
+                x: 26,
+                y: 4,
+                floor: 0,
+                rotation: 0,
+                recipe_id: None,
+                label: None,
+                disabled_ports: None,
+                underground_mode: Some("out".to_owned()),
+                underground_partner_id: Some("ug_in".to_owned()),
+                priority_in: None,
+                priority_out: None,
+                port_filters: None,
+                filter_items: None,
+                palette_id: None,
+                native_meta: None,
+            },
+        ],
+        native_meta: None,
+        extra: Map::new(),
+    };
+
+    let (sav, rep) = canonical_to_sav_bytes(&doc, NativeExportMode::Station).unwrap();
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("USignpostObject")),
+        "expected DAT_SignWall label warning, got {:?}",
+        rep.warnings
+    );
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("ug_in")),
+        "expected T1 span=8 underground unpaired warning, got {:?}",
+        rep.warnings
+    );
+
+    let (rt, _) = sav_bytes_to_canonical(&sav).unwrap();
+    let dock = rt.modules.iter().find(|m| m.module_type == "BPO_Dock").unwrap();
+    let ports = dock.dock_ports.as_ref().expect("dock_ports should preserve empty load slot");
+    assert_eq!(ports.len(), 2);
+    assert_eq!(ports[0].port_index, 0);
+    assert_eq!(ports[0].item_id, "");
+    assert_eq!(ports[0].mode, "load");
+    assert_eq!(ports[1].port_index, 1);
+    assert_eq!(ports[1].item_id, "ITEM_WaterIce");
+    assert_eq!(ports[1].mode, "unload");
+
+    // 3. Non-station DesignSaveGame (Type_0 = SHIP) must be rejected cleanly
+    let mut gvas_json: serde_json::Value = {
+        let save = uesave::SaveReader::new()
+            .error_to_raw(true)
+            .read(std::io::Cursor::new(&sav))
+            .unwrap();
+        serde_json::to_value(&save).unwrap()
+    };
+    gvas_json["root"]["properties"]["Blueprint_0"]["Type_0"] =
+        serde_json::json!("EFrameType::SHIP");
+    let ship_save: uesave::Save = serde_json::from_value(gvas_json).unwrap();
+    let mut ship_bytes = Vec::new();
+    ship_save.write(&mut ship_bytes).unwrap();
+    let ship_err = sav_bytes_to_canonical(&ship_bytes).unwrap_err();
+    assert!(
+        ship_err.to_string().contains("EFrameType::SHIP"),
+        "expected SHIP rejection error, got {ship_err}"
+    );
+}
