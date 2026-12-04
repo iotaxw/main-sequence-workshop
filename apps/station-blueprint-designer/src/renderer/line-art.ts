@@ -17,6 +17,7 @@ import {
   STATION_UNIT_M,
 } from './../core/geometry';
 import type { BlueprintDocument, BuildableDef, PlacedBuilding, PlacedModule, StationModuleDef } from './../core/types';
+import { BELT_HALF_W, BELT_TURN_R_IN, BELT_TURN_R_OUT } from './belt-instanced-layer';
 import { createCrispLineSegments, type CrispLineLodTier } from './crisp-lines';
 import { CAD_THEMES, type CadThemePalette } from './theme';
 
@@ -603,17 +604,17 @@ export function buildLogisticsCellMap(doc: BlueprintDocument): Map<string, Place
   return map;
 }
 
-const BELT_HALF_W = 0.27;
-const BELT_R_IN = 0.5 - BELT_HALF_W; // 0.23
-const BELT_R_OUT = 0.5 + BELT_HALF_W; // 0.77
-const BELT_STRAIGHT_MEET_ANG = Math.asin(BELT_R_IN / BELT_R_OUT);
-const BELT_STRAIGHT_MEET_X = 0.5 - Math.sqrt(BELT_R_OUT * BELT_R_OUT - BELT_R_IN * BELT_R_IN);
-const BELT_SIDES_MEET_ANG = Math.asin(0.5 / BELT_R_OUT);
+const BELT_TURN_OUT_CX = -BELT_HALF_W + BELT_TURN_R_OUT;
+const BELT_TURN_OUT_CZ = BELT_HALF_W - BELT_TURN_R_OUT;
+const BELT_TURN_IN_CX = BELT_HALF_W + BELT_TURN_R_IN;
+const BELT_TURN_IN_CZ = -BELT_HALF_W - BELT_TURN_R_IN;
 
 /**
  * Emit exact outer-rail silhouette segments for ANY of the 7 native `EConveyorRotation` shapes
  * encoded by `inMask` (`BACK=1 | LEFT=2 | RIGHT=4`) in belt-local XZ coordinates (exit = +X).
- * Matches `BELT_FRAG_GLSL` analytic SDF boolean union `abs(coreDist) == 0` with zero internal divider lines!
+ * Matches `BELT_FRAG_GLSL` 1-to-1:
+ * - Pure 90° turns use a rounded-rectangle elbow (`BELT_TURN_R_OUT` / `BELT_TURN_R_IN`).
+ * - All merge junctions (`merge-left` / `merge-right` / `merge-sides` / `merge-all`) use crisp zero-fillet 90° corners.
  */
 export function emitBeltLocalRailsForMask(
   inMask: BeltInMask,
@@ -623,64 +624,102 @@ export function emitBeltLocalRailsForMask(
   const hasBack = (inMask & BELT_IN_BACK) !== 0;
   const hasLeft = (inMask & BELT_IN_LEFT) !== 0;
   const hasRight = (inMask & BELT_IN_RIGHT) !== 0;
-  const useStraight = hasBack || (!hasLeft && !hasRight);
+  const w = BELT_HALF_W;
 
   if (!hasLeft && !hasRight) {
     // STRAIGHT (0-in or back-only)
-    pushSegLocal(-0.5, -BELT_HALF_W, 0.5, -BELT_HALF_W);
-    pushSegLocal(-0.5, BELT_HALF_W, 0.5, BELT_HALF_W);
+    pushSegLocal(-0.5, -w, 0.5, -w);
+    pushSegLocal(-0.5, w, 0.5, w);
     return;
   }
 
-  if (!useStraight && hasLeft && !hasRight) {
-    // TURN_LEFT (-Z -> +X)
-    pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI * 0.5, 12);
-    pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
+  if (!hasBack && hasLeft && !hasRight) {
+    // TURN_LEFT (-Z -> +X): rounded-rectangle 90° turn
+    pushSegLocal(-w, -0.5, -w, BELT_TURN_OUT_CZ);
+    pushArcLocal(BELT_TURN_OUT_CX, BELT_TURN_OUT_CZ, BELT_TURN_R_OUT, Math.PI, Math.PI * 0.5, 8);
+    pushSegLocal(BELT_TURN_OUT_CX, w, 0.5, w);
+
+    pushSegLocal(w, -0.5, w, BELT_TURN_IN_CZ);
+    pushArcLocal(BELT_TURN_IN_CX, BELT_TURN_IN_CZ, BELT_TURN_R_IN, Math.PI, Math.PI * 0.5, 5);
+    pushSegLocal(BELT_TURN_IN_CX, -w, 0.5, -w);
     return;
   }
 
-  if (!useStraight && hasRight && !hasLeft) {
-    // TURN_RIGHT (+Z -> +X)
-    pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI * 1.5, 12);
-    pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
+  if (!hasBack && hasRight && !hasLeft) {
+    // TURN_RIGHT (+Z -> +X): Z-mirrored rounded-rectangle 90° turn
+    pushSegLocal(-w, 0.5, -w, -BELT_TURN_OUT_CZ);
+    pushArcLocal(BELT_TURN_OUT_CX, -BELT_TURN_OUT_CZ, BELT_TURN_R_OUT, Math.PI, Math.PI * 1.5, 8);
+    pushSegLocal(BELT_TURN_OUT_CX, -w, 0.5, -w);
+
+    pushSegLocal(w, 0.5, w, -BELT_TURN_IN_CZ);
+    pushArcLocal(BELT_TURN_IN_CX, -BELT_TURN_IN_CZ, BELT_TURN_R_IN, Math.PI, Math.PI * 1.5, 5);
+    pushSegLocal(BELT_TURN_IN_CX, w, 0.5, w);
     return;
   }
 
-  if (useStraight && hasLeft && !hasRight) {
-    // MERGE_LEFT (Back + Left -> +X)
-    pushSegLocal(-0.5, BELT_HALF_W, 0.5, BELT_HALF_W);
-    pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
-    pushSegLocal(-0.5, -BELT_HALF_W, BELT_STRAIGHT_MEET_X, -BELT_HALF_W);
-    pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI - BELT_STRAIGHT_MEET_ANG, 6);
+  if (hasBack && hasLeft && !hasRight) {
+    // MERGE_LEFT (Back + Left -> +X): zero-fillet orthogonal ┴
+    pushSegLocal(-0.5, w, 0.5, w);
+    pushSegLocal(-0.5, -w, -w, -w);
+    pushSegLocal(-w, -w, -w, -0.5);
+    pushSegLocal(w, -0.5, w, -w);
+    pushSegLocal(w, -w, 0.5, -w);
     return;
   }
 
-  if (useStraight && hasRight && !hasLeft) {
-    // MERGE_RIGHT (Back + Right -> +X)
-    pushSegLocal(-0.5, -BELT_HALF_W, 0.5, -BELT_HALF_W);
-    pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
-    pushSegLocal(-0.5, BELT_HALF_W, BELT_STRAIGHT_MEET_X, BELT_HALF_W);
-    pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI + BELT_STRAIGHT_MEET_ANG, 6);
+  if (hasBack && hasRight && !hasLeft) {
+    // MERGE_RIGHT (Back + Right -> +X): zero-fillet orthogonal ┬
+    pushSegLocal(-0.5, -w, 0.5, -w);
+    pushSegLocal(-0.5, w, -w, w);
+    pushSegLocal(-w, w, -w, 0.5);
+    pushSegLocal(w, 0.5, w, w);
+    pushSegLocal(w, w, 0.5, w);
     return;
   }
 
-  if (!useStraight && hasLeft && hasRight) {
-    // MERGE_SIDES (Left + Right -> +X, closed arched back spine)
-    pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
-    pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
-    pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI - BELT_SIDES_MEET_ANG, 8);
-    pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI + BELT_SIDES_MEET_ANG, 8);
+  if (!hasBack && hasLeft && hasRight) {
+    // MERGE_SIDES (Left + Right -> +X): zero-fillet orthogonal ├
+    pushSegLocal(-w, -0.5, -w, 0.5);
+    pushSegLocal(w, -0.5, w, -w);
+    pushSegLocal(w, -w, 0.5, -w);
+    pushSegLocal(w, 0.5, w, w);
+    pushSegLocal(w, w, 0.5, w);
     return;
   }
 
-  // MERGE_ALL (Back + Left + Right -> +X)
-  pushArcLocal(0.5, -0.5, BELT_R_IN, Math.PI, Math.PI * 0.5, 8);
-  pushArcLocal(0.5, 0.5, BELT_R_IN, Math.PI, Math.PI * 1.5, 8);
-  pushSegLocal(-0.5, -BELT_HALF_W, BELT_STRAIGHT_MEET_X, -BELT_HALF_W);
-  pushArcLocal(0.5, -0.5, BELT_R_OUT, Math.PI, Math.PI - BELT_STRAIGHT_MEET_ANG, 6);
-  pushSegLocal(-0.5, BELT_HALF_W, BELT_STRAIGHT_MEET_X, BELT_HALF_W);
-  pushArcLocal(0.5, 0.5, BELT_R_OUT, Math.PI, Math.PI + BELT_STRAIGHT_MEET_ANG, 6);
+  // MERGE_ALL (Back + Left + Right -> +X): zero-fillet orthogonal ┼
+  pushSegLocal(-0.5, -w, -w, -w);
+  pushSegLocal(-w, -w, -w, -0.5);
+  pushSegLocal(w, -0.5, w, -w);
+  pushSegLocal(w, -w, 0.5, -w);
+  pushSegLocal(-0.5, w, -w, w);
+  pushSegLocal(-w, w, -w, 0.5);
+  pushSegLocal(w, 0.5, w, w);
+  pushSegLocal(w, w, 0.5, w);
 }
+
+/** Build the closed local XZ polygon loop of a canonical `-Z -> +X` rounded-rectangle 90° turn. */
+function buildBeltTurnLeftLoop(): Array<[number, number]> {
+  const w = BELT_HALF_W;
+  const pts: Array<[number, number]> = [
+    [-w, -0.5],
+    [w, -0.5],
+  ];
+  const inSteps = 5;
+  for (let i = 0; i <= inSteps; i++) {
+    const a = Math.PI - (Math.PI * 0.5 * i) / inSteps;
+    pts.push([BELT_TURN_IN_CX + Math.cos(a) * BELT_TURN_R_IN, BELT_TURN_IN_CZ + Math.sin(a) * BELT_TURN_R_IN]);
+  }
+  pts.push([0.5, -w], [0.5, w]);
+  const outSteps = 8;
+  for (let i = 0; i <= outSteps; i++) {
+    const a = Math.PI * 0.5 + (Math.PI * 0.5 * i) / outSteps;
+    pts.push([BELT_TURN_OUT_CX + Math.cos(a) * BELT_TURN_R_OUT, BELT_TURN_OUT_CZ + Math.sin(a) * BELT_TURN_R_OUT]);
+  }
+  return pts;
+}
+
+const BELT_TURN_LEFT_LOOP = buildBeltTurnLeftLoop();
 
 /**
  * Minimalist continuous conveyor belt line-art backed by the single-source `BeltNodeTopology.inMask`:
@@ -706,6 +745,7 @@ export function buildBeltLineArt(
   const hasLeft = (inMask & BELT_IN_LEFT) !== 0;
   const hasRight = (inMask & BELT_IN_RIGHT) !== 0;
   const useStraight = hasBack || (!hasLeft && !hasRight);
+  const isPureTurn = !hasBack && hasLeft !== hasRight;
 
   const bedMat = new THREE.MeshBasicMaterial({
     color: isSelected ? palette.baseFillSelected : palette.beltTrackFill,
@@ -724,22 +764,36 @@ export function buildBeltLineArt(
     group.add(bed);
   };
 
-  if (useStraight) {
-    const geo = new THREE.PlaneGeometry(0.98, BELT_HALF_W * 2);
+  const addRectBed = (x0: number, z0: number, x1: number, z1: number) => {
+    const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate((x0 + x1) * 0.5, 0, (z0 + z1) * 0.5);
+    addBedMesh(geo);
+  };
+
+  const w = BELT_HALF_W;
+  if (!hasLeft && !hasRight) {
+    addRectBed(-0.5, -w, 0.5, w);
+  } else if (isPureTurn) {
+    const zSign = hasRight ? -1 : 1;
+    const shape = new THREE.Shape();
+    shape.moveTo(BELT_TURN_LEFT_LOOP[0][0], -BELT_TURN_LEFT_LOOP[0][1] * zSign);
+    for (let i = 1; i < BELT_TURN_LEFT_LOOP.length; i++) {
+      shape.lineTo(BELT_TURN_LEFT_LOOP[i][0], -BELT_TURN_LEFT_LOOP[i][1] * zSign);
+    }
+    shape.closePath();
+    const geo = new THREE.ShapeGeometry(shape);
     geo.rotateX(-Math.PI / 2);
     addBedMesh(geo);
-  }
-  if (hasRight) {
-    const geo = new THREE.RingGeometry(BELT_R_IN, BELT_R_OUT, 14, 1, Math.PI * 0.5, Math.PI * 0.5);
-    geo.rotateX(-Math.PI / 2);
-    geo.translate(0.5, 0, 0.5);
-    addBedMesh(geo);
-  }
-  if (hasLeft) {
-    const geo = new THREE.RingGeometry(BELT_R_IN, BELT_R_OUT, 14, 1, Math.PI, Math.PI * 0.5);
-    geo.rotateX(-Math.PI / 2);
-    geo.translate(0.5, 0, -0.5);
-    addBedMesh(geo);
+  } else if (!hasBack) {
+    // MERGE_SIDES (├): vertical spine + exit stub
+    addRectBed(-w, -0.5, w, 0.5);
+    addRectBed(w, -w, 0.5, w);
+  } else {
+    // MERGE_LEFT (┴) / MERGE_RIGHT (┬) / MERGE_ALL (┼): horizontal bar + active side stubs
+    addRectBed(-0.5, -w, 0.5, w);
+    if (hasLeft) addRectBed(-w, -0.5, w, -w);
+    if (hasRight) addRectBed(-w, w, w, 0.5);
   }
 
   const railPts: number[] = [];
@@ -812,6 +866,7 @@ export function emitBeltDirectToBuffers(
   const hasLeft = (inMask & BELT_IN_LEFT) !== 0;
   const hasRight = (inMask & BELT_IN_RIGHT) !== 0;
   const useStraight = hasBack || (!hasLeft && !hasRight);
+  const isPureTurn = !hasBack && hasLeft !== hasRight;
 
   // Rotation around Y by -rot * PI/2 maps local (lx, lz) -> world:
   // rot 0: (+lx, +lz), rot 1: (-lz, +lx), rot 2: (-lx, -lz), rot 3: (+lz, -lx)
@@ -829,47 +884,41 @@ export function emitBeltDirectToBuffers(
     );
   };
 
+  const pushRectBed = (x0: number, z0: number, x1: number, z1: number) => {
+    pushTri(x0, z0, x0, z1, x1, z1);
+    pushTri(x0, z0, x1, z1, x1, z0);
+  };
+
   const pushWorldSeg = (out: number[], x1: number, z1: number, x2: number, z2: number, y: number) => {
     out.push(toWX(x1, z1), y, toWZ(x1, z1), toWX(x2, z2), y, toWZ(x2, z2));
   };
 
-  if (useStraight) {
-    pushTri(-0.49, -BELT_HALF_W, -0.49, BELT_HALF_W, 0.49, BELT_HALF_W);
-    pushTri(-0.49, -BELT_HALF_W, 0.49, BELT_HALF_W, 0.49, -BELT_HALF_W);
-  }
-  const emitArcBed = (isRight: boolean) => {
-    const pivX = 0.5;
-    const pivZ = isRight ? 0.5 : -0.5;
-    const steps = 10;
-    const aStart = Math.PI;
-    const aEnd = isRight ? Math.PI * 1.5 : Math.PI * 0.5;
-    const stepA = (aEnd - aStart) / steps;
-    for (let i = 0; i < steps; i++) {
-      const a0 = aStart + i * stepA;
-      const a1 = a0 + stepA;
-      const c0 = Math.cos(a0);
-      const s0 = Math.sin(a0);
-      const c1 = Math.cos(a1);
-      const s1 = Math.sin(a1);
-      const ix0 = pivX + c0 * BELT_R_IN;
-      const iz0 = pivZ + s0 * BELT_R_IN;
-      const ox0 = pivX + c0 * BELT_R_OUT;
-      const oz0 = pivZ + s0 * BELT_R_OUT;
-      const ix1 = pivX + c1 * BELT_R_IN;
-      const iz1 = pivZ + s1 * BELT_R_IN;
-      const ox1 = pivX + c1 * BELT_R_OUT;
-      const oz1 = pivZ + s1 * BELT_R_OUT;
-      if (isRight) {
-        pushTri(ix0, iz0, ox0, oz0, ox1, oz1);
-        pushTri(ix0, iz0, ox1, oz1, ix1, iz1);
+  const w = BELT_HALF_W;
+  if (!hasLeft && !hasRight) {
+    pushRectBed(-0.5, -w, 0.5, w);
+  } else if (isPureTurn) {
+    // Rounded-rectangle 90° turn polygon is strictly star-shaped around (0, 0)
+    const loop = BELT_TURN_LEFT_LOOP;
+    const n = loop.length;
+    for (let i = 0; i < n; i++) {
+      const a = loop[i];
+      const next = loop[(i + 1) % n];
+      if (hasRight) {
+        pushTri(0, 0, a[0], -a[1], next[0], -next[1]);
       } else {
-        pushTri(ix0, iz0, ox1, oz1, ox0, oz0);
-        pushTri(ix0, iz0, ix1, iz1, ox1, oz1);
+        pushTri(0, 0, next[0], next[1], a[0], a[1]);
       }
     }
-  };
-  if (hasLeft) emitArcBed(false);
-  if (hasRight) emitArcBed(true);
+  } else if (!hasBack) {
+    // MERGE_SIDES (├): non-overlapping vertical spine + exit stub
+    pushRectBed(-w, -0.5, w, 0.5);
+    pushRectBed(w, -w, 0.5, w);
+  } else {
+    // MERGE_LEFT (┴) / MERGE_RIGHT (┬) / MERGE_ALL (┼): non-overlapping horizontal bar + active side stubs
+    pushRectBed(-0.5, -w, 0.5, w);
+    if (hasLeft) pushRectBed(-w, -0.5, w, -w);
+    if (hasRight) pushRectBed(-w, w, w, 0.5);
+  }
 
   emitBeltLocalRailsForMask(
     inMask,

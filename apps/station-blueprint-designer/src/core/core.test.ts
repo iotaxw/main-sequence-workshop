@@ -1183,9 +1183,9 @@ describe('General-purpose production-line simulation, flow rates, and zero-anoma
     expect(rDeut.netInputs.map((i) => i.itemId)).toEqual(['ITEM_HydrogenFuel']);
     expect(rDeut.netOutputs.find((o) => o.itemId === 'ITEM_EnrichedFuel')?.ratePerSec).toBeCloseTo(2.0, 2);
 
-    // Verify ALL 74 active V17.0 Star-Citadel templates in 星穹总线超市/ pass simulation with 0 errors & 0 anomaly warnings!
+    // Verify ALL 80 active V17.0 Star-Citadel blueprints in 星穹总线超市/ pass simulation with 0 errors & 0 anomaly warnings!
     const v17Targets = DEFAULT_LIBRARY_PRESETS.filter((p) => p.path.startsWith('星穹总线超市/'));
-    expect(v17Targets.length).toBe(74);
+    expect(v17Targets.length).toBe(80);
     for (const { doc, path } of v17Targets) {
       const rep = simulateBlueprint(doc);
       expect(rep.errorCount, `${path} errors`).toBe(0);
@@ -3499,7 +3499,7 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
       formatBeltTopologySummary,
     } = await import('./belt-topology');
     const { BeltInstancedFloorLayer, packBeltStyle } = await import('../renderer/belt-instanced-layer');
-    const { emitBeltDirectToBuffers, buildBeltLineArt } = await import('../renderer/line-art');
+    const { emitBeltDirectToBuffers, buildBeltLineArt, emitBeltLocalRailsForMask } = await import('../renderer/line-art');
     const { CAD_THEMES } = await import('../renderer/theme');
 
     const doc = createEmptyBlueprint('belt_all_shapes');
@@ -3571,18 +3571,53 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     expect(styleByCell.get('22,8')).toBe(packBeltStyle(((BELT_IN_BACK | BELT_IN_LEFT | BELT_IN_RIGHT) as 7), 3));
     layer.dispose();
 
-    // Verify line-art emits symmetric dual-arc geometry for L+R merge (NOT straight and NOT single-turn!)
+    // Verify line-art emits zero-fillet orthogonal geometry for L+R side merge (├) and all 4 merge shapes,
+    // while pure 90° turns use rounded-rectangle elbows (straight lead-ins + small corner arcs).
     const msBelt = doc.buildings.find((b) => b.id === 'b_ms')!;
     const msDef = getBuildableDef(msBelt.type)!;
     const bedTris: number[] = [];
     const railPts: number[] = [];
     const chevPts: number[] = [];
     emitBeltDirectToBuffers(doc, msBelt, msDef, bedTris, railPts, chevPts);
-    // 2 quarter-arc beds * 10 steps * 2 triangles * 9 floats = 360 floats (straight alone would be 18, single turn 180)
-    expect(bedTris.length).toBe(360);
-    // buildBeltLineArt adds 2 bed meshes (left arc + right arc) + rails + chevrons = 4 children
+    // 2 non-overlapping rectangles (vertical spine + exit stub) * 2 triangles * 9 floats = 36 floats
+    expect(bedTris.length).toBe(36);
+    // 5 crisp orthogonal rail segments (flat back spine + 2 sharp 90° inner corners) * 6 floats = 30 floats
+    expect(railPts.length).toBe(30);
+    // buildBeltLineArt adds 2 rect bed meshes (vertical spine + exit stub) + rails + chevrons = 4 children
     const lineGrp = buildBeltLineArt(doc, msBelt, msDef, 0, 1.0, false);
     expect(lineGrp.children.length).toBe(4);
+
+    // Every merge shape (3, 5, 6, 7) emits ZERO corner arcs; pure turns (2, 4) emit 4 straight stubs + 2 corner arcs
+    for (const mergeMask of [3, 5, 6, 7] as const) {
+      let segs = 0;
+      let arcs = 0;
+      emitBeltLocalRailsForMask(
+        mergeMask,
+        () => {
+          segs++;
+        },
+        () => {
+          arcs++;
+        }
+      );
+      expect(arcs).toBe(0);
+      expect(segs).toBe(mergeMask === 7 ? 8 : 5);
+    }
+    for (const turnMask of [2, 4] as const) {
+      let segs = 0;
+      let arcs = 0;
+      emitBeltLocalRailsForMask(
+        turnMask,
+        () => {
+          segs++;
+        },
+        () => {
+          arcs++;
+        }
+      );
+      expect(segs).toBe(4);
+      expect(arcs).toBe(2);
+    }
 
     // Canonical JSON round-trip stays 100% pure (no extra derived fields serialized onto belts)
     const decoded = deserializeBlueprint(serializeBlueprint(doc));

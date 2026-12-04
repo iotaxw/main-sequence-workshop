@@ -18,6 +18,11 @@ export { doesBuildingFeedCell };
 
 export const BELT_CHUNK_SIZE_M = 64;
 
+/** Canonical belt half-width & 90° rounded-rectangle turn corner radii (shared by GPU SDF & line-art). */
+export const BELT_HALF_W = 0.27;
+export const BELT_TURN_R_OUT = 0.24;
+export const BELT_TURN_R_IN = 0.07;
+
 export function beltChunkCoord(v: number): number {
   return Math.floor(v / BELT_CHUNK_SIZE_M);
 }
@@ -167,6 +172,14 @@ const BELT_FRAG_GLSL = /* glsl */ `
   varying float vTier;
   varying float vFogDepth;
 
+  const float BELT_HALF_W = ${BELT_HALF_W.toFixed(4)};
+  const float BELT_TURN_R_OUT = ${BELT_TURN_R_OUT.toFixed(4)};
+  const float BELT_TURN_R_IN = ${BELT_TURN_R_IN.toFixed(4)};
+
+  float sdHalfBox(vec2 q) {
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+  }
+
   float sdSegment(vec2 p, vec2 a, vec2 b) {
     vec2 pa = p - a;
     vec2 ba = b - a;
@@ -198,29 +211,40 @@ const BELT_FRAG_GLSL = /* glsl */ `
     bool hasLeft  = mod(floor(m * 0.5), 2.0) > 0.5;
     bool hasRight = floor(m * 0.25) > 0.5;
     bool useStraight = hasBack || (!hasLeft && !hasRight);
+    bool isPureTurn = !hasBack && ((hasLeft && !hasRight) || (!hasLeft && hasRight));
 
     // Scale-adaptive trace width: keeps 1m cool-silver belts crisp & readable at 800-1200m
     // while staying slightly softer than 100% pure-platinum machine outlines!
     float macroMix = smoothstep(0.09, 0.30, px);
-    float traceHalfW = clamp(max(0.27, px * 0.56), 0.27, 0.45);
+    float traceHalfW = clamp(max(BELT_HALF_W, px * 0.56), BELT_HALF_W, 0.45);
 
-    // Analytic SDF boolean union of active track channels (r = 0.27):
-    // coreDist <= 0 is the exact belt bed union; abs(coreDist) == 0 is the exact outer rail silhouette
-    // with zero spurious interior dividing rails on T-merges, L+R side merges, or 3-way merges!
-    float coreDist = 1e6;
-    if (useStraight) {
-      coreDist = min(coreDist, abs(p.y) - 0.27);
-    }
-    if (hasLeft) {
-      float radL = length(p - vec2(0.5, -0.5));
-      coreDist = min(coreDist, abs(radL - 0.5) - 0.27);
-    }
-    if (hasRight) {
-      float radR = length(p - vec2(0.5, 0.5));
-      coreDist = min(coreDist, abs(radR - 0.5) - 0.27);
+    // Exact analytic SDF for all 7 shapes:
+    // - Straight: orthogonal strip
+    // - Pure 90° turns (turn-left / turn-right): rounded-rectangle 90° elbow (outer R_out, subtle inner R_in)
+    // - All merges (merge-left / merge-right / merge-sides / merge-all): zero-fillet crisp orthogonal T / ├ / ┼
+    float coreDist;
+    if (!hasLeft && !hasRight) {
+      coreDist = abs(p.y) - BELT_HALF_W;
+    } else if (isPureTurn) {
+      vec2 q = vec2(p.x, hasRight ? -p.y : p.y);
+      vec2 cOut = vec2(-BELT_HALF_W + BELT_TURN_R_OUT, BELT_HALF_W - BELT_TURN_R_OUT);
+      float dOuter = sdHalfBox(vec2(cOut.x - q.x, q.y - cOut.y)) - BELT_TURN_R_OUT;
+      vec2 cIn = vec2(BELT_HALF_W + BELT_TURN_R_IN, -BELT_HALF_W - BELT_TURN_R_IN);
+      float dEmpty = sdHalfBox(vec2(cIn.x - q.x, q.y - cIn.y)) - BELT_TURN_R_IN;
+      coreDist = max(dOuter, -dEmpty);
+    } else {
+      float dH = hasBack
+        ? (abs(p.y) - BELT_HALF_W)
+        : sdHalfBox(vec2(-BELT_HALF_W - p.x, abs(p.y) - BELT_HALF_W));
+      float dV = (hasLeft && hasRight)
+        ? (abs(p.x) - BELT_HALF_W)
+        : hasLeft
+          ? sdHalfBox(vec2(abs(p.x) - BELT_HALF_W, p.y - BELT_HALF_W))
+          : sdHalfBox(vec2(abs(p.x) - BELT_HALF_W, -p.y - BELT_HALF_W));
+      coreDist = min(dH, dV);
     }
 
-    float bedDist = coreDist + (0.27 - traceHalfW);
+    float bedDist = coreDist + (BELT_HALF_W - traceHalfW);
     float railDist = abs(coreDist);
 
     float aa = px * 0.72;
