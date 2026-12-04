@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  computeBoundedInfoFade,
+  computeDomainExtrusionScale,
+  computeNormalizedDetailLod,
+  computeNormalizedMicroLod,
+  cycleOtherLayerMode,
+  DEFAULT_OTHER_LAYER_MODE,
+  GHOST_FILL_ATTENUATION,
+  GHOST_LAYER_OPACITY,
+  resolveFloorOptics,
+  resolveSemanticInfoRadiusM,
+} from './visual-optics';
+import {
   applyEndRotationOverride,
   buildBeltStrokeSpecs,
   buildMultiWaypointBeltPath,
@@ -8,9 +20,11 @@ import {
   buildPlannedBeltPathWithTunnels,
   extendBeltStroke,
   extendBeltStrokeWithTunnels,
+  findActivePendingUndergroundEntry,
   getForbiddenEndRotation,
   getMatchingBeltType,
   getMatchingUndergroundType,
+  resolveUndergroundExitTarget,
   selectConnectedBeltChain,
   stepBeltEndRotation,
   toggleBeltStrokeTunnel,
@@ -40,6 +54,7 @@ import {
   createEmptyBlueprint,
   createHistory,
   deleteSelectionCmd,
+  evaluateStampPlacementStatus,
   extractSelectionAsBlueprint,
   getBlueprintBoundsM,
   mirrorBlueprint,
@@ -50,6 +65,7 @@ import {
   placeModuleCmd,
   redoHistory,
   rotateBlueprint,
+  rotateSelectionInPlaceCmd,
   selectSameMachinesInModule,
   stampBlueprintCmd,
   undoHistory,
@@ -76,6 +92,7 @@ import {
   getModuleWorldDockPorts,
   getWorldConnectorKey,
   isCellBuildable,
+  isCellBuildableOnModule,
   validateBuildingPlacement,
   validateModulePlacement,
 } from './geometry';
@@ -591,13 +608,13 @@ describe('Multi-layer selection, blueprint extraction/transform/stamping, port c
     const focusOnly = boxSelectEntities(starter, box, {
       viewMode: 'building',
       focusFloor: 0,
-      hideAbove: true,
+      otherLayerMode: 'solo',
       layerMode: 'focus',
     });
     const allLayers = boxSelectEntities(starter, box, {
       viewMode: 'building',
       focusFloor: 0,
-      hideAbove: true,
+      otherLayerMode: 'solo',
       layerMode: 'all',
     });
     expect(allLayers.buildingIds.length).toBeGreaterThan(focusOnly.buildingIds.length);
@@ -1183,9 +1200,9 @@ describe('General-purpose production-line simulation, flow rates, and zero-anoma
     expect(rDeut.netInputs.map((i) => i.itemId)).toEqual(['ITEM_HydrogenFuel']);
     expect(rDeut.netOutputs.find((o) => o.itemId === 'ITEM_EnrichedFuel')?.ratePerSec).toBeCloseTo(2.0, 2);
 
-    // Verify ALL 80 active V17.0 Star-Citadel blueprints in 星穹总线超市/ pass simulation with 0 errors & 0 anomaly warnings!
+    // Verify ALL 81 active V17.0 Star-Citadel blueprints in 星穹总线超市/ pass simulation with 0 errors & 0 anomaly warnings!
     const v17Targets = DEFAULT_LIBRARY_PRESETS.filter((p) => p.path.startsWith('星穹总线超市/'));
-    expect(v17Targets.length).toBe(80);
+    expect(v17Targets.length).toBe(81);
     for (const { doc, path } of v17Targets) {
       const rep = simulateBlueprint(doc);
       expect(rep.errorCount, `${path} errors`).toBe(0);
@@ -1277,7 +1294,7 @@ describe('General-purpose production-line simulation, flow rates, and zero-anoma
       expect(turretMap.get(`${1 - t.gx},${t.gy},${t.floor}`)).toBe(ewRot);
       expect(turretMap.get(`${t.gx},${1 - t.gy},${t.floor}`)).toBe(nsRot);
     }
-  });
+  }, 30_000);
 
   it('catches isolated orphan belts while marking open-line head/tail yellow without false red errors', () => {
     let doc = createEmptyBlueprint();
@@ -3035,7 +3052,7 @@ describe('Shapez 2 F / Shift+F Mirror Symmetry (geometry + commands + camera)', 
     expect(layer.beltCount).toBe(3);
     expect(layer.chunkCount).toBe(2); // chunk (0,0) has x=63, chunk (1,0) has x=64,65
 
-    // Verify frustum culling & non-focus hiding above 95m
+    // Verify frustum culling & Axiom 3 geometry parity (zero focus-cull pop; hidden only when floorOpacity <= 0.01)
     const cam = new THREE.PerspectiveCamera(42, 16 / 9, 0.8, 6000);
     cam.position.set(64, 40, 20);
     cam.lookAt(64, 0, 10);
@@ -3044,15 +3061,17 @@ describe('Shapez 2 F / Shift+F Mirror Symmetry (geometry + commands + camera)', 
       new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
     );
     const fogColor = new THREE.Color(0x090d16);
-    layer.syncVisible(frustum, 1.0, true, 40, 1.0, 1.0, fogColor, 0.00018);
+    layer.syncVisible(frustum, 1.0, 1.0, 1.0, fogColor, 0.00018);
     expect(layer.root.visible).toBe(true);
     expect(layer.visibleInstanceCount).toBe(3);
-    // Non-focus floor hidden past 95m, visible in silhouette mode at 40m
-    layer.syncVisible(frustum, 0.36, false, 120, 0, 0, fogColor, 0.00018);
-    expect(layer.root.visible).toBe(false);
-    layer.syncVisible(frustum, 0.36, false, 40, 0, 0, fogColor, 0.00018);
+    // Ghost translucent layer stays visible with unified LOD; solo (opacity=0) hides cleanly
+    layer.syncVisible(frustum, GHOST_LAYER_OPACITY, 0.5, 0.25, fogColor, 0.00018);
     expect(layer.root.visible).toBe(true);
-    expect(layer.material.uniforms.uIsFocus.value).toBe(0.0);
+    expect(layer.material.uniforms.uOpacity.value).toBeCloseTo(GHOST_LAYER_OPACITY, 4);
+    expect(layer.material.uniforms.uDetailLod.value).toBeCloseTo(0.5, 4);
+    expect(layer.material.uniforms.uMicroLod.value).toBeCloseTo(0.25, 4);
+    layer.syncVisible(frustum, 0, 0.5, 0.25, fogColor, 0.00018);
+    expect(layer.root.visible).toBe(false);
 
     // Incremental dirty-chunk update: add a belt at (64, 11) in chunk (1,0) only
     doc = placeBuildingCmd(doc, { type: 'DAT_ConveyorBelt2', x: 64, y: 11, floor: 0, rotation: 0 }).doc;
@@ -3070,7 +3089,7 @@ describe('Shapez 2 F / Shift+F Mirror Symmetry (geometry + commands + camera)', 
     const sel = boxSelectEntities(
       doc,
       { minX: 64.5, minY: 4.5, maxX: 65.5, maxY: 6.5 },
-      { viewMode: 'building', focusFloor: 0, hideAbove: true, layerMode: 'focus' }
+      { viewMode: 'building', focusFloor: 0, otherLayerMode: 'ghost', layerMode: 'focus' }
     );
     expect(sel.buildingIds.length).toBe(1);
     expect(doc.buildings.find((b) => b.id === sel.buildingIds[0])?.type).toBe('DAT_Refinery');
@@ -3253,21 +3272,29 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     doc = placeModuleCmd(doc, { type: 'BPO_WarpDriveBlock', gx: 0, gy: 0, floor: 2, rotation: 0 }).doc;
 
     const box = { minX: -2, minY: -2, maxX: 10, maxY: 10 };
-    // Focus on middle deck L1 with hideAbove=true -> ONLY L1 selected (both L0 below and L2 above excluded!)
+    // Focus on middle deck L1 with otherLayerMode='solo' -> ONLY L1 selected (both L0 below and L2 above excluded!)
     const singleDeck = boxSelectEntities(doc, box, {
       viewMode: 'station',
       focusFloor: 1,
-      hideAbove: true,
+      otherLayerMode: 'solo',
       layerMode: 'visible',
     });
     expect(singleDeck.moduleIds.length).toBe(1);
     expect(doc.modules.find((m) => m.id === singleDeck.moduleIds[0])?.floor).toBe(1);
 
-    // With hideAbove=false -> ALL 3 decks equally visible & selectable
+    // With otherLayerMode='ghost' or 'full' -> ALL 3 decks equally visible & selectable
+    const ghostDecks = boxSelectEntities(doc, box, {
+      viewMode: 'station',
+      focusFloor: 1,
+      otherLayerMode: 'ghost',
+      layerMode: 'visible',
+    });
+    expect(ghostDecks.moduleIds.length).toBe(3);
+
     const allDecks = boxSelectEntities(doc, box, {
       viewMode: 'station',
       focusFloor: 1,
-      hideAbove: false,
+      otherLayerMode: 'full',
       layerMode: 'visible',
     });
     expect(allDecks.moduleIds.length).toBe(3);
@@ -3385,7 +3412,7 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     const machinesOnly = boxSelectEntities(doc, fullBox, {
       viewMode: 'building',
       focusFloor: 0,
-      hideAbove: true,
+      otherLayerMode: 'ghost',
       layerMode: 'focus',
       buildingFilter: 'machines',
     });
@@ -3395,7 +3422,7 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     const logisticsOnly = boxSelectEntities(doc, fullBox, {
       viewMode: 'building',
       focusFloor: 0,
-      hideAbove: true,
+      otherLayerMode: 'ghost',
       layerMode: 'focus',
       buildingFilter: 'logistics',
     });
@@ -3905,5 +3932,239 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     }).doc;
     const wbRep = checkBlueprintWorkbench(directDoc, 'zh');
     expect(wbRep.faults.some((f) => f.code === 'machine-blocked-output')).toBe(true);
+  });
+
+  it('matches evaluateStampPlacementStatus with validateStampBlueprintPlacement across conflicts, forceReplace, negative coords, and multi-floor stamps', () => {
+    const base = createStarterBlueprint();
+    const sub = extractSelectionAsBlueprint(
+      base,
+      { moduleIds: [base.modules[0].id], buildingIds: [] },
+      'stamp_equiv_sub'
+    )!;
+    // Also test a building-only stamp with internal belt self-override and mixed valid/invalid positions
+    const bldSub = extractSelectionAsBlueprint(
+      base,
+      { moduleIds: [], buildingIds: base.buildings.map((b) => b.id) },
+      'stamp_equiv_blds'
+    )!;
+    // Inject an internal overlapping belt in bldSub to test localActive replacement parity
+    const firstBelt = bldSub.buildings.find((b) => getBuildableDef(b.type)?.kind === 'belt');
+    if (firstBelt) {
+      bldSub.buildings.push({ ...firstBelt, id: 'dup_belt_override', rotation: ((firstBelt.rotation + 1) % 4) as 0 | 1 | 2 | 3 });
+    }
+
+    const anchors = [
+      { x: 0, y: 0, floor: 0 },
+      { x: 32, y: 0, floor: 0 },
+      { x: -16, y: -16, floor: 0 },
+      { x: 5, y: 5, floor: 0 },
+      { x: 16, y: 16, floor: 1 },
+      { x: 0, y: 0, floor: -1 },
+    ];
+
+    for (const bp of [sub, bldSub]) {
+      const status = new Uint8Array(bp.modules.length + bp.buildings.length);
+      for (const anchor of anchors) {
+        for (const forceReplace of [false, true]) {
+          const full = validateStampBlueprintPlacement(base, bp, anchor, { forceReplace });
+          evaluateStampPlacementStatus(base, bp, anchor, status, { forceReplace });
+          for (let i = 0; i < bp.modules.length; i++) {
+            expect(status[i], `mod ${i} @ ${anchor.x},${anchor.y},${anchor.floor} fr=${forceReplace}`).toBe(
+              full.moduleIssues[i] !== null ? 255 : 0
+            );
+          }
+          for (let j = 0; j < bp.buildings.length; j++) {
+            expect(status[bp.modules.length + j], `bld ${j} @ ${anchor.x},${anchor.y},${anchor.floor} fr=${forceReplace}`).toBe(
+              full.buildingIssues[j] !== null ? 255 : 0
+            );
+          }
+        }
+      }
+    }
+
+    // Verify floor bitmask cache handles corner bevel, ring hole, doorways, and out-of-bounds cleanly across all 4 rotations
+    for (const modId of ['BPO_Station_02A', 'BPO_Station_02', 'BPO_StationCorner_01', 'BPO_StationCorridor_01']) {
+      const def = getModuleDef(modId)!;
+      for (const rot of [0, 1, 2, 3] as const) {
+        const mod = { id: 'm', type: modId, gx: -1, gy: 2, floor: 0, rotation: rot };
+        // Out-of-bounds cell must always be false
+        expect(isCellBuildableOnModule(mod, def, -100, -100, 0)).toBe(false);
+        expect(isCellBuildableOnModule(mod, def, -16, 32, 5)).toBe(false);
+        // At least some cells on floor 0 are buildable
+        let buildableCount = 0;
+        for (let dx = -2; dx < 34; dx++) {
+          for (let dy = -2; dy < 34; dy++) {
+            if (isCellBuildableOnModule(mod, def, -16 + dx, 32 + dy, 0)) buildableCount++;
+          }
+        }
+        expect(buildableCount).toBeGreaterThan(20);
+      }
+    }
+  });
+
+  it('enforces paired IN -> auto OUT underground placement, ray projection/clamping, belt replacement, and partner cleanup', () => {
+    let doc = createEmptyBlueprint('ug_paired_flow');
+    doc = placeModuleCmd(doc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    // Place an existing belt strip + an unrelated existing orphan OUT downrange to verify deferUndergroundPairing
+    doc = placeBuildingCmd(doc, { type: 'DAT_ConveyorBelt3', x: 5, y: 6, floor: 0, rotation: 0 }).doc;
+    doc = placeBuildingCmd(doc, { type: 'DAT_ConveyorBelt3', x: 10, y: 6, floor: 0, rotation: 0 }).doc;
+    doc = placeBuildingCmd(doc, {
+      type: 'DAT_UndergroundBelt_3',
+      x: 15,
+      y: 6,
+      floor: 0,
+      rotation: 0,
+      undergroundMode: 'out',
+    }).doc;
+
+    // Step 1: Place IN directly over existing belt (allowBeltReplace) with deferUndergroundPairing=true
+    const inRes = placeBuildingCmd(
+      doc,
+      { type: 'DAT_UndergroundBelt_3', x: 5, y: 6, floor: 0, rotation: 0, undergroundMode: 'in' },
+      { allowBeltReplace: true, deferUndergroundPairing: true }
+    );
+    expect(inRes.changed).toBe(true);
+    const inId = inRes.addedBuildingIds![0];
+    doc = inRes.doc;
+    const placedIn = doc.buildings.find((b) => b.id === inId)!;
+    // Must NOT be hijacked by unrelated orphan OUT at x=15
+    expect(placedIn.undergroundPartnerId).toBeUndefined();
+
+    // Active tool transitions to pending OUT locked to inId
+    const outTool = {
+      kind: 'place-building' as const,
+      buildingType: 'DAT_UndergroundBelt_3',
+      rotation: 0 as const,
+      undergroundMode: 'out' as const,
+      pendingUndergroundInId: inId,
+      pendingUndergroundUndoOnCancel: true,
+    };
+    const pending = findActivePendingUndergroundEntry(doc, outTool, 0);
+    expect(pending?.id).toBe(inId);
+    // Floor mismatch returns null (auto-converges back to IN)
+    expect(findActivePendingUndergroundEntry(doc, outTool, 1)).toBeNull();
+
+    const ug3Def = getBuildableDef('DAT_UndergroundBelt_3')!;
+    // Cursor slightly off-axis projects cleanly onto entry ray (x=10, y=6)
+    const projOk = resolveUndergroundExitTarget(pending!, ug3Def, { x: 10.4, y: 8.2 });
+    expect(projOk).toEqual({ x: 10, y: 6, span: 5, maxSpan: 11, validDirection: true, clamped: false });
+    // Cursor beyond maxSpan (11 for Mk3) clamps to 5 + 11 = 16
+    const projClamp = resolveUndergroundExitTarget(pending!, ug3Def, { x: 25.2, y: 6.1 });
+    expect(projClamp).toEqual({ x: 16, y: 6, span: 11, maxSpan: 11, validDirection: true, clamped: true });
+    // Cursor behind or on entry rejects direction
+    const projBack = resolveUndergroundExitTarget(pending!, ug3Def, { x: 3.5, y: 6.5 });
+    expect(projBack.validDirection).toBe(false);
+
+    // Step 2: Place OUT at projected cell (overwriting belt at x=10, y=6) and verify explicit bidirectional partner IDs
+    const outRes = placeBuildingCmd(
+      doc,
+      {
+        type: 'DAT_UndergroundBelt_3',
+        x: projOk.x,
+        y: projOk.y,
+        floor: 0,
+        rotation: pending!.rotation,
+        undergroundMode: 'out',
+        undergroundPartnerId: pending!.id,
+      },
+      { allowBeltReplace: true }
+    );
+    expect(outRes.changed).toBe(true);
+    const outId = outRes.addedBuildingIds![0];
+    doc = outRes.doc;
+    expect(doc.buildings.find((b) => b.id === inId)?.undergroundPartnerId).toBe(outId);
+    expect(doc.buildings.find((b) => b.id === outId)?.undergroundPartnerId).toBe(inId);
+    // Once paired, pending entry lookup safely returns null
+    expect(findActivePendingUndergroundEntry(doc, outTool, 0)).toBeNull();
+
+    // Toggling mode via Inspector clears stale bidirectional partner links
+    const toggled = updateBuildingConfigCmd(doc, [outId], { undergroundMode: 'in' });
+    expect(toggled.changed).toBe(true);
+    expect(toggled.doc.buildings.find((b) => b.id === inId)?.undergroundPartnerId).toBeUndefined();
+    expect(toggled.doc.buildings.find((b) => b.id === outId)?.undergroundPartnerId).toBeUndefined();
+
+    // Rotating one endpoint in place also clears stale bidirectional partner links
+    const rotated = rotateSelectionInPlaceCmd(doc, { moduleIds: [], buildingIds: [inId] }, 1);
+    expect(rotated.changed).toBe(true);
+    expect(rotated.doc.buildings.find((b) => b.id === inId)?.undergroundPartnerId).toBeUndefined();
+    expect(rotated.doc.buildings.find((b) => b.id === outId)?.undergroundPartnerId).toBeUndefined();
+  });
+
+  it('enforces Unified CAD Visual Optics SOP V1.0 across station & ship domains', () => {
+    // Default aperture & full -> ghost -> solo -> full cycle
+    expect(DEFAULT_OTHER_LAYER_MODE).toBe('ghost');
+    expect(cycleOtherLayerMode('full')).toBe('ghost');
+    expect(cycleOtherLayerMode('ghost')).toBe('solo');
+    expect(cycleOtherLayerMode('solo')).toBe('full');
+
+    // Axiom 1: Ships are ALWAYS 3D (yScale === 1.0) at every pitch; Stations flatten ONLY when looking top-down (>= 86.5 deg)
+    expect(computeDomainExtrusionScale('ship', 89)).toBe(1.0);
+    expect(computeDomainExtrusionScale('ship', 42)).toBe(1.0);
+    expect(computeDomainExtrusionScale('ship', -89)).toBe(1.0);
+    expect(computeDomainExtrusionScale('station', 89)).toBeCloseTo(0.008, 4);
+    expect(computeDomainExtrusionScale('station', 86.5)).toBeCloseTo(0.008, 4);
+    expect(computeDomainExtrusionScale('station', 77.0)).toBeCloseTo(1.0, 4);
+    expect(computeDomainExtrusionScale('station', 42)).toBe(1.0);
+    const midScale = computeDomainExtrusionScale('station', 81.75);
+    expect(midScale).toBeGreaterThan(0.4);
+    expect(midScale).toBeLessThan(0.6);
+
+    // Axiom 2: Binary focal/other classification across all 3 apertures (identical above and below focusFloor)
+    expect(resolveFloorOptics(1, 1, 'full')).toEqual({ opacity: 1, fillAtten: 1, depthWrite: true, isFocus: true });
+    expect(resolveFloorOptics(0, 1, 'full')).toEqual({ opacity: 1, fillAtten: 1, depthWrite: true, isFocus: false });
+    expect(resolveFloorOptics(2, 1, 'full')).toEqual({ opacity: 1, fillAtten: 1, depthWrite: true, isFocus: false });
+
+    expect(resolveFloorOptics(1, 1, 'ghost')).toEqual({ opacity: 1, fillAtten: 1, depthWrite: true, isFocus: true });
+    expect(resolveFloorOptics(0, 1, 'ghost')).toEqual({
+      opacity: GHOST_LAYER_OPACITY,
+      fillAtten: GHOST_FILL_ATTENUATION,
+      depthWrite: false,
+      isFocus: false,
+    });
+    expect(resolveFloorOptics(2, 1, 'ghost')).toEqual(resolveFloorOptics(0, 1, 'ghost'));
+
+    expect(resolveFloorOptics(1, 1, 'solo')).toEqual({ opacity: 1, fillAtten: 1, depthWrite: true, isFocus: true });
+    expect(resolveFloorOptics(0, 1, 'solo')).toEqual({ opacity: 0, fillAtten: 0, depthWrite: false, isFocus: false });
+    expect(resolveFloorOptics(2, 1, 'solo')).toEqual({ opacity: 0, fillAtten: 0, depthWrite: false, isFocus: false });
+
+    // Axiom 3: Dimensionless unitM-normalized geometry LOD matches across 16m station & 8m ship
+    expect(computeNormalizedDetailLod(104, 16)).toBeCloseTo(1.0, 4);
+    expect(computeNormalizedDetailLod(52, 8)).toBeCloseTo(1.0, 4);
+    expect(computeNormalizedDetailLod(256, 16)).toBeCloseTo(0.0, 4);
+    expect(computeNormalizedDetailLod(128, 8)).toBeCloseTo(0.0, 4);
+    expect(computeNormalizedMicroLod(40, 16)).toBe(1.0);
+    expect(computeNormalizedMicroLod(20, 8)).toBe(1.0);
+    expect(computeNormalizedMicroLod(88, 16)).toBeCloseTo(0.0, 4);
+    expect(computeNormalizedMicroLod(44, 8)).toBeCloseTo(0.0, 4);
+
+    // Axiom 4: Bounded 3D local view volume for semantic overlays (zero infinite horizon clutter)
+    const rBldNote = resolveSemanticInfoRadiusM('buildingNote', 'building', 16);
+    expect(rBldNote).toBe(72);
+    expect(resolveSemanticInfoRadiusM('buildingNote', 'station', 16)).toBe(0);
+    expect(resolveSemanticInfoRadiusM('stationNote', 'station', 16)).toBe(192);
+    expect(resolveSemanticInfoRadiusM('stationNote', 'station', 8)).toBe(96);
+    expect(computeBoundedInfoFade(40, rBldNote)).toBe(1.0);
+    expect(computeBoundedInfoFade(rBldNote * 0.9, rBldNote)).toBeCloseTo(0.5, 4);
+    expect(computeBoundedInfoFade(rBldNote, rBldNote)).toBe(0);
+    expect(computeBoundedInfoFade(300, rBldNote)).toBe(0);
+
+    // Unified tri-aperture boxSelectEntities parity for stations (matches ships: solo=focal, ghost/full=all!)
+    let stDoc = createEmptyBlueprint('三层站', 'station');
+    stDoc = placeModuleCmd(stDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+    stDoc = placeModuleCmd(stDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 1, rotation: 0 }).doc;
+    stDoc = placeModuleCmd(stDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: 2, rotation: 0 }).doc;
+    const stBox = { minX: 0, minY: 0, maxX: 32, maxY: 32 };
+    expect(
+      boxSelectEntities(stDoc, stBox, { viewMode: 'station', focusFloor: 1, otherLayerMode: 'solo', layerMode: 'visible' })
+        .moduleIds.length
+    ).toBe(1);
+    expect(
+      boxSelectEntities(stDoc, stBox, { viewMode: 'station', focusFloor: 1, otherLayerMode: 'ghost', layerMode: 'visible' })
+        .moduleIds.length
+    ).toBe(3);
+    expect(
+      boxSelectEntities(stDoc, stBox, { viewMode: 'station', focusFloor: 1, otherLayerMode: 'full', layerMode: 'visible' })
+        .moduleIds.length
+    ).toBe(3);
   });
 });

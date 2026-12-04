@@ -163,7 +163,6 @@ const BELT_FRAG_GLSL = /* glsl */ `
   uniform float uOpacity;
   uniform float uDetailLod;
   uniform float uMicroLod;
-  uniform float uIsFocus;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
 
@@ -250,17 +249,6 @@ const BELT_FRAG_GLSL = /* glsl */ `
     float aa = px * 0.72;
     float bedCov = 1.0 - smoothstep(-aa, aa, bedDist);
 
-    // Non-focus floor fast silhouette path: gentle tinted trace, skips rail & chevron SDF math completely
-    if (uIsFocus < 0.5) {
-      float outAlpha = bedCov * uOpacity * 0.72;
-      if (outAlpha < 0.008) discard;
-      vec3 refCol = mix(uBedColor, railCol, 0.36);
-      float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
-      vec3 col = mix(refCol, uFogColor, clamp(fogF, 0.0, 1.0));
-      gl_FragColor = vec4(col, outAlpha);
-      return;
-    }
-
     // Close range: cool recessed belt bed + crisp twin rails + directional chevrons.
     // Macro range: smoothly fuses into a refined cool-silver trace (~64% rail luminance) that stands out cleanly
     // over deep obsidian floors without competing with 100% bright platinum building silhouettes!
@@ -332,7 +320,6 @@ export function createBeltShaderMaterial(floor: number, palette: CadThemePalette
       uOpacity: { value: 1.0 },
       uDetailLod: { value: 1.0 },
       uMicroLod: { value: 1.0 },
-      uIsFocus: { value: 1.0 },
       uFogColor: { value: new THREE.Color(palette.bg) },
       uFogDensity: { value: palette.isLight ? 0.00008 : 0.00018 },
     },
@@ -559,15 +546,13 @@ export class BeltInstancedFloorLayer {
   syncVisible(
     frustum: THREE.Frustum,
     floorOpacity: number,
-    isFocus: boolean,
-    cameraDist: number,
     detailLod: number,
     microLod: number,
     fogColor: THREE.Color,
     fogDensity: number
   ): void {
-    // Non-focus floor savings: hide distant non-focus belts cleanly (> 95m) while keeping station skeleton crisp
-    if (this.totalBelts === 0 || floorOpacity <= 0.01 || (!isFocus && cameraDist > 95)) {
+    // Axiom 3 — Geometry Parity: all visible floors share identical normalized distance LOD (zero focus-cull pop!)
+    if (this.totalBelts === 0 || floorOpacity <= 0.01) {
       this.root.visible = false;
       this.lastVisibleInstances = 0;
       return;
@@ -575,13 +560,12 @@ export class BeltInstancedFloorLayer {
 
     const u = this.material.uniforms;
     u.uOpacity.value = floorOpacity;
-    u.uIsFocus.value = isFocus ? 1.0 : 0.0;
-    u.uDetailLod.value = isFocus ? detailLod : 0.0;
-    u.uMicroLod.value = isFocus ? microLod : 0.0;
+    u.uDetailLod.value = detailLod;
+    u.uMicroLod.value = microLod;
     (u.uFogColor.value as THREE.Color).copy(fogColor);
     u.uFogDensity.value = fogDensity;
 
-    const order = isFocus ? 2 : 1;
+    const order = floorOpacity >= 0.99 ? 2 : 1;
     let visBelts = 0;
     for (const chunk of this.chunks.values()) {
       const vis = frustum.intersectsBox(chunk.bounds);

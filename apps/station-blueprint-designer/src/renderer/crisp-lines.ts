@@ -154,6 +154,189 @@ export function createCrispLineMaterial(opts: CrispLineOptions): LineMaterial {
   return mat;
 }
 
+export interface StampGhostLineUniforms {
+  uStatusTex: { value: THREE.DataTexture };
+  uStatusTexSize: { value: THREE.Vector2 };
+  uValidColor: { value: THREE.Color };
+  uInvalidColor: { value: THREE.Color };
+}
+
+export interface StampGhostLineOptions {
+  widthPx?: number;
+  validOpacity?: number;
+  invalidOpacity?: number;
+  dashed?: boolean;
+  dashSize?: number;
+  gapSize?: number;
+  lodTier?: CrispLineLodTier;
+  renderOrder?: number;
+  /** When true, always uses uValidColor/validOpacity (e.g. fixed XLarge connector tint) instead of status texture */
+  fixedColor?: boolean;
+  uniforms: StampGhostLineUniforms;
+}
+
+/**
+ * Create a GPU-instanced Crisp LineMaterial for cached Blueprint Stamp Ghosts.
+ * Reuses the identical analytical SDF + Nyquist AA kernel while sampling per-segment
+ * validity from a tiny 1-byte-per-entity DataTexture (`aEntityIndex`), enabling O(1)
+ * root-transform cursor tracking with ZERO geometry rebuilds or material churn.
+ */
+export function createStampGhostLineMaterial(opts: StampGhostLineOptions): LineMaterial {
+  const coreWidth = Math.max(1.0, opts.widthPx ?? 1.25);
+  const quadWidth = coreWidth + 2.6;
+  const edgeRatio = THREE.MathUtils.clamp(coreWidth / quadWidth, 0.18, 0.76);
+  const validOpacity = opts.validOpacity ?? 0.9;
+  const invalidOpacity = opts.invalidOpacity ?? Math.min(1.0, validOpacity + 0.04);
+  const useStatus = opts.fixedColor ? 0.0 : 1.0;
+
+  const mat = new LineMaterial({
+    color: 0xffffff,
+    linewidth: quadWidth,
+    transparent: true,
+    opacity: 1.0,
+    depthWrite: false,
+    depthTest: false,
+    worldUnits: false,
+    dashed: Boolean(opts.dashed),
+    dashSize: opts.dashSize ?? 0.35,
+    gapSize: opts.gapSize ?? 0.28,
+    dashScale: 1,
+    fog: true,
+  });
+
+  mat.uniforms.resolution.value = GLOBAL_LINE_RESOLUTION;
+  mat.userData.lodTier = opts.lodTier ?? 'primary';
+  mat.userData.edgeRatio = edgeRatio;
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uEdgeRatio = { value: edgeRatio };
+    shader.uniforms.uStatusTex = opts.uniforms.uStatusTex;
+    shader.uniforms.uStatusTexSize = opts.uniforms.uStatusTexSize;
+    shader.uniforms.uValidColor = opts.uniforms.uValidColor;
+    shader.uniforms.uInvalidColor = opts.uniforms.uInvalidColor;
+    shader.uniforms.uValidOpacity = { value: validOpacity };
+    shader.uniforms.uInvalidOpacity = { value: invalidOpacity };
+    shader.uniforms.uUseStatusColor = { value: useStatus };
+
+    shader.vertexShader =
+      `attribute float aEntityIndex;
+uniform sampler2D uStatusTex;
+uniform vec2 uStatusTexSize;
+varying float vSegLenPx;
+varying float vGhostBad;
+` + shader.vertexShader;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      'void main() {',
+      `void main() {
+			float _gRow = floor( aEntityIndex / uStatusTexSize.x );
+			float _gCol = aEntityIndex - _gRow * uStatusTexSize.x;
+			vec2 _gUv = vec2( ( _gCol + 0.5 ) / uStatusTexSize.x, ( _gRow + 0.5 ) / uStatusTexSize.y );
+			vGhostBad = step( 0.5, texture2D( uStatusTex, _gUv ).r );`
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      'vec4 clipStart = projectionMatrix * start;\n\t\t\tvec4 clipEnd = projectionMatrix * end;',
+      `if ( perspective ) {
+				float _sDist = max( -start.z, 0.05 );
+				float _eDist = max( -end.z, 0.05 );
+				float _sBias = clamp( _sDist * 0.0028, 0.025, 0.28 );
+				float _eBias = clamp( _eDist * 0.0028, 0.025, 0.28 );
+				start.xyz *= max( 0.05, 1.0 - _sBias / _sDist );
+				end.xyz   *= max( 0.05, 1.0 - _eBias / _eDist );
+			}
+			vec4 clipStart = projectionMatrix * start;
+			vec4 clipEnd = projectionMatrix * end;`
+    );
+
+    shader.vertexShader = shader.vertexShader.replace(
+      'dir = normalize( dir );',
+      `float _dirLen = length( dir );
+      vSegLenPx = _dirLen * resolution.y * 0.5;
+      dir = ( _dirLen > 1e-5 ) ? ( dir / _dirLen ) : vec2( 1.0, 0.0 );`
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      'offset *= linewidth;',
+      'offset *= ( _dirLen > 1e-5 ) ? linewidth : 0.0;'
+    );
+
+    shader.fragmentShader =
+      `uniform float uEdgeRatio;
+uniform vec3 uValidColor;
+uniform vec3 uInvalidColor;
+uniform float uValidOpacity;
+uniform float uInvalidOpacity;
+uniform float uUseStatusColor;
+varying float vSegLenPx;
+varying float vGhostBad;
+` + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'float alpha = opacity;',
+      `float _gBad = step( 0.5, vGhostBad ) * uUseStatusColor;
+			float alpha = mix( uValidOpacity, uInvalidOpacity, _gBad );`
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      `if ( abs( vUv.y ) > 1.0 ) {
+
+						float a = vUv.x;
+						float b = ( vUv.y > 0.0 ) ? vUv.y - 1.0 : vUv.y + 1.0;
+						float len2 = a * a + b * b;
+
+						if ( len2 > 1.0 ) discard;
+
+					}`,
+      `vec2 _duv = vec2( dFdx( vUv.x ), dFdy( vUv.x ) );
+					float _px = max( length( _duv ), 0.012 );
+					float _cap = max( 0.0, abs( vUv.y ) - 1.0 );
+					if ( _cap > 0.22 ) discard;
+					float _capCov = 1.0 - smoothstep( 0.02, 0.22, _cap );
+					float _dist = abs( vUv.x );
+					float _halfAa = min( _px * 0.95, 1.0 - uEdgeRatio );
+					float _cov = 1.0 - smoothstep( max( 0.0, uEdgeRatio - _halfAa ), min( 1.0, uEdgeRatio + _halfAa ), _dist );
+					_cov = pow( max( _cov, 0.0 ), 0.65 );
+					float _nyq = smoothstep( 0.35, 1.15, vSegLenPx );
+					_cov *= _capCov * _nyq;
+					if ( _cov <= 0.005 ) discard;
+					alpha *= _cov;`
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'vec4 diffuseColor = vec4( diffuse, alpha );',
+      'vec4 diffuseColor = vec4( mix( uValidColor, uInvalidColor, _gBad ), alpha );'
+    );
+  };
+
+  mat.customProgramCacheKey = () =>
+    opts.dashed ? 'crisp-cad-line-stamp-dashed-v1' : 'crisp-cad-line-stamp-v1';
+
+  return mat;
+}
+
+export function createStampGhostLineSegments(
+  pts: number[] | Float32Array,
+  entityIndices: Float32Array,
+  opts: StampGhostLineOptions
+): LineSegments2 {
+  const geo = new LineSegmentsGeometry();
+  if (pts.length >= 6) {
+    geo.setPositions(pts);
+    geo.setAttribute('aEntityIndex', new THREE.InstancedBufferAttribute(entityIndices, 1));
+  } else {
+    geo.setPositions([0, 0, 0, 0, 0, 0]);
+    geo.setAttribute('aEntityIndex', new THREE.InstancedBufferAttribute(new Float32Array([0]), 1));
+  }
+  const mat = createStampGhostLineMaterial(opts);
+  const segs = new LineSegments2(geo, mat);
+  const tier = opts.lodTier ?? 'primary';
+  segs.renderOrder = opts.renderOrder ?? (tier === 'micro' || tier === 'detail' ? 17 : 18);
+  if (opts.dashed) {
+    segs.computeLineDistances();
+  }
+  return segs;
+}
+
 export function createCrispLineSegments(pts: number[], opts: CrispLineOptions): LineSegments2 {
   const geo = new LineSegmentsGeometry();
   if (pts.length >= 6) {

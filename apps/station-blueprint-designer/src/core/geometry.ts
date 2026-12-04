@@ -549,6 +549,20 @@ export function collectOpenGhostConnectors(
   });
 }
 
+const openLocalConnectorsCache = new WeakMap<readonly PlacedModule[], WorldConnector[]>();
+
+/**
+ * Cached zero-offset open connectors for an immutable `PlacedModule[]` array (e.g. a stamp blueprint).
+ * Callers translate `(c.x + shiftX, c.y + shiftY, c.floor + shiftFloor)` in O(G) with zero allocations.
+ */
+export function getCachedOpenGhostConnectors(ghostModules: readonly PlacedModule[]): readonly WorldConnector[] {
+  const cached = openLocalConnectorsCache.get(ghostModules);
+  if (cached) return cached;
+  const computed = collectOpenGhostConnectors(ghostModules);
+  openLocalConnectorsCache.set(ghostModules, computed);
+  return computed;
+}
+
 /**
  * Find existing open station connectors that mate flush against `ghostModules`.
  * Used for green alignment lock feedback in both single-module placement and blueprint paste.
@@ -765,6 +779,62 @@ function isLocalCellOnSurface(
   return true;
 }
 
+interface ModuleFloorBitmask {
+  widthM: number;
+  depthM: number;
+  mask: Uint8Array;
+}
+
+const moduleFloorBitmaskCache = new Map<string, ModuleFloorBitmask | null>();
+
+function getModuleFloorBitmask(
+  def: StationModuleDef,
+  rotation: Rotation,
+  floorOffset: number
+): ModuleFloorBitmask | null {
+  const key = `${def.id}|${rotation}|${floorOffset}`;
+  const cached = moduleFloorBitmaskCache.get(key);
+  if (cached !== undefined) return cached;
+
+  let surf: StationFloorSurfaceDef | undefined;
+  for (let s = 0; s < def.floors.length; s++) {
+    if (def.floors[s].floorOffset === floorOffset) {
+      surf = def.floors[s];
+      break;
+    }
+  }
+  if (!surf) {
+    moduleFloorBitmaskCache.set(key, null);
+    return null;
+  }
+
+  const [wu, du] = getModuleSizeUnits(def, rotation);
+  const widthM = wu * STATION_UNIT_M;
+  const depthM = du * STATION_UNIT_M;
+  const halfRotW = widthM * 0.5;
+  const halfRotD = depthM * 0.5;
+  const halfW = (def.sizeUnits[0] * STATION_UNIT_M) * 0.5;
+  const halfD = (def.sizeUnits[1] * STATION_UNIT_M) * 0.5;
+  const invRot = normalizeRotation(4 - rotation);
+  const mask = new Uint8Array(widthM * depthM);
+
+  for (let lyCell = 0; lyCell < depthM; lyCell++) {
+    const dy = lyCell + 0.5 - halfRotD;
+    const rowOff = lyCell * widthM;
+    for (let lxCell = 0; lxCell < widthM; lxCell++) {
+      const dx = lxCell + 0.5 - halfRotW;
+      const [lx, ly] = rotateVec2(dx, dy, invRot);
+      if (isLocalCellOnSurface(lx, ly, surf, halfW, halfD)) {
+        mask[rowOff + lxCell] = 1;
+      }
+    }
+  }
+
+  const entry: ModuleFloorBitmask = { widthM, depthM, mask };
+  moduleFloorBitmaskCache.set(key, entry);
+  return entry;
+}
+
 export function isCellBuildableOnModule(
   mod: PlacedModule,
   def: StationModuleDef,
@@ -776,23 +846,12 @@ export function isCellBuildableOnModule(
   if (!def.hasFactoryFloor) return false;
   const floorOffset = floor - mod.floor - offset.floor;
   if (floorOffset < 0 || floorOffset >= def.sizeUnits[2]) return false;
-  let surf: StationFloorSurfaceDef | undefined;
-  for (let s = 0; s < def.floors.length; s++) {
-    if (def.floors[s].floorOffset === floorOffset) {
-      surf = def.floors[s];
-      break;
-    }
-  }
-  if (!surf) return false;
-
-  const [wu, du] = getModuleSizeUnits(def, mod.rotation);
-  const mcx = (mod.gx + offset.gx + wu / 2) * STATION_UNIT_M;
-  const mcy = (mod.gy + offset.gy + du / 2) * STATION_UNIT_M;
-  const invRot = normalizeRotation(4 - mod.rotation);
-  const [lx, ly] = rotateVec2(cellX + 0.5 - mcx, cellY + 0.5 - mcy, invRot);
-  const halfW = (def.sizeUnits[0] * STATION_UNIT_M) / 2;
-  const halfD = (def.sizeUnits[1] * STATION_UNIT_M) / 2;
-  return isLocalCellOnSurface(lx, ly, surf, halfW, halfD);
+  const entry = getModuleFloorBitmask(def, mod.rotation, floorOffset);
+  if (!entry) return false;
+  const lx = cellX - (mod.gx + offset.gx) * STATION_UNIT_M;
+  const ly = cellY - (mod.gy + offset.gy) * STATION_UNIT_M;
+  if (lx < 0 || lx >= entry.widthM || ly < 0 || ly >= entry.depthM) return false;
+  return entry.mask[ly * entry.widthM + lx] === 1;
 }
 
 /** Check whether a 1m world cell (cx, cy) on `floor` lies on ANY buildable station surface — O(1) via module spatial index */
@@ -937,7 +996,7 @@ export function validateBuildingPlacement(
   if (!cellMap) return null;
 
   const ignore = options.ignoreBuildingIds;
-  const allowBeltSwap = Boolean(options.allowBeltReplace && def.kind === 'belt');
+  const allowBeltSwap = Boolean(options.allowBeltReplace && (def.kind === 'belt' || def.kind === 'underground'));
 
   for (let dx = 0; dx < w; dx++) {
     for (let dy = 0; dy < d; dy++) {

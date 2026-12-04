@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
-import { getMatchingUndergroundType, type BeltCellSpec } from '../core/belt-router';
+import {
+  findActivePendingUndergroundEntry,
+  getMatchingUndergroundType,
+  resolveUndergroundExitTarget,
+  type BeltCellSpec,
+} from '../core/belt-router';
 import { computePreviewBeltInMask, type PreviewOverlaySegment } from '../core/belt-topology';
 import { getBuildableDef, getItemIconUrl, getItemShortCode, getModuleDef, getRecipeDef } from '../core/catalog';
-import { getBlueprintBoundsM, validateStampBlueprintPlacement } from '../core/commands';
+import { getBlueprintBoundsM } from '../core/commands';
 import {
   areWorldConnectorsMated,
   buildingChunkCoord,
@@ -16,6 +21,7 @@ import {
   getBuildingCenterM,
   getBuildingSizeCells,
   getBuildingSpatialIndex,
+  getCachedOpenGhostConnectors,
   getDocCategory,
   getDocSpatialIndex,
   getFrameGridSpec,
@@ -29,6 +35,7 @@ import {
   packBuildingChunkKey,
   packCellKey,
   rotateVec2,
+  rotationToDelta,
   STATION_UNIT_M,
   validateBuildingPlacement,
   validateModulePlacement,
@@ -38,6 +45,7 @@ import type {
   ActiveTool,
   BlueprintCategory,
   BlueprintDocument,
+  OtherLayerMode,
   PlacedBuilding,
   PlacedModule,
   SelectionLayerMode,
@@ -46,11 +54,22 @@ import type {
   StationModuleDef,
   ViewMode,
 } from '../core/types';
+import {
+  computeBoundedInfoFade,
+  computeDomainExtrusionScale,
+  computeNormalizedDetailLod,
+  computeNormalizedMicroLod,
+  resolveFloorOptics,
+  resolveSemanticInfoRadiusM,
+  type FloorOpticsResult,
+  type SemanticInfoKind,
+} from '../core/visual-optics';
 import { BeltInstancedFloorLayer, createBeltShaderMaterial } from './belt-instanced-layer';
 import { CadCameraRig } from './camera-rig';
 import {
   CrispLineBatcher,
   createCrispLineSegments,
+  createStampGhostLineSegments,
   getDefaultLineRenderOrder,
   setLineViewportResolution,
   type CrispLineLodTier,
@@ -66,6 +85,7 @@ import {
 } from './line-art';
 import { CadPerfMetrics, type CadPerfSnapshot } from './perf-metrics';
 import { createRoundedGridOverlay } from './rounded-grid-shader';
+import { createStampGhostMeshMaterial, StampGhostTemplate } from './stamp-ghost';
 import { CAD_THEMES, type CadThemeId, type CadThemePalette } from './theme';
 
 export type BoxSelectMode = 'replace' | 'add' | 'sub' | 'demolish';
@@ -75,7 +95,7 @@ export interface SceneRenderState {
   theme: CadThemeId;
   viewMode: ViewMode;
   focusFloor: number;
-  hideAbove: boolean;
+  otherLayerMode: OtherLayerMode;
   selection: SelectionState;
   selectionLayerMode: SelectionLayerMode;
   activeTool: ActiveTool;
@@ -94,6 +114,7 @@ export interface SceneRenderState {
 }
 
 const _projScreenMat = new THREE.Matrix4();
+const _labelWorldPos = new THREE.Vector3();
 const _frustum = new THREE.Frustum();
 const _fallbackFogColor = new THREE.Color(0x090d16);
 const SHARED_LABEL_PLANE_GEO = (() => {
@@ -454,7 +475,10 @@ interface ManagedMaterialEntry {
 
 interface LabelEntry {
   obj: THREE.Mesh | THREE.Sprite;
+  kind: SemanticInfoKind;
   isBillboard: boolean;
+  wx: number;
+  wz: number;
   roofHeight: number;
   baseOffsetY: number;
   alphaScale: number;
@@ -463,7 +487,7 @@ interface LabelEntry {
 /**
  * Per-floor batched render bucket.
  * Holds merged LineSegments2 + merged MeshBasicMaterial solids so changing focusFloor (Q/E),
- * hideAbove (V), viewMode, or selection requires ZERO geometry rebuild!
+ * otherLayerMode (V), viewMode, or selection requires ZERO geometry rebuild!
  */
 class FloorRenderBucket {
   readonly floor: number;
@@ -494,17 +518,12 @@ class FloorRenderBucket {
   private maxYRel = 0;
 
   private appliedOpacity = -1;
+  private appliedFillAtten = -1;
+  private appliedDepthWrite: boolean | null = null;
   private appliedViewMode: ViewMode | null = null;
-  private appliedIsFocus: boolean | null = null;
-  private appliedFloorRel: -1 | 0 | 1 | null = null;
-  private appliedShowStNotes: boolean | null = null;
-  private appliedShowStIcons: boolean | null = null;
-  private appliedShowBldIcons: boolean | null = null;
-  private appliedShowBldNotes: boolean | null = null;
   private appliedDetailLod = -1;
   private appliedMicroLod = -1;
   private appliedExtrusion = -1;
-  private appliedLabelYaw = Number.NaN;
 
   constructor(floor: number, private readonly floorSpacing = FLOOR_VISUAL_SPACING) {
     this.floor = floor;
@@ -786,7 +805,7 @@ class FloorRenderBucket {
     else if (kind === 'stationIcon') this.stationIcons.add(obj);
     else if (kind === 'buildingIcon') this.buildingIcons.add(obj);
     else this.buildingNotes.add(obj);
-    this.labelEntries.push({ obj, isBillboard: isIcon, roofHeight, baseOffsetY, alphaScale });
+    this.labelEntries.push({ obj, kind, isBillboard: isIcon, wx: cx, wz: cz, roofHeight, baseOffsetY, alphaScale });
     const hw = width * 0.5;
     this.expandBounds(cx - hw, baseOffsetY + roofHeight, cz - hw * (isIcon ? 1 : 0.375));
     this.expandBounds(cx + hw, baseOffsetY + roofHeight, cz + hw * (isIcon ? 1 : 0.375));
@@ -879,128 +898,140 @@ class FloorRenderBucket {
    * - Never triggers `meshMat.needsUpdate = true` on floor switches (eliminates first-switch shader stalls!).
    */
   syncVisuals(
-    opacity: number,
+    optics: FloorOpticsResult,
     viewMode: ViewMode,
     detailLod: number,
     microLod: number,
     yScale: number,
-    isFocus: boolean,
-    cameraDist: number,
-    cameraYaw = 0,
-    isShip = false,
-    floorRel: -1 | 0 | 1 = 0
+    cameraPos: THREE.Vector3,
+    frustum: THREE.Frustum,
+    unitM: number,
+    cameraYaw = 0
   ): void {
-    const effDetailLod = isFocus ? detailLod : 0.0;
-    const effMicroLod = isFocus ? microLod : 0.0;
-    // Unified Distance-Graded Semantic Overlay LOD (harmonized with 95m/140m Building<->Station thresholds):
-    // - Macro overview (>240m station / >85m ship): 0 text, 0 badges (pure architectural silhouettes)
-    // - Mid distance: DSP-style centered icon badges throughout Building View (<=148m) & Station mid-range (<=220m) + explicit module notes
-    // - Close distance (<=72m building view): icon badges + explicit user building/signpost notes
-    const focusVisible = isFocus && opacity >= 0.45;
-    const showStNotes = focusVisible && viewMode === 'station' && cameraDist <= (isShip ? 85 : 240);
-    const showStIcons =
-      focusVisible &&
-      ((viewMode === 'station' && cameraDist <= 220) || (viewMode === 'building' && cameraDist <= 148));
-    const showBldIcons = focusVisible && viewMode === 'building' && cameraDist <= 148;
-    const showBldNotes = focusVisible && viewMode === 'building' && cameraDist <= 72;
+    const { opacity, fillAtten, depthWrite: solidDepthWrite, isFocus } = optics;
 
     if (this.appliedViewMode !== viewMode) {
       this.appliedViewMode = viewMode;
       this.flatStation.visible = viewMode === 'station';
       this.flatBuilding.visible = viewMode === 'building';
     }
-    if (this.appliedIsFocus !== isFocus) {
-      this.appliedIsFocus = isFocus;
-      this.extrudedAlways.visible = isFocus;
-    }
-    if (this.appliedShowStNotes !== showStNotes) {
-      this.appliedShowStNotes = showStNotes;
-      this.stationNotes.visible = showStNotes;
-    }
-    if (this.appliedShowStIcons !== showStIcons) {
-      this.appliedShowStIcons = showStIcons;
-      this.stationIcons.visible = showStIcons;
-    }
-    if (this.appliedShowBldIcons !== showBldIcons) {
-      this.appliedShowBldIcons = showBldIcons;
-      this.buildingIcons.visible = showBldIcons;
-    }
-    if (this.appliedShowBldNotes !== showBldNotes) {
-      this.appliedShowBldNotes = showBldNotes;
-      this.buildingNotes.visible = showBldNotes;
+
+    // Axiom 1 — Dimensional Independence: all visible floors share identical yScale (never hide non-focus extruded geometry!)
+    const extrusionChanged = Math.abs(yScale - this.appliedExtrusion) > 1e-4;
+    if (extrusionChanged) {
+      this.appliedExtrusion = yScale;
+      this.extrudedAlways.scale.y = yScale;
     }
 
+    // Axiom 2 & 3 — Binary Focal/Other Optics + Uniform Dimensionless Geometry LOD across all floors
     const opChanged = Math.abs(opacity - this.appliedOpacity) > 0.002;
-    const floorRelChanged = this.appliedFloorRel !== floorRel;
+    const fillChanged = Math.abs(fillAtten - this.appliedFillAtten) > 0.002;
+    const depthWriteChanged = this.appliedDepthWrite !== solidDepthWrite;
     const lodChanged =
-      Math.abs(effDetailLod - this.appliedDetailLod) > 0.01 ||
-      Math.abs(effMicroLod - this.appliedMicroLod) > 0.01;
+      Math.abs(detailLod - this.appliedDetailLod) > 0.01 ||
+      Math.abs(microLod - this.appliedMicroLod) > 0.01;
 
-    if (opChanged || lodChanged || floorRelChanged) {
+    if (opChanged || fillChanged || depthWriteChanged || lodChanged) {
       for (let i = 0; i < this.materials.length; i++) {
         const entry = this.materials[i];
         if (entry.isLine) {
-          if (floorRelChanged && entry.obj) {
-            entry.obj.renderOrder =
-              floorRel < 0 ? 1 : floorRel > 0 ? 21 : getDefaultLineRenderOrder(entry.lodTier);
+          if (depthWriteChanged && entry.obj) {
+            entry.obj.renderOrder = solidDepthWrite ? getDefaultLineRenderOrder(entry.lodTier) : 1;
           }
-          if (!opChanged && !floorRelChanged && entry.lodTier === 'primary') continue;
+          if (!opChanged && !depthWriteChanged && entry.lodTier === 'primary') continue;
           const lineMat = entry.mat as LineMaterial;
           const lodMult =
             entry.lodTier === 'micro'
-              ? effMicroLod
+              ? microLod
               : entry.lodTier === 'detail' || entry.lodTier === 'port'
-                ? effDetailLod
+                ? detailLod
                 : 1.0;
           const nextOp = opacity * entry.alphaScale * lodMult;
           lineMat.opacity = nextOp;
           if (entry.obj) entry.obj.visible = nextOp > 0.008;
-        } else if (opChanged || floorRelChanged) {
+        } else if (opChanged || fillChanged || depthWriteChanged) {
           const meshMat = entry.mat as THREE.MeshBasicMaterial;
-          const shouldBeTrans = entry.alwaysTransparent || opacity < 0.99;
+          const shouldBeTrans = entry.alwaysTransparent || !solidDepthWrite || opacity < 0.99;
           if (meshMat.transparent !== shouldBeTrans) {
             meshMat.transparent = shouldBeTrans;
             meshMat.depthWrite = !shouldBeTrans;
           }
-          // Upper-floor translucent ghost fills stay ultra-light so peeking above never dims focus-floor lines!
-          const upperFillAtten = floorRel > 0 ? 0.18 : 1.0;
-          meshMat.opacity = opacity * entry.alphaScale * upperFillAtten;
+          meshMat.opacity = opacity * entry.alphaScale * fillAtten;
           if (entry.obj) {
-            entry.obj.renderOrder = floorRel < 0 ? 0 : floorRel > 0 ? 20 : entry.alwaysTransparent ? 1 : 0;
+            entry.obj.renderOrder = solidDepthWrite ? (entry.alwaysTransparent ? 1 : 0) : 0;
           }
         }
       }
-      if (opChanged) {
-        for (let i = 0; i < this.labelEntries.length; i++) {
-          const lbl = this.labelEntries[i];
-          (lbl.obj.material as THREE.Material).opacity = opacity * lbl.alphaScale;
-        }
-      }
       this.appliedOpacity = opacity;
-      this.appliedFloorRel = floorRel;
-      this.appliedDetailLod = effDetailLod;
-      this.appliedMicroLod = effMicroLod;
+      this.appliedFillAtten = fillAtten;
+      this.appliedDepthWrite = solidDepthWrite;
+      this.appliedDetailLod = detailLod;
+      this.appliedMicroLod = microLod;
     }
 
-    if (isFocus && Math.abs(yScale - this.appliedExtrusion) > 1e-4) {
-      this.appliedExtrusion = yScale;
-      this.extrudedAlways.scale.y = yScale;
-      for (let i = 0; i < this.labelEntries.length; i++) {
-        const lbl = this.labelEntries[i];
-        lbl.obj.position.y = lbl.baseOffsetY + lbl.roofHeight * yScale;
+    // Axiom 4 — Bounded 3D Local View Volume for Semantic Overlays (focal floor only, zero infinite horizon clutter!)
+    if (!isFocus || this.labelEntries.length === 0) {
+      this.stationNotes.visible = false;
+      this.stationIcons.visible = false;
+      this.buildingIcons.visible = false;
+      this.buildingNotes.visible = false;
+      return;
+    }
+
+    const rStNote = resolveSemanticInfoRadiusM('stationNote', viewMode, unitM);
+    const rStIcon = resolveSemanticInfoRadiusM('stationIcon', viewMode, unitM);
+    const rBldIcon = resolveSemanticInfoRadiusM('buildingIcon', viewMode, unitM);
+    const rBldNote = resolveSemanticInfoRadiusM('buildingNote', viewMode, unitM);
+
+    this.stationNotes.visible = rStNote > 0;
+    this.stationIcons.visible = rStIcon > 0;
+    this.buildingIcons.visible = rBldIcon > 0;
+    this.buildingNotes.visible = rBldNote > 0;
+
+    const camX = cameraPos.x;
+    const camY = cameraPos.y;
+    const camZ = cameraPos.z;
+
+    for (let i = 0; i < this.labelEntries.length; i++) {
+      const lbl = this.labelEntries[i];
+      const radiusM =
+        lbl.kind === 'stationNote'
+          ? rStNote
+          : lbl.kind === 'stationIcon'
+            ? rStIcon
+            : lbl.kind === 'buildingIcon'
+              ? rBldIcon
+              : rBldNote;
+      if (radiusM <= 0) continue;
+
+      const localY = lbl.baseOffsetY + lbl.roofHeight * yScale;
+      const worldY = this.baseY + localY;
+      const dx = lbl.wx - camX;
+      const dy = worldY - camY;
+      const dz = lbl.wz - camZ;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq >= radiusM * radiusM) {
+        lbl.obj.visible = false;
+        continue;
       }
-    }
 
-    if (
-      (showStNotes || showBldNotes) &&
-      (Number.isNaN(this.appliedLabelYaw) || Math.abs(cameraYaw - this.appliedLabelYaw) > 1e-3)
-    ) {
-      this.appliedLabelYaw = cameraYaw;
-      for (let i = 0; i < this.labelEntries.length; i++) {
-        const lbl = this.labelEntries[i];
-        if (!lbl.isBillboard) {
-          lbl.obj.rotation.y = cameraYaw;
-        }
+      _labelWorldPos.set(lbl.wx, worldY, lbl.wz);
+      if (!frustum.containsPoint(_labelWorldPos)) {
+        lbl.obj.visible = false;
+        continue;
+      }
+
+      const fade = computeBoundedInfoFade(Math.sqrt(distSq), radiusM);
+      if (fade <= 0.01) {
+        lbl.obj.visible = false;
+        continue;
+      }
+
+      lbl.obj.visible = true;
+      lbl.obj.position.y = localY;
+      (lbl.obj.material as THREE.Material).opacity = fade * lbl.alphaScale;
+      if (!lbl.isBillboard) {
+        lbl.obj.rotation.y = cameraYaw;
       }
     }
   }
@@ -1045,7 +1076,10 @@ export class CadSceneController {
   private worldGroup = new THREE.Group();
   private selectionGroup = new THREE.Group();
   private dockHintsGroup = new THREE.Group();
+  private dockBaseGroup = new THREE.Group();
+  private dockSealsGroup = new THREE.Group();
   private previewGroup = new THREE.Group();
+  private stampGhostGroup = new THREE.Group();
   private boxSelectGroup = new THREE.Group();
   private doorwayOverlay: DoorwayOverlayLayer;
   private roundedGrid: ReturnType<typeof createRoundedGridOverlay>;
@@ -1055,6 +1089,7 @@ export class CadSceneController {
   private beltFloorLayers = new Map<number, BeltInstancedFloorLayer>();
   private cachedAllConnectors: WorldConnector[] = [];
   private cachedConnCounts = new Map<string, number>();
+  private cachedOpenConnsByKey = new Map<string, WorldConnector[]>();
 
   private uploadedTextures = new WeakSet<THREE.CanvasTexture>();
   private pendingTextureUploads: THREE.CanvasTexture[] = [];
@@ -1070,10 +1105,15 @@ export class CadSceneController {
   private lastLiveSelSig = '';
   private lastPreviewKey = '';
   private lastDockHintKey = '';
+  private lastDockBaseKey = '';
   private lastBoxSelectKey = '';
   private previewLineBatch: CrispLineBatcher | null = null;
   private bpRevIds = new WeakMap<BlueprintDocument, number>();
   private nextBpRevId = 1;
+  private docModulesRev = 0;
+  private docBuildingsRev = 0;
+  private stampTemplateCache = new Map<BlueprintDocument, StampGhostTemplate>();
+  private activeStampTemplate: StampGhostTemplate | null = null;
   private activePalette: CadThemePalette = CAD_THEMES['platinum-gold'];
   private activeCategory: BlueprintCategory = 'station';
   private activeUnitM = STATION_UNIT_M;
@@ -1114,6 +1154,8 @@ export class CadSceneController {
 
     this.doorwayOverlay = new DoorwayOverlayLayer(this.activePalette);
     this.roundedGrid = createRoundedGridOverlay();
+    this.dockHintsGroup.add(this.dockBaseGroup, this.dockSealsGroup);
+    this.stampGhostGroup.visible = false;
     this.scene.add(this.referenceGroup);
     this.scene.add(this.worldGroup);
     this.scene.add(this.selectionGroup);
@@ -1121,6 +1163,7 @@ export class CadSceneController {
     this.scene.add(this.doorwayOverlay.root);
     this.scene.add(this.roundedGrid.mesh);
     this.scene.add(this.previewGroup);
+    this.scene.add(this.stampGhostGroup);
     this.scene.add(this.boxSelectGroup);
 
     this.buildMinimalReferenceAxes(this.activePalette);
@@ -1167,13 +1210,61 @@ export class CadSceneController {
     const dummyBeltMesh = new THREE.Mesh(dummyBeltGeo, dummyBeltMat);
 
     const dummyDoorwayMesh = this.doorwayOverlay.createWarmupMesh();
+    const dummyStatusTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+    dummyStatusTex.magFilter = THREE.NearestFilter;
+    dummyStatusTex.minFilter = THREE.NearestFilter;
+    dummyStatusTex.needsUpdate = true;
+    const dummyStampUniforms = {
+      uStatusTex: { value: dummyStatusTex },
+      uStatusTexSize: { value: new THREE.Vector2(1, 1) },
+      uValidColor: { value: new THREE.Color(this.activePalette.validGhost) },
+      uInvalidColor: { value: new THREE.Color(this.activePalette.invalidGhost) },
+    };
+    const dummyStampLineSolid = createStampGhostLineSegments(
+      new Float32Array([0, 0, 0, 1, 0, 0]),
+      new Float32Array([0]),
+      { uniforms: dummyStampUniforms }
+    );
+    const dummyStampLineDashed = createStampGhostLineSegments(
+      new Float32Array([0, 0, 0, 1, 0, 0]),
+      new Float32Array([0]),
+      { dashed: true, uniforms: dummyStampUniforms }
+    );
+    const dummyStampMeshGeo = new THREE.BufferGeometry();
+    dummyStampMeshGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1], 3));
+    dummyStampMeshGeo.setAttribute('aEntityIndex', new THREE.Float32BufferAttribute([0, 0, 0], 1));
+    const dummyStampMeshMat = createStampGhostMeshMaterial(dummyStampUniforms, 0.2, false, true);
+    const dummyStampMesh = new THREE.Mesh(dummyStampMeshGeo, dummyStampMeshMat);
+
     const prevGridVis = this.roundedGrid.mesh.visible;
     this.roundedGrid.mesh.visible = true;
-    this.scene.add(dummySolid, dummyDashed, dummyOpaqueMesh, dummyTransMesh, dummyLabelMesh, dummyBeltMesh, dummyDoorwayMesh);
+    this.scene.add(
+      dummySolid,
+      dummyDashed,
+      dummyOpaqueMesh,
+      dummyTransMesh,
+      dummyLabelMesh,
+      dummyBeltMesh,
+      dummyDoorwayMesh,
+      dummyStampLineSolid,
+      dummyStampLineDashed,
+      dummyStampMesh
+    );
     try {
       this.renderer.compile(this.scene, this.rig.camera);
     } finally {
-      this.scene.remove(dummySolid, dummyDashed, dummyOpaqueMesh, dummyTransMesh, dummyLabelMesh, dummyBeltMesh, dummyDoorwayMesh);
+      this.scene.remove(
+        dummySolid,
+        dummyDashed,
+        dummyOpaqueMesh,
+        dummyTransMesh,
+        dummyLabelMesh,
+        dummyBeltMesh,
+        dummyDoorwayMesh,
+        dummyStampLineSolid,
+        dummyStampLineDashed,
+        dummyStampMesh
+      );
       this.roundedGrid.mesh.visible = prevGridVis;
       dummySolid.geometry.dispose();
       dummySolid.material.dispose();
@@ -1187,6 +1278,13 @@ export class CadSceneController {
       dummyBeltGeo.dispose();
       dummyBeltMat.dispose();
       dummyDoorwayMesh.geometry.dispose();
+      dummyStampLineSolid.geometry.dispose();
+      dummyStampLineSolid.material.dispose();
+      dummyStampLineDashed.geometry.dispose();
+      dummyStampLineDashed.material.dispose();
+      dummyStampMeshGeo.dispose();
+      dummyStampMeshMat.dispose();
+      dummyStatusTex.dispose();
     }
   }
 
@@ -1298,7 +1396,94 @@ export class CadSceneController {
     for (const beltLayer of this.beltFloorLayers.values()) {
       beltLayer.applyPalette(palette);
     }
+    for (const tpl of this.stampTemplateCache.values()) {
+      tpl.applyPalette(palette);
+    }
     this.buildMinimalReferenceAxes(palette);
+  }
+
+  private clearStampTemplates(): void {
+    if (this.activeStampTemplate) {
+      this.stampGhostGroup.remove(this.activeStampTemplate.root);
+      this.activeStampTemplate = null;
+    }
+    for (const tpl of this.stampTemplateCache.values()) {
+      tpl.dispose();
+    }
+    this.stampTemplateCache.clear();
+    this.stampGhostGroup.visible = false;
+  }
+
+  private getOrCreateStampTemplate(bp: BlueprintDocument, palette: CadThemePalette): StampGhostTemplate {
+    const existing = this.stampTemplateCache.get(bp);
+    if (existing && existing.unitM === this.activeUnitM && existing.floorSpacing === this.activeFloorSpacing) {
+      // Refresh LRU order
+      this.stampTemplateCache.delete(bp);
+      this.stampTemplateCache.set(bp, existing);
+      return existing;
+    }
+    if (existing) {
+      if (this.activeStampTemplate === existing) {
+        this.stampGhostGroup.remove(existing.root);
+        this.activeStampTemplate = null;
+      }
+      existing.dispose();
+      this.stampTemplateCache.delete(bp);
+    }
+
+    const tpl = new StampGhostTemplate(bp, palette, this.activeUnitM, this.activeFloorSpacing);
+    this.stampTemplateCache.set(bp, tpl);
+
+    // Bounded LRU GPU cache (keeps up to 4 recent orientations/blueprints for instant R/F flip reuse)
+    const MAX_STAMP_CACHE = 4;
+    while (this.stampTemplateCache.size > MAX_STAMP_CACHE) {
+      const oldestKey = this.stampTemplateCache.keys().next().value;
+      if (!oldestKey || oldestKey === bp) break;
+      const oldest = this.stampTemplateCache.get(oldestKey)!;
+      if (this.activeStampTemplate === oldest) {
+        this.stampGhostGroup.remove(oldest.root);
+        this.activeStampTemplate = null;
+      }
+      oldest.dispose();
+      this.stampTemplateCache.delete(oldestKey);
+    }
+    return tpl;
+  }
+
+  private syncStampGhost(state: SceneRenderState, palette: CadThemePalette): void {
+    const startedAt = performance.now();
+    if (this.previewGroup.children.length > 0) {
+      this.clearGroup(this.previewGroup);
+      this.ghostExtrudeTargets = [];
+    }
+    if (state.activeTool.kind !== 'stamp-blueprint' || !state.cursorWorld) {
+      this.stampGhostGroup.visible = false;
+      this.perf.recordStage('preview', startedAt);
+      return;
+    }
+
+    const tool = state.activeTool;
+    const tpl = this.getOrCreateStampTemplate(tool.blueprint, palette);
+    if (this.activeStampTemplate !== tpl) {
+      if (this.activeStampTemplate) {
+        this.stampGhostGroup.remove(this.activeStampTemplate.root);
+      }
+      this.activeStampTemplate = tpl;
+      this.stampGhostGroup.add(tpl.root);
+    }
+    this.stampGhostGroup.visible = true;
+    tpl.syncExtrusion(this.getCurrentExtrusionScale());
+    tpl.syncAnchorAndStatus(
+      state.doc,
+      {
+        x: Math.floor(state.cursorWorld.x),
+        y: Math.floor(state.cursorWorld.y),
+        floor: state.focusFloor + tool.floorOffset,
+      },
+      state.forceReplaceHeld,
+      `${this.docModulesRev}:${this.docBuildingsRev}`
+    );
+    this.perf.recordStage('preview', startedAt);
   }
 
   resize(): void {
@@ -1434,6 +1619,16 @@ export class CadSceneController {
     if (tool.kind === 'place-building') {
       const def = getBuildableDef(tool.buildingType);
       if (!def) return 'none';
+      if (def.kind === 'underground') {
+        const pendingEntry = findActivePendingUndergroundEntry(state.doc, tool, state.focusFloor);
+        if (pendingEntry) {
+          const target = resolveUndergroundExitTarget(pendingEntry, def, cursor);
+          return `ug:out:${tool.buildingType}:${pendingEntry.id}:${pendingEntry.rotation}:${state.focusFloor}:${state.forceReplaceHeld ? 1 : 0}:${target.x},${target.y}:${target.validDirection ? 1 : 0}:${target.clamped ? 1 : 0}`;
+        }
+        const bx = Math.floor(cursor.x);
+        const by = Math.floor(cursor.y);
+        return `ug:in:${tool.buildingType}:${tool.rotation}:${state.focusFloor}:${state.forceReplaceHeld ? 1 : 0}:${bx},${by}`;
+      }
       const [w, d] = getBuildingSizeCells(def, tool.rotation);
       const bx = Math.floor(cursor.x - w / 2 + 0.5);
       const by = Math.floor(cursor.y - d / 2 + 0.5);
@@ -1554,6 +1749,7 @@ export class CadSceneController {
       this.activeCategory = nextCategory;
       this.activeUnitM = spec.unitM;
       this.activeFloorSpacing = spec.visualFloorSpacing;
+      this.clearStampTemplates();
       this.rig.setFrameSpacing(spec.visualFloorSpacing, nextCategory === 'ship', nextCategory === 'ship' ? Math.PI : 0);
       if (!themeChanged) {
         this.buildMinimalReferenceAxes(palette);
@@ -1567,11 +1763,11 @@ export class CadSceneController {
     this.referenceGroup.position.y = effState.focusFloor * this.activeFloorSpacing - 0.06;
 
     // Incremental 3-layer world rebuild: station floors, 64m belt chunks, and 64m machine chunks rebuild independently!
-    const geometryDocChanged =
-      !prev ||
-      categoryChanged ||
-      prev.doc.modules !== effState.doc.modules ||
-      prev.doc.buildings !== effState.doc.buildings;
+    const modulesChanged = !prev || categoryChanged || prev.doc.modules !== effState.doc.modules;
+    const buildingsChanged = !prev || categoryChanged || prev.doc.buildings !== effState.doc.buildings;
+    if (modulesChanged) this.docModulesRev++;
+    if (buildingsChanged) this.docBuildingsRev++;
+    const geometryDocChanged = modulesChanged || buildingsChanged;
     const docOrThemeChanged = themeChanged || geometryDocChanged;
     if (docOrThemeChanged) {
       this.rebuildWorldBatches(effState.doc, palette, themeChanged || categoryChanged ? null : prev?.doc ?? null);
@@ -1580,7 +1776,7 @@ export class CadSceneController {
     const visibilityChanged =
       docOrThemeChanged ||
       prev.focusFloor !== effState.focusFloor ||
-      prev.hideAbove !== effState.hideAbove ||
+      prev.otherLayerMode !== effState.otherLayerMode ||
       prev.viewMode !== effState.viewMode;
 
     if (visibilityChanged) {
@@ -1614,7 +1810,14 @@ export class CadSceneController {
       this.rebuildPreview(effState, palette);
     }
 
-    if (!prev || themeChanged || prev.boxSelectRect !== effState.boxSelectRect || prev.selectionLayerMode !== effState.selectionLayerMode || prev.focusFloor !== effState.focusFloor) {
+    if (
+      !prev ||
+      themeChanged ||
+      prev.boxSelectRect !== effState.boxSelectRect ||
+      prev.selectionLayerMode !== effState.selectionLayerMode ||
+      prev.focusFloor !== effState.focusFloor ||
+      prev.otherLayerMode !== effState.otherLayerMode
+    ) {
       this.rebuildBoxSelect(effState, palette, this.liveBoxMode);
     }
     this.perf.recordStage('syncState', startedAt);
@@ -1635,17 +1838,6 @@ export class CadSceneController {
         }
       });
     }
-  }
-
-  private layerOpacityFor(floor: number, focusFloor: number, hideAbove: boolean): number {
-    if (this.activeCategory === 'ship') {
-      // Ship mode: either ONLY focusFloor renders normally (all others hidden), OR ALL floors render equally as focus!
-      return hideAbove ? (floor === focusFloor ? 1.0 : 0) : 1.0;
-    }
-    if (floor > focusFloor) return hideAbove ? 0 : 0.14;
-    if (floor === focusFloor) return 1.0;
-    const dist = focusFloor - floor;
-    return Math.max(0.22, 0.48 - dist * 0.12);
   }
 
   private computeDirtyStationFloors(prevDoc: BlueprintDocument, nextDoc: BlueprintDocument): Set<number> {
@@ -1797,6 +1989,7 @@ export class CadSceneController {
     if (fullRebuild || !prevDoc || prevDoc.modules !== doc.modules) {
       const allConns: WorldConnector[] = [];
       const connCounts = new Map<string, number>();
+      const openByKey = new Map<string, WorldConnector[]>();
       for (let i = 0; i < doc.modules.length; i++) {
         const mod = doc.modules[i];
         const def = getModuleDef(mod.type);
@@ -1811,8 +2004,18 @@ export class CadSceneController {
           }
         }
       }
+      for (let i = 0; i < allConns.length; i++) {
+        const c = allConns[i];
+        const isVert = c.type.startsWith('Vertical');
+        const key = getWorldConnectorKey(c);
+        if (!isVert && (connCounts.get(key) ?? 0) >= 2) continue;
+        const list = openByKey.get(key);
+        if (list) list.push(c);
+        else openByKey.set(key, [c]);
+      }
       this.cachedAllConnectors = allConns;
       this.cachedConnCounts = connCounts;
+      this.cachedOpenConnsByKey = openByKey;
     }
 
     const connCounts = this.cachedConnCounts;
@@ -2291,7 +2494,7 @@ export class CadSceneController {
         if (!mod) continue;
         const def = getModuleDef(mod.type);
         if (!def) continue;
-        const op = this.layerOpacityFor(mod.floor, state.focusFloor, state.hideAbove);
+        const op = resolveFloorOptics(mod.floor, state.focusFloor, state.otherLayerMode).opacity;
         if (op <= 0.01) continue;
         const [x0, z0, x1, z1] = getModuleBoundsM(mod, def);
         const y = mod.floor * this.activeFloorSpacing + 0.11;
@@ -2333,7 +2536,7 @@ export class CadSceneController {
         if (!b) continue;
         const def = getBuildableDef(b.type);
         if (!def) continue;
-        const op = this.layerOpacityFor(b.floor, state.focusFloor, state.hideAbove);
+        const op = resolveFloorOptics(b.floor, state.focusFloor, state.otherLayerMode).opacity;
         if (op <= 0.01) continue;
         const [w, d] = getBuildingSizeCells(def, b.rotation);
         const y = b.floor * this.activeFloorSpacing + 0.125;
@@ -2386,7 +2589,7 @@ export class CadSceneController {
       const warnPts: number[] = [];
       const inputWarnPts: number[] = [];
       for (const issue of simIssues) {
-        const op = this.layerOpacityFor(issue.floor, state.focusFloor, state.hideAbove);
+        const op = resolveFloorOptics(issue.floor, state.focusFloor, state.otherLayerMode).opacity;
         if (op <= 0.01) continue;
         const y = issue.floor * this.activeFloorSpacing + 0.16;
         const x0 = issue.x + 0.08;
@@ -2491,161 +2694,212 @@ export class CadSceneController {
 
   /**
    * Live buildability & docking connector cues when holding a station module (or station stamp blueprint).
-   * Highlights ALL open compatible attachment faces on existing modules + illuminates exact mated-lock seals
-   * whenever the hovered ghost docks flush against an existing open connector!
+   * Split into two decoupled layers so cursor panning across cells NEVER rebuilds the full open-socket base:
+   * 1. `dockBaseGroup`: cached open sockets on relevant floors (rebuilt only on docModulesRev / theme / floor / heldTypes change).
+   * 2. `dockSealsGroup`: O(G + matches) dynamic mated-lock seals queried directly via `cachedOpenConnsByKey`.
    */
   private rebuildDockHints(state: SceneRenderState, palette: CadThemePalette): void {
-    this.clearGroup(this.dockHintsGroup);
+    this.clearGroup(this.dockSealsGroup);
 
     const tool = state.activeTool;
     const isPlacingMod = tool.kind === 'place-module';
     const isStampingMods =
       tool.kind === 'stamp-blueprint' && tool.blueprint.modules.length > 0;
-    if (!isPlacingMod && !isStampingMods) return;
+    if (!isPlacingMod && !isStampingMods) {
+      if (this.lastDockBaseKey !== 'none') {
+        this.clearGroup(this.dockBaseGroup);
+        this.lastDockBaseKey = 'none';
+      }
+      return;
+    }
 
-    const lines = new CrispLineBatcher();
-    let ghostModules: readonly PlacedModule[] = [];
-    let ghostOffset = { gx: 0, gy: 0, floor: 0 };
     const heldTypes = new Set<string>();
     const relevantFloors = new Set<number>([state.focusFloor]);
+    let localGhostConns: readonly WorldConnector[] = [];
+    let shiftX = 0;
+    let shiftY = 0;
+    let shiftFloor = 0;
+    let hasCursorAnchor = false;
 
     if (tool.kind === 'place-module') {
       const def = getModuleDef(tool.moduleType);
-      if (!def) return;
+      if (!def) {
+        if (this.lastDockBaseKey !== 'none') {
+          this.clearGroup(this.dockBaseGroup);
+          this.lastDockBaseKey = 'none';
+        }
+        return;
+      }
       for (const c of def.connectors) heldTypes.add(c.type);
       if (state.cursorWorld) {
+        hasCursorAnchor = true;
         const gx = Math.floor(state.cursorWorld.x / this.activeUnitM);
         const gy = Math.floor(state.cursorWorld.y / this.activeUnitM);
-        ghostModules = [{
-          id: '__ghost_mod',
-          type: def.id,
-          gx,
-          gy,
-          floor: state.focusFloor,
-          rotation: tool.rotation,
-        }];
+        localGhostConns = collectOpenGhostConnectors(
+          [
+            {
+              id: '__ghost_mod',
+              type: def.id,
+              gx,
+              gy,
+              floor: state.focusFloor,
+              rotation: tool.rotation,
+            },
+          ],
+          { gx: 0, gy: 0, floor: 0 }
+        );
+        for (let i = 0; i < localGhostConns.length; i++) {
+          relevantFloors.add(localGhostConns[i].floor);
+        }
       }
     } else if (tool.kind === 'stamp-blueprint') {
-      ghostModules = tool.blueprint.modules;
+      localGhostConns = getCachedOpenGhostConnectors(tool.blueprint.modules);
+      const anchorFloor = state.focusFloor + tool.floorOffset;
+      for (let i = 0; i < localGhostConns.length; i++) {
+        const gc = localGhostConns[i];
+        heldTypes.add(gc.type);
+        relevantFloors.add(gc.floor + anchorFloor);
+      }
       if (state.cursorWorld) {
-        ghostOffset = {
-          gx: Math.floor(Math.floor(state.cursorWorld.x) / this.activeUnitM),
-          gy: Math.floor(Math.floor(state.cursorWorld.y) / this.activeUnitM),
-          floor: state.focusFloor + tool.floorOffset,
-        };
-      } else {
-        for (const c of collectOpenGhostConnectors(ghostModules)) heldTypes.add(c.type);
+        hasCursorAnchor = true;
+        shiftX = Math.floor(Math.floor(state.cursorWorld.x) / this.activeUnitM) * this.activeUnitM;
+        shiftY = Math.floor(Math.floor(state.cursorWorld.y) / this.activeUnitM) * this.activeUnitM;
+        shiftFloor = anchorFloor;
       }
     }
 
-    // Only open boundary connectors of the ghost (excluding seams internally mated inside a stamp blueprint)
-    const ghostConns = collectOpenGhostConnectors(ghostModules, ghostOffset);
-    const ghostByKey = new Map<string, WorldConnector[]>();
-    for (const gc of ghostConns) {
-      heldTypes.add(gc.type);
-      relevantFloors.add(gc.floor);
-      const k = getWorldConnectorKey(gc);
-      const list = ghostByKey.get(k);
-      if (list) list.push(gc);
-      else ghostByKey.set(k, [gc]);
-    }
+    // 1. Rebuild static open-socket base ONLY when doc modules, theme, floors, or compatible connector types change
+    const sortedTypes = Array.from(heldTypes).sort().join(',');
+    const sortedFloors = Array.from(relevantFloors).sort((a, b) => a - b).join(',');
+    const nextBaseKey = `${this.docModulesRev}|${palette.id}|${state.focusFloor}|${sortedFloors}|${sortedTypes}`;
+    if (nextBaseKey !== this.lastDockBaseKey) {
+      this.lastDockBaseKey = nextBaseKey;
+      this.clearGroup(this.dockBaseGroup);
+      const baseLines = new CrispLineBatcher();
 
-    const matchSealsPts: number[] = [];
+      for (let i = 0; i < this.cachedAllConnectors.length; i++) {
+        const c = this.cachedAllConnectors[i];
+        const isVertical = c.type.startsWith('Vertical');
+        const key = getWorldConnectorKey(c);
+        if (!isVertical && (this.cachedConnCounts.get(key) ?? 0) >= 2) continue;
 
-    for (const c of this.cachedAllConnectors) {
-      const isVertical = c.type.startsWith('Vertical');
-      const key = getWorldConnectorKey(c);
-      if (!isVertical && (this.cachedConnCounts.get(key) ?? 0) >= 2) continue; // Already mated
-
-      // Check whether hovered ghost (single module or blueprint stamp) docks flush onto this open socket!
-      const matchingGhosts = ghostByKey.get(key);
-      const isLockedNow =
-        matchingGhosts?.some((gc) => areWorldConnectorsMated(c, gc)) ?? false;
-
-      if (!isLockedNow) {
-        // Show open horizontal sockets on relevant floors; show vertical sockets on focusFloor or adjacent floors
         if (!isVertical && !relevantFloors.has(c.floor)) continue;
         if (isVertical && !relevantFloors.has(c.floor) && Math.abs(c.floor - state.focusFloor) > 1) continue;
-      }
 
-      const compatible = heldTypes.size === 0 || heldTypes.has(c.type);
-      const cyWorld = c.floor * this.activeFloorSpacing + 0.13;
+        const compatible = heldTypes.size === 0 || heldTypes.has(c.type);
+        const cyWorld = c.floor * this.activeFloorSpacing + 0.13;
 
-      if (isVertical) {
-        if (isLockedNow) {
-          const rOuter = c.type === 'Vertical2x2' ? 4.0 : 2.35;
-          const rInner = rOuter * 0.62;
-          for (const r of [rOuter, rInner]) {
-            matchSealsPts.push(
-              c.x, cyWorld + 0.04, c.y - r, c.x + r, cyWorld + 0.04, c.y,
-              c.x + r, cyWorld + 0.04, c.y, c.x, cyWorld + 0.04, c.y + r,
-              c.x, cyWorld + 0.04, c.y + r, c.x - r, cyWorld + 0.04, c.y,
-              c.x - r, cyWorld + 0.04, c.y, c.x, cyWorld + 0.04, c.y - r
-            );
-          }
+        if (isVertical) {
+          if (!compatible) continue;
+          const r = c.type === 'Vertical2x2' ? 3.7 : 2.1;
+          baseLines.add(
+            [
+              c.x, cyWorld, c.y - r, c.x + r, cyWorld, c.y,
+              c.x + r, cyWorld, c.y, c.x, cyWorld, c.y + r,
+              c.x, cyWorld, c.y + r, c.x - r, cyWorld, c.y,
+              c.x - r, cyWorld, c.y, c.x, cyWorld, c.y - r,
+            ],
+            {
+              color: palette.connVertical,
+              opacity: c.floor === state.focusFloor ? 0.95 : 0.45,
+              widthPx: 1.5,
+            }
+          );
           continue;
         }
-        if (!compatible) continue;
-        const r = c.type === 'Vertical2x2' ? 3.7 : 2.1;
-        const pts = [
-          c.x, cyWorld, c.y - r, c.x + r, cyWorld, c.y,
-          c.x + r, cyWorld, c.y, c.x, cyWorld, c.y + r,
-          c.x, cyWorld, c.y + r, c.x - r, cyWorld, c.y,
-          c.x - r, cyWorld, c.y, c.x, cyWorld, c.y - r,
-        ];
-        lines.add(pts, {
-          color: palette.connVertical,
-          opacity: c.floor === state.focusFloor ? 0.95 : 0.45,
-          widthPx: 1.5,
-        });
-        continue;
+
+        const isXL = c.type === 'XLarge';
+        const span = isXL ? 18 : 5.2;
+        const col = compatible ? (isXL ? palette.connXLarge : palette.validGhost) : palette.connLarge;
+        addStationConnectorMark(
+          baseLines,
+          span,
+          col,
+          compatible ? 0.92 : 0.32,
+          compatible ? 'hint-match' : 'hint-dim',
+          c.x,
+          cyWorld,
+          c.y,
+          -c.rotation * (Math.PI / 2)
+        );
       }
 
-      if (isLockedNow) {
-        const span = c.type === 'XLarge' ? 18.6 : 5.8;
+      baseLines.flush(this.dockBaseGroup, 14);
+    }
+
+    // 2. Dynamic mated-lock seals in O(G + matches) using cachedOpenConnsByKey
+    if (!hasCursorAnchor || localGhostConns.length === 0 || this.cachedOpenConnsByKey.size === 0) return;
+
+    const matchSealsPts: number[] = [];
+    const sealedKeys = new Set<string>();
+
+    for (let i = 0; i < localGhostConns.length; i++) {
+      const gc = localGhostConns[i];
+      const wx = gc.x + shiftX;
+      const wy = gc.y + shiftY;
+      const wf = gc.floor + shiftFloor;
+      const key = `${Math.round(wx * 2)},${Math.round(wy * 2)},${wf}`;
+      if (sealedKeys.has(key)) continue;
+      const peers = this.cachedOpenConnsByKey.get(key);
+      if (!peers) continue;
+
+      let matched: WorldConnector | null = null;
+      for (let j = 0; j < peers.length; j++) {
+        if (areWorldConnectorsMated(peers[j], gc)) {
+          matched = peers[j];
+          break;
+        }
+      }
+      if (!matched) continue;
+      sealedKeys.add(key);
+
+      const cyWorld = matched.floor * this.activeFloorSpacing + 0.13;
+      if (matched.type.startsWith('Vertical')) {
+        const rOuter = matched.type === 'Vertical2x2' ? 4.0 : 2.35;
+        const rInner = rOuter * 0.62;
+        for (const r of [rOuter, rInner]) {
+          matchSealsPts.push(
+            matched.x, cyWorld + 0.04, matched.y - r, matched.x + r, cyWorld + 0.04, matched.y,
+            matched.x + r, cyWorld + 0.04, matched.y, matched.x, cyWorld + 0.04, matched.y + r,
+            matched.x, cyWorld + 0.04, matched.y + r, matched.x - r, cyWorld + 0.04, matched.y,
+            matched.x - r, cyWorld + 0.04, matched.y, matched.x, cyWorld + 0.04, matched.y - r
+          );
+        }
+      } else {
+        const span = matched.type === 'XLarge' ? 18.6 : 5.8;
         const hs = span / 2;
-        const cosR = Math.cos(c.rotation * (Math.PI / 2));
-        const sinR = Math.sin(c.rotation * (Math.PI / 2));
+        const cosR = Math.cos(matched.rotation * (Math.PI / 2));
+        const sinR = Math.sin(matched.rotation * (Math.PI / 2));
         const tx = -sinR;
         const tz = cosR;
         const nx = cosR;
         const nz = sinR;
-        // Bold twin-bar mated lock seal right across the aligned seam
         for (const off of [-0.32, 0.32]) {
           matchSealsPts.push(
-            c.x + nx * off - tx * hs, cyWorld + 0.04, c.y + nz * off - tz * hs,
-            c.x + nx * off + tx * hs, cyWorld + 0.04, c.y + nz * off + tz * hs
+            matched.x + nx * off - tx * hs, cyWorld + 0.04, matched.y + nz * off - tz * hs,
+            matched.x + nx * off + tx * hs, cyWorld + 0.04, matched.y + nz * off + tz * hs
           );
         }
-        // Center diamond lock emblem
         const dr = 0.95;
         matchSealsPts.push(
-          c.x + nx * dr, cyWorld + 0.04, c.y + nz * dr, c.x + tx * dr, cyWorld + 0.04, c.y + tz * dr,
-          c.x + tx * dr, cyWorld + 0.04, c.y + tz * dr, c.x - nx * dr, cyWorld + 0.04, c.y - nz * dr,
-          c.x - nx * dr, cyWorld + 0.04, c.y - nz * dr, c.x - tx * dr, cyWorld + 0.04, c.y - tz * dr,
-          c.x - tx * dr, cyWorld + 0.04, c.y - tz * dr, c.x + nx * dr, cyWorld + 0.04, c.y + nz * dr
+          matched.x + nx * dr, cyWorld + 0.04, matched.y + nz * dr, matched.x + tx * dr, cyWorld + 0.04, matched.y + tz * dr,
+          matched.x + tx * dr, cyWorld + 0.04, matched.y + tz * dr, matched.x - nx * dr, cyWorld + 0.04, matched.y - nz * dr,
+          matched.x - nx * dr, cyWorld + 0.04, matched.y - nz * dr, matched.x - tx * dr, cyWorld + 0.04, matched.y - tz * dr,
+          matched.x - tx * dr, cyWorld + 0.04, matched.y - tz * dr, matched.x + nx * dr, cyWorld + 0.04, matched.y + nz * dr
         );
-        continue;
       }
-
-      const isXL = c.type === 'XLarge';
-      const span = isXL ? 18 : 5.2;
-      const col = compatible ? (isXL ? palette.connXLarge : palette.validGhost) : palette.connLarge;
-      addStationConnectorMark(
-        lines,
-        span,
-        col,
-        compatible ? 0.92 : 0.32,
-        compatible ? 'hint-match' : 'hint-dim',
-        c.x,
-        cyWorld,
-        c.y,
-        -c.rotation * (Math.PI / 2)
-      );
     }
 
-    lines.add(matchSealsPts, { color: palette.dockMatchHint, opacity: 1.0, widthPx: 1.9 });
-    lines.flush(this.dockHintsGroup, 15);
+    if (matchSealsPts.length >= 6) {
+      this.dockSealsGroup.add(
+        createCrispLineSegments(matchSealsPts, {
+          color: palette.dockMatchHint,
+          opacity: 1.0,
+          widthPx: 1.9,
+          renderOrder: 15,
+        })
+      );
+    }
   }
 
   private addGhostConnectors(
@@ -2688,23 +2942,19 @@ export class CadSceneController {
 
   private getCurrentExtrusionScale(): number {
     const pitchDeg = THREE.MathUtils.radToDeg(this.rig.currentPitchRad);
-    const t = THREE.MathUtils.clamp((86.5 - pitchDeg) / (86.5 - 77.0), 0, 1);
-    const smooth = t * t * (3 - 2 * t);
-    return 0.008 + smooth * 0.992;
+    return computeDomainExtrusionScale(this.activeCategory, pitchDeg);
   }
 
   private computeDistanceLod(dist = this.rig.currentDistance): number {
-    // True workload LOD: stays crisp across the full Building View workspace (<=105m), fades cleanly to 0 by 260m
-    return THREE.MathUtils.clamp(1.0 - (dist - 105) / 155, 0.0, 1.0);
+    return computeNormalizedDetailLod(dist, this.activeUnitM);
   }
 
   private computeMicroLod(dist = this.rig.currentDistance): number {
-    // Belt speed chevrons: crisp up to 42m, cleanly zeroed past 88m
-    return THREE.MathUtils.clamp(1.0 - (dist - 42) / 46, 0.0, 1.0);
+    return computeNormalizedMicroLod(dist, this.activeUnitM);
   }
 
   /**
-   * Unified per-frame frustum culling, non-focus floor savings, instanced SDF belt sync,
+   * Unified per-frame frustum culling, tri-aperture floor optics, instanced SDF belt sync,
    * fog sync, and silent non-blocking label texture pre-upload (strictly inside single continuous `tick()`).
    */
   private syncPerFrameWorldVisuals(uploadWarmupTextures = true): void {
@@ -2733,56 +2983,43 @@ export class CadSceneController {
     }
 
     const camYaw = this.rig.currentYawRad;
-    const isShip = this.activeCategory === 'ship';
+    const camPos = cam.position;
+    const unitM = this.activeUnitM;
 
-    // Layer 1: Compact per-floor station hulls/slabs/connectors (~5 buckets, always crisp!)
+    // Layer 1: Compact per-floor station & ship hulls/slabs/connectors (~5 buckets, always crisp!)
     for (const bucket of this.stationFloorBuckets.values()) {
       if (bucket.isEmpty) {
         bucket.root.visible = false;
         continue;
       }
-      const floorOp = this.layerOpacityFor(bucket.floor, state.focusFloor, state.hideAbove);
-      if (floorOp <= 0.01 || !_frustum.intersectsBox(bucket.worldBounds)) {
+      const optics = resolveFloorOptics(bucket.floor, state.focusFloor, state.otherLayerMode);
+      if (optics.opacity <= 0.01 || !_frustum.intersectsBox(bucket.worldBounds)) {
         bucket.root.visible = false;
         continue;
       }
       bucket.root.visible = true;
-      const isFocus =
-        this.activeCategory === 'ship'
-          ? !state.hideAbove || bucket.floor === state.focusFloor
-          : bucket.floor === state.focusFloor;
-      const floorRel: -1 | 0 | 1 =
-        isFocus ? 0 : bucket.floor < state.focusFloor ? -1 : 1;
-      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip, floorRel);
+      bucket.syncVisuals(optics, state.viewMode, detailLod, microLod, yScale, camPos, _frustum, unitM, camYaw);
     }
 
-    // Layer 2: Analytic-SDF Instanced Belts (1 Draw Call per visible floor, 64m chunk frustum culling!)
+    // Layer 2: Analytic-SDF Instanced Belts (1 Draw Call per visible floor, unified geometry parity!)
     for (const beltLayer of this.beltFloorLayers.values()) {
-      const floorOp = this.layerOpacityFor(beltLayer.floor, state.focusFloor, state.hideAbove);
-      const isFocus = beltLayer.floor === state.focusFloor;
-      beltLayer.syncVisible(_frustum, floorOp, isFocus, dist, detailLod, microLod, fogColor, fogDensity);
+      const optics = resolveFloorOptics(beltLayer.floor, state.focusFloor, state.otherLayerMode);
+      beltLayer.syncVisible(_frustum, optics.opacity, detailLod, microLod, fogColor, fogDensity);
     }
 
-    // Layer 3: 64m frustum-culled non-belt machines & underground links (non-focus hidden > 85m, flat <= 85m)
+    // Layer 3: 64m frustum-culled non-belt machines & underground links (unified across all floors, zero focus-cull pop!)
     for (const bucket of this.machineChunkBuckets.values()) {
       if (bucket.isEmpty) {
         bucket.root.visible = false;
         continue;
       }
-      const isFocus = bucket.floor === state.focusFloor;
-      if (!isFocus && dist > 85) {
-        bucket.root.visible = false;
-        continue;
-      }
-      const floorOp = this.layerOpacityFor(bucket.floor, state.focusFloor, state.hideAbove);
-      if (floorOp <= 0.01 || !_frustum.intersectsBox(bucket.worldBounds)) {
+      const optics = resolveFloorOptics(bucket.floor, state.focusFloor, state.otherLayerMode);
+      if (optics.opacity <= 0.01 || !_frustum.intersectsBox(bucket.worldBounds)) {
         bucket.root.visible = false;
         continue;
       }
       bucket.root.visible = true;
-      const floorRel: -1 | 0 | 1 =
-        isFocus ? 0 : bucket.floor < state.focusFloor ? -1 : 1;
-      bucket.syncVisuals(floorOp, state.viewMode, detailLod, microLod, yScale, isFocus, dist, camYaw, isShip, floorRel);
+      bucket.syncVisuals(optics, state.viewMode, detailLod, microLod, yScale, camPos, _frustum, unitM, camYaw);
     }
 
     if (Math.abs(yScale - this.lastExtrusionScale) > 1e-4) {
@@ -2790,6 +3027,9 @@ export class CadSceneController {
       for (let i = 0; i < this.ghostExtrudeTargets.length; i++) {
         this.ghostExtrudeTargets[i].scale.y = yScale;
       }
+    }
+    if (this.activeStampTemplate && this.stampGhostGroup.visible) {
+      this.activeStampTemplate.syncExtrusion(yScale);
     }
 
     this.updateDoorwayOverlay(state);
@@ -2863,11 +3103,26 @@ export class CadSceneController {
     } else if (cursor && state.activeTool.kind === 'place-building') {
       const def = getBuildableDef(state.activeTool.buildingType);
       if (def) {
-        const [w, d] = getBuildingSizeCells(def, state.activeTool.rotation);
-        const bx = Math.floor(cursor.x - w / 2 + 0.5);
-        const by = Math.floor(cursor.y - d / 2 + 0.5);
-        u.uFocusRect.value.set(bx, by, bx + w, by + d);
-        hasFocusRect = true;
+        const pendingEntry =
+          def.kind === 'underground'
+            ? findActivePendingUndergroundEntry(state.doc, state.activeTool, state.focusFloor)
+            : null;
+        if (pendingEntry) {
+          const target = resolveUndergroundExitTarget(pendingEntry, def, cursor);
+          u.uFocusRect.value.set(
+            Math.min(pendingEntry.x, target.x),
+            Math.min(pendingEntry.y, target.y),
+            Math.max(pendingEntry.x, target.x) + 1,
+            Math.max(pendingEntry.y, target.y) + 1
+          );
+          hasFocusRect = true;
+        } else {
+          const [w, d] = getBuildingSizeCells(def, state.activeTool.rotation);
+          const bx = Math.floor(cursor.x - w / 2 + 0.5);
+          const by = Math.floor(cursor.y - d / 2 + 0.5);
+          u.uFocusRect.value.set(bx, by, bx + w, by + d);
+          hasFocusRect = true;
+        }
       }
     } else if (cursor && state.activeTool.kind === 'stamp-blueprint') {
       const bounds = getBlueprintBoundsM(state.activeTool.blueprint);
@@ -2945,6 +3200,13 @@ export class CadSceneController {
   }
 
   private rebuildPreview(state: SceneRenderState, palette: CadThemePalette): void {
+    // Fast-path: Blueprint Stamp Ghost uses pre-compiled GPU-batched template + DataTexture status (ZERO rebuild on move!)
+    if (state.activeTool.kind === 'stamp-blueprint' && state.beltPreview.length === 0) {
+      this.syncStampGhost(state, palette);
+      return;
+    }
+
+    this.stampGhostGroup.visible = false;
     const startedAt = performance.now();
     const batch = new CrispLineBatcher();
     this.previewLineBatch = batch;
@@ -3342,6 +3604,163 @@ export class CadSceneController {
     if (state.activeTool.kind === 'place-building') {
       const def = getBuildableDef(state.activeTool.buildingType);
       if (!def) return;
+
+      if (def.kind === 'underground') {
+        const maxSpan = getUndergroundMaxSpan(def);
+        const pendingEntry = findActivePendingUndergroundEntry(state.doc, state.activeTool, state.focusFloor);
+        const lines = this.previewLineBatch!;
+
+        if (pendingEntry) {
+          // Step 2: Paired EXIT (OUT) preview — highlight anchored entry, max-span guide rail, and live tunnel link
+          const [dx, dy] = rotationToDelta(pendingEntry.rotation);
+          const px = -dy;
+          const py = dx;
+          const ex0 = pendingEntry.x + 0.5;
+          const ez0 = pendingEntry.y + 0.5;
+          const maxEndX = ex0 + dx * maxSpan;
+          const maxEndZ = ez0 + dy * maxSpan;
+
+          // Anchored IN highlight ring
+          this.addFlatRectGhost(
+            pendingEntry.x + 0.04,
+            pendingEntry.y + 0.04,
+            pendingEntry.x + 0.96,
+            pendingEntry.y + 0.96,
+            baseY + 0.11,
+            palette.selectOutline,
+            0.96
+          );
+          this.addFlatRectGhost(
+            pendingEntry.x + 0.14,
+            pendingEntry.y + 0.14,
+            pendingEntry.x + 0.86,
+            pendingEntry.y + 0.86,
+            baseY + 0.11,
+            palette.validGhost,
+            0.78
+          );
+
+          // Soft full-range reach rail + end cap tick
+          lines.add(
+            [ex0, baseY + 0.08, ez0, maxEndX, baseY + 0.08, maxEndZ],
+            { color: palette.validGhost, opacity: 0.36, widthPx: 1.05, dashed: true, dashSize: 0.35, gapSize: 0.25 }
+          );
+          lines.add(
+            [maxEndX - px * 0.32, baseY + 0.09, maxEndZ - py * 0.32, maxEndX + px * 0.32, baseY + 0.09, maxEndZ + py * 0.32],
+            { color: palette.validGhost, opacity: 0.58, widthPx: 1.2 }
+          );
+
+          const target = resolveUndergroundExitTarget(pendingEntry, def, state.cursorWorld);
+          const placementIssue = target.validDirection
+            ? validateBuildingPlacement(
+                state.doc,
+                {
+                  type: def.id,
+                  x: target.x,
+                  y: target.y,
+                  floor: state.focusFloor,
+                  rotation: pendingEntry.rotation,
+                },
+                { allowBeltReplace: true, allowForceReplace: state.forceReplaceHeld }
+              )
+            : { kind: 'building-overlap' as const, message: 'invalid-direction' };
+          const col = placementIssue ? palette.invalidGhost : palette.validGhost;
+
+          const ghostBld: PlacedBuilding = {
+            id: '__ghost',
+            type: def.id,
+            x: target.x,
+            y: target.y,
+            floor: state.focusFloor,
+            rotation: pendingEntry.rotation,
+            undergroundMode: 'out',
+          };
+          const ghostArt = buildMachineLineArt(ghostBld, def, baseY + 0.05, 0.96, false, palette, col);
+          ghostArt.extrudeGroup.scale.y = yScale;
+          this.ghostExtrudeTargets.push(ghostArt.extrudeGroup);
+          this.previewGroup.add(ghostArt.root);
+          this.addFlatRectGhost(target.x + 0.04, target.y + 0.04, target.x + 0.96, target.y + 0.96, baseY + 0.1, col, 0.88);
+
+          if (target.validDirection) {
+            const tx = target.x + 0.5;
+            const tz = target.y + 0.5;
+            lines.add(
+              [ex0, baseY + 0.11, ez0, tx, baseY + 0.11, tz],
+              { color: col, opacity: 0.96, widthPx: 1.8, dashed: true, dashSize: 0.36, gapSize: 0.22 }
+            );
+            if (target.clamped) {
+              // Extra double-tick at max span cap to signal clamped reach
+              const capX = tx + dx * 0.44;
+              const capZ = tz + dy * 0.44;
+              lines.add(
+                [capX - px * 0.38, baseY + 0.12, capZ - py * 0.38, capX + px * 0.38, baseY + 0.12, capZ + py * 0.38],
+                { color: col, opacity: 0.95, widthPx: 1.7 }
+              );
+            }
+          }
+          return;
+        }
+
+        // Step 1: Entry (IN) preview — also highlights resumable unpaired same-type IN under cursor
+        const bx = Math.floor(state.cursorWorld.x);
+        const by = Math.floor(state.cursorWorld.y);
+        const existingAtCell = !state.forceReplaceHeld
+          ? findBuildingAtCell(state.doc, bx, by, state.focusFloor)
+          : null;
+        const canResumeExistingIn = Boolean(
+          existingAtCell &&
+            existingAtCell.type === def.id &&
+            existingAtCell.undergroundMode !== 'out' &&
+            (!existingAtCell.undergroundPartnerId ||
+              !getBuildingSpatialIndex(state.doc.buildings).buildingById.has(existingAtCell.undergroundPartnerId))
+        );
+        const previewRot = canResumeExistingIn ? existingAtCell!.rotation : state.activeTool.rotation;
+        const issue = canResumeExistingIn
+          ? null
+          : validateBuildingPlacement(
+              state.doc,
+              { type: def.id, x: bx, y: by, floor: state.focusFloor, rotation: previewRot },
+              { allowBeltReplace: true, allowForceReplace: state.forceReplaceHeld }
+            );
+        const col = canResumeExistingIn
+          ? palette.selectOutline
+          : issue
+            ? palette.invalidGhost
+            : palette.validGhost;
+
+        if (!canResumeExistingIn) {
+          const ghostBld: PlacedBuilding = {
+            id: '__ghost',
+            type: def.id,
+            x: bx,
+            y: by,
+            floor: state.focusFloor,
+            rotation: previewRot,
+            undergroundMode: 'in',
+          };
+          const ghostArt = buildMachineLineArt(ghostBld, def, baseY + 0.05, 0.96, false, palette, col);
+          ghostArt.extrudeGroup.scale.y = yScale;
+          this.ghostExtrudeTargets.push(ghostArt.extrudeGroup);
+          this.previewGroup.add(ghostArt.root);
+        }
+        this.addFlatRectGhost(bx + 0.04, by + 0.04, bx + 0.96, by + 0.96, baseY + 0.1, col, 0.84);
+
+        const [dx, dy] = rotationToDelta(previewRot);
+        const px = -dy;
+        const py = dx;
+        const endX = bx + 0.5 + dx * maxSpan;
+        const endZ = by + 0.5 + dy * maxSpan;
+        lines.add(
+          [bx + 0.5, baseY + 0.1, by + 0.5, endX, baseY + 0.1, endZ],
+          { color: col, opacity: 0.78, widthPx: 1.2, dashed: true, dashSize: 0.35, gapSize: 0.25 }
+        );
+        lines.add(
+          [endX - px * 0.28, baseY + 0.1, endZ - py * 0.28, endX + px * 0.28, baseY + 0.1, endZ + py * 0.28],
+          { color: col, opacity: 0.78, widthPx: 1.25 }
+        );
+        return;
+      }
+
       const [w, d] = getBuildingSizeCells(def, state.activeTool.rotation);
       const bx = Math.floor(state.cursorWorld.x - w / 2 + 0.5);
       const by = Math.floor(state.cursorWorld.y - d / 2 + 0.5);
@@ -3386,208 +3805,7 @@ export class CadSceneController {
         this.previewGroup.add(ghostArt.root);
         this.addFlatRectGhost(bx + 0.04, by + 0.04, bx + w - 0.04, by + d - 0.04, baseY + 0.09, col, 0.72);
       }
-
-      if (def.kind === 'underground') {
-        const maxSpan = Math.max(1, (def.maxLength ?? 8) - 1);
-        const dirSign = state.activeTool.undergroundMode === 'out' ? -1 : 1;
-        const dx = state.activeTool.rotation === 0 ? 1 : state.activeTool.rotation === 2 ? -1 : 0;
-        const dy = state.activeTool.rotation === 1 ? 1 : state.activeTool.rotation === 3 ? -1 : 0;
-        this.previewLineBatch!.add(
-          [bx + 0.5, baseY + 0.1, by + 0.5, bx + 0.5 + dx * dirSign * maxSpan, baseY + 0.1, by + 0.5 + dy * dirSign * maxSpan],
-          { color: col, opacity: 0.8, widthPx: 1.15, dashed: true, dashSize: 0.35, gapSize: 0.25 }
-        );
-      }
       return;
-    }
-
-    // 4. Blueprint Stamp Ghost (unified with single-placement line art, zero decimation, always depthTest=false)
-    if (state.activeTool.kind === 'stamp-blueprint') {
-      const tool = state.activeTool;
-      const bp = tool.blueprint;
-      const anchor = {
-        x: Math.floor(state.cursorWorld.x),
-        y: Math.floor(state.cursorWorld.y),
-        floor: state.focusFloor + tool.floorOffset,
-      };
-      const validation = validateStampBlueprintPlacement(state.doc, bp, anchor, {
-        forceReplace: state.forceReplaceHeld,
-      });
-      const hasModules = bp.modules.length > 0;
-      const shiftGx = hasModules ? Math.floor(anchor.x / this.activeUnitM) : 0;
-      const shiftGy = hasModules ? Math.floor(anchor.y / this.activeUnitM) : 0;
-      const shiftX = hasModules ? shiftGx * this.activeUnitM : anchor.x;
-      const shiftY = hasModules ? shiftGy * this.activeUnitM : anchor.y;
-      const validPts: number[] = [];
-      const invalidPts: number[] = [];
-      const detailedModules = bp.modules.length <= 48;
-
-      for (let i = 0; i < bp.modules.length; i++) {
-        const m = bp.modules[i];
-        const def = getModuleDef(m.type);
-        if (!def) continue;
-        const isBad = Boolean(validation.moduleIssues[i] && !state.forceReplaceHeld);
-        const col = isBad ? palette.invalidGhost : palette.validGhost;
-        const [, , hu] = getModuleSizeUnits(def, m.rotation);
-        const shiftedMod: PlacedModule = {
-          ...m,
-          id: `__stamp_mod_${i}`,
-          gx: m.gx + shiftGx,
-          gy: m.gy + shiftGy,
-          floor: m.floor + anchor.floor,
-        };
-        const [minX, minY, maxX, maxY] = getModuleBoundsM(shiftedMod, def);
-        const modBaseY = shiftedMod.floor * this.activeFloorSpacing;
-        const x0 = minX + 0.14;
-        const z0 = minY + 0.14;
-        const x1 = maxX - 0.14;
-        const z1 = maxY - 0.14;
-        const dst = isBad ? invalidPts : validPts;
-
-        if (detailedModules && !def.hasFactoryFloor) {
-          const ghostArt =
-            def.domain === 'ship'
-              ? buildShipModuleArt(shiftedMod, def, modBaseY + 0.04, 0.94, false, palette, col)
-              : buildStationModuleArt(shiftedMod, def, modBaseY + 0.04, 0.94, false, palette, col);
-          ghostArt.extrudeGroup.scale.y = yScale;
-          this.ghostExtrudeTargets.push(ghostArt.extrudeGroup);
-          this.previewGroup.add(ghostArt.root);
-          this.addFlatRectGhost(x0, z0, x1, z1, modBaseY + 0.06, col, 0.34);
-        } else if (detailedModules && def.id === 'BPO_StationCorner_01') {
-          const [cx, cy] = getModuleCenterM(shiftedMod, def);
-          const padSurf: StationFloorSurfaceDef = { ...def.floors[0], minX: -7.9, maxX: 7.9, minY: -7.9, maxY: 7.9 };
-          const shapeGeo = createFloorShapeGeometry(padSurf, 3.2);
-          const rimLine = createCrispLineSegments(edgesToPositions(new THREE.EdgesGeometry(shapeGeo)), {
-            color: col,
-            opacity: 0.94,
-            widthPx: 1.35,
-            depthTest: false,
-          });
-          shapeGeo.dispose();
-          rimLine.position.set(cx, modBaseY + 0.08, cy);
-          rimLine.rotation.y = -shiftedMod.rotation * (Math.PI / 2);
-          this.previewGroup.add(rimLine);
-        } else if (detailedModules && def.id === 'BPO_Dock_2') {
-          const ghostGantry = buildIndustrialDockGantryArt(shiftedMod, def, modBaseY + 0.04, 0.94, false, palette, col);
-          ghostGantry.extrudeGroup.scale.y = yScale;
-          this.ghostExtrudeTargets.push(ghostGantry.extrudeGroup);
-          this.previewGroup.add(ghostGantry.root);
-          const y = modBaseY + 0.08;
-          dst.push(
-            x0, y, z0, x1, y, z0,
-            x1, y, z0, x1, y, z1,
-            x1, y, z1, x0, y, z1,
-            x0, y, z1, x0, y, z0
-          );
-        } else {
-          const y = modBaseY + 0.08;
-          dst.push(
-            x0, y, z0, x1, y, z0,
-            x1, y, z0, x1, y, z1,
-            x1, y, z1, x0, y, z1,
-            x0, y, z1, x0, y, z0
-          );
-          if (hu > 1) {
-            const yTop = modBaseY + this.activeFloorSpacing + 0.08;
-            dst.push(
-              x0, yTop, z0, x1, yTop, z0,
-              x1, yTop, z0, x1, yTop, z1,
-              x1, yTop, z1, x0, yTop, z1,
-              x0, yTop, z1, x0, yTop, z0
-            );
-          }
-        }
-
-        if (detailedModules) {
-          this.addGhostConnectors(this.previewLineBatch!, shiftedMod, def, palette, col);
-        }
-      }
-
-      // Buildings: zero decimation! Detailed machine line art up to 240 non-belt buildings; crisp batched footprints + chevrons for all
-      let nonBeltCount = 0;
-      for (const b of bp.buildings) {
-        const def = getBuildableDef(b.type);
-        if (def && def.kind !== 'belt') nonBeltCount++;
-      }
-      const detailedMachines = nonBeltCount <= 240;
-      const bldBadById = new Map<string, boolean>();
-
-      for (let i = 0; i < bp.buildings.length; i++) {
-        const b = bp.buildings[i];
-        const def = getBuildableDef(b.type);
-        if (!def) continue;
-        const [w, d] = getBuildingSizeCells(def, b.rotation);
-        const isBad = validation.buildingIssues[i] !== null;
-        bldBadById.set(b.id, isBad);
-        const col = isBad ? palette.invalidGhost : palette.validGhost;
-        const x = b.x + shiftX;
-        const y = b.y + shiftY;
-        const floor = b.floor + anchor.floor;
-        const bldBaseY = floor * this.activeFloorSpacing;
-        const drawY = bldBaseY + 0.09;
-        const dst = isBad ? invalidPts : validPts;
-
-        if (def.kind === 'belt') {
-          dst.push(
-            x + 0.14, drawY, y + 0.14, x + 0.86, drawY, y + 0.14,
-            x + 0.86, drawY, y + 0.14, x + 0.86, drawY, y + 0.86,
-            x + 0.86, drawY, y + 0.86, x + 0.14, drawY, y + 0.86,
-            x + 0.14, drawY, y + 0.86, x + 0.14, drawY, y + 0.14
-          );
-          addDirectionalChevron(
-            this.previewLineBatch!,
-            0.3,
-            col,
-            0.94,
-            x + 0.5,
-            drawY + 0.01,
-            y + 0.5,
-            b.rotation
-          );
-        } else if (detailedMachines) {
-          const shiftedBld: PlacedBuilding = {
-            ...b,
-            id: `__stamp_bld_${i}`,
-            x,
-            y,
-            floor,
-          };
-          const ghostArt = buildMachineLineArt(shiftedBld, def, bldBaseY + 0.05, 0.94, false, palette, col);
-          ghostArt.extrudeGroup.scale.y = yScale;
-          this.ghostExtrudeTargets.push(ghostArt.extrudeGroup);
-          this.previewGroup.add(ghostArt.root);
-          dst.push(
-            x + 0.05, drawY, y + 0.05, x + w - 0.05, drawY, y + 0.05,
-            x + w - 0.05, drawY, y + 0.05, x + w - 0.05, drawY, y + d - 0.05,
-            x + w - 0.05, drawY, y + d - 0.05, x + 0.05, drawY, y + d - 0.05,
-            x + 0.05, drawY, y + d - 0.05, x + 0.05, drawY, y + 0.05
-          );
-        } else {
-          dst.push(
-            x + 0.08, drawY, y + 0.08, x + w - 0.08, drawY, y + 0.08,
-            x + w - 0.08, drawY, y + 0.08, x + w - 0.08, drawY, y + d - 0.08,
-            x + w - 0.08, drawY, y + d - 0.08, x + 0.08, drawY, y + d - 0.08,
-            x + 0.08, drawY, y + d - 0.08, x + 0.08, drawY, y + 0.08
-          );
-        }
-      }
-
-      // Draw dashed tunnel links for all paired underground belts inside the stamp blueprint
-      const ugLinks = computeUndergroundLinks(bp);
-      for (const link of ugLinks) {
-        const isBad = Boolean(bldBadById.get(link.fromId) || bldBadById.get(link.toId));
-        const linkCol = isBad ? palette.invalidGhost : palette.validGhost;
-        const ly = (link.floor + anchor.floor) * this.activeFloorSpacing + 0.11;
-        this.previewLineBatch!.add(
-          [
-            link.x1 + shiftX, ly, link.y1 + shiftY,
-            link.x2 + shiftX, ly, link.y2 + shiftY,
-          ],
-          { color: linkCol, opacity: 0.9, widthPx: 1.5, dashed: true, dashSize: 0.34, gapSize: 0.22 }
-        );
-      }
-
-      this.previewLineBatch!.add(validPts, { color: palette.validGhost, opacity: 0.88, widthPx: 1.3 });
-      this.previewLineBatch!.add(invalidPts, { color: palette.invalidGhost, opacity: 0.92, widthPx: 1.35 });
     }
   }
 
@@ -3598,7 +3816,7 @@ export class CadSceneController {
   ): void {
     const rect = state.boxSelectRect;
     const key = rect
-      ? `${palette.id}|${mode}|${state.selectionLayerMode}|${state.focusFloor}|${state.hideAbove ? 1 : 0}|${rect.minX},${rect.minY},${rect.maxX},${rect.maxY}`
+      ? `${palette.id}|${mode}|${state.selectionLayerMode}|${state.focusFloor}|${state.otherLayerMode}|${rect.minX},${rect.minY},${rect.maxX},${rect.maxY}`
       : 'none';
     if (key === this.lastBoxSelectKey) return;
     const startedAt = performance.now();
@@ -3617,12 +3835,9 @@ export class CadSceneController {
     let lowFloor = state.focusFloor;
     let highFloor = state.focusFloor;
     if (state.selectionLayerMode === 'visible') {
-      if (this.activeCategory === 'ship') {
-        lowFloor = state.hideAbove ? state.focusFloor : Math.min(0, state.focusFloor);
-        highFloor = state.hideAbove ? state.focusFloor : Math.max(state.focusFloor + 2, 2);
-      } else {
+      if (state.otherLayerMode !== 'solo') {
         lowFloor = Math.min(0, state.focusFloor);
-        highFloor = state.hideAbove ? state.focusFloor : Math.max(state.focusFloor + 2, 2);
+        highFloor = Math.max(state.focusFloor + 2, 2);
       }
     } else if (state.selectionLayerMode === 'all') {
       lowFloor = Math.min(0, state.focusFloor);
@@ -3696,9 +3911,11 @@ export class CadSceneController {
     this.beforeRender = null;
     this.pendingTextureUploads.length = 0;
     this.clearWorldBuckets();
+    this.clearStampTemplates();
     this.clearGroup(this.referenceGroup);
     this.clearGroup(this.selectionGroup);
-    this.clearGroup(this.dockHintsGroup);
+    this.clearGroup(this.dockBaseGroup);
+    this.clearGroup(this.dockSealsGroup);
     this.clearGroup(this.previewGroup);
     this.clearGroup(this.boxSelectGroup);
     this.doorwayOverlay.dispose();

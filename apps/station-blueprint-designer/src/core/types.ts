@@ -1,6 +1,7 @@
 export type Rotation = 0 | 1 | 2 | 3; // 0=+X(E), 1=+Y(S), 2=-X(W), 3=-Y(N)
 export type CardinalSide = 'E' | 'S' | 'W' | 'N';
 export type ViewMode = 'station' | 'building';
+export type OtherLayerMode = 'full' | 'ghost' | 'solo';
 export type SelectionLayerMode = 'focus' | 'visible' | 'all';
 export type BlueprintCategory = 'station' | 'ship';
 
@@ -314,6 +315,8 @@ export type ActiveTool =
       rotation: Rotation;
       undergroundMode?: 'in' | 'out';
       pendingUndergroundInId?: string;
+      /** True when the pending entry was just created in step 1 and should be undone on RMB/Esc cancel & merged into one undo step on exit placement */
+      pendingUndergroundUndoOnCancel?: boolean;
       recipeId?: string;
       label?: string;
       disabledPorts?: number[];

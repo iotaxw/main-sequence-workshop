@@ -2733,6 +2733,15 @@ textarea {
   color: var(--text-bright);
 }
 
+.floor-rail-eye.mode-full {
+  border-color: var(--border-mid);
+  color: var(--text-bright);
+}
+
+.floor-rail-eye.mode-ghost {
+  color: var(--text-main);
+}
+
 .floor-rail-eye.active {
   background: var(--bg-surface-active);
   border-color: var(--border-focus);
@@ -2804,8 +2813,12 @@ textarea {
   color: var(--text-main);
 }
 
+.floor-rail-pill.ghosted {
+  opacity: 0.72;
+}
+
 .floor-rail-pill.dimmed {
-  opacity: 0.42;
+  opacity: 0.36;
 }
 
 .floor-rail-pill:hover:not(.active) {

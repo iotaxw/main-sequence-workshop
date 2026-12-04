@@ -8,12 +8,13 @@ import {
   deltaToRotation,
   findBuildingAtCell,
   getBuildingSizeCells,
+  getBuildingSpatialIndex,
   getUndergroundMaxSpan,
   isCellBuildable,
   normalizeRotation,
   rotationToDelta,
 } from './geometry';
-import type { BlueprintDocument, Rotation } from './types';
+import type { ActiveTool, BlueprintDocument, BuildableDef, PlacedBuilding, Rotation } from './types';
 
 export interface BeltCellSpec {
   x: number;
@@ -50,6 +51,75 @@ export function getMatchingBeltType(undergroundType: string): string | null {
   if (undergroundType === 'DAT_UndergroundBelt_2') return 'DAT_ConveyorBelt2';
   if (undergroundType === 'DAT_UndergroundBelt_3') return 'DAT_ConveyorBelt3';
   return null;
+}
+
+export interface UndergroundExitTarget {
+  x: number;
+  y: number;
+  span: number;
+  maxSpan: number;
+  /** True when cursor projects strictly ahead of the entry (span >= 1) */
+  validDirection: boolean;
+  /** True when cursor projected beyond maxSpan and was clamped to the furthest legal tile */
+  clamped: boolean;
+}
+
+/**
+ * Resolve the currently active, unpaired underground entry building being paired by the placement tool.
+ * Returns `null` if the entry was undone/deleted, is on another floor, has a different tier, or is already paired.
+ */
+export function findActivePendingUndergroundEntry(
+  doc: BlueprintDocument,
+  tool: ActiveTool,
+  focusFloor: number
+): PlacedBuilding | null {
+  if (tool.kind !== 'place-building') return null;
+  if (tool.undergroundMode !== 'out' || !tool.pendingUndergroundInId) return null;
+  const def = getBuildableDef(tool.buildingType);
+  if (!def || def.kind !== 'underground') return null;
+  const bldById = getBuildingSpatialIndex(doc.buildings).buildingById;
+  const entry = bldById.get(tool.pendingUndergroundInId);
+  if (!entry) return null;
+  if (entry.type !== tool.buildingType || entry.floor !== focusFloor) return null;
+  if (entry.undergroundMode === 'out') return null;
+  if (entry.undergroundPartnerId && bldById.has(entry.undergroundPartnerId)) return null;
+  return entry;
+}
+
+/**
+ * Project cursor onto the forward ray of a pending underground entry (`1 .. maxSpan`).
+ * Matches standard factory-game paired underground placement: once IN is placed, OUT glides
+ * cleanly along the entry's axis up to native max span and rejects backward/same-cell placement.
+ */
+export function resolveUndergroundExitTarget(
+  entry: Pick<PlacedBuilding, 'x' | 'y' | 'rotation'>,
+  def: BuildableDef,
+  cursorWorld: { x: number; y: number }
+): UndergroundExitTarget {
+  const maxSpan = getUndergroundMaxSpan(def);
+  const [dx, dy] = rotationToDelta(entry.rotation);
+  const rawX = Math.floor(cursorWorld.x);
+  const rawY = Math.floor(cursorWorld.y);
+  const proj = (rawX - entry.x) * dx + (rawY - entry.y) * dy;
+  if (proj < 1) {
+    return {
+      x: rawX,
+      y: rawY,
+      span: proj,
+      maxSpan,
+      validDirection: false,
+      clamped: false,
+    };
+  }
+  const span = Math.min(maxSpan, proj);
+  return {
+    x: entry.x + dx * span,
+    y: entry.y + dy * span,
+    span,
+    maxSpan,
+    validDirection: true,
+    clamped: proj > maxSpan,
+  };
 }
 
 /**

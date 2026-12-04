@@ -1,24 +1,24 @@
 import React, { useMemo } from 'react';
 import { getModuleDef } from '../core/catalog';
 import { formatFloorTag, useI18n } from '../core/i18n';
-import type { BlueprintDocument } from '../core/types';
+import type { BlueprintDocument, OtherLayerMode } from '../core/types';
 
 interface FloorStackRailProps {
   doc: BlueprintDocument;
   focusFloor: number;
-  hideAbove: boolean;
+  otherLayerMode: OtherLayerMode;
   shifted: boolean;
   onSelectFloor: (floor: number) => void;
-  onToggleHideAbove: () => void;
+  onCycleOtherLayerMode: () => void;
 }
 
 export const FloorStackRail: React.FC<FloorStackRailProps> = ({
   doc,
   focusFloor,
-  hideAbove,
+  otherLayerMode,
   shifted,
   onSelectFloor,
-  onToggleHideAbove,
+  onCycleOtherLayerMode,
 }) => {
   const { isEn, t } = useI18n();
   const { minFloor, maxFloor, countsByFloor } = useMemo(() => {
@@ -60,32 +60,39 @@ export const FloorStackRail: React.FC<FloorStackRailProps> = ({
   const canStepDown = focusFloor > -2;
 
   const isShip = doc.category === 'ship';
-  const eyeTitle = isShip
-    ? hideAbove
-      ? t('仅看本层 (V)', 'Current deck only (V)')
-      : t('全层同等显示 (V)', 'All decks equal (V)')
-    : hideAbove
-      ? t('上层已隐 (V)', 'Upper hidden (V)')
-      : t('上层透视 (V)', 'Upper visible (V)');
+  const eyeTitle =
+    otherLayerMode === 'full'
+      ? t('他层全可见 (V) · 点击切半透明', 'All floors visible (V) · Click for translucent')
+      : otherLayerMode === 'ghost'
+        ? t('他层半透明 (V) · 点击切仅本层', 'Other floors translucent (V) · Click for solo')
+        : t('他层全透明 · 仅看本层 (V) · 点击切全可见', 'Current floor only (V) · Click for all visible');
 
   return (
     <aside className={`cad-floor-rail ${shifted ? 'shifted' : ''}`} aria-label={t('楼层快切', 'Floor stack')}>
       <button
         type="button"
-        className={`floor-rail-eye ${hideAbove ? 'active' : ''}`}
-        onClick={onToggleHideAbove}
+        className={`floor-rail-eye mode-${otherLayerMode} ${otherLayerMode === 'solo' ? 'active' : ''}`}
+        data-layer-mode={otherLayerMode}
+        onClick={onCycleOtherLayerMode}
         title={eyeTitle}
+        aria-label={eyeTitle}
       >
-        {hideAbove ? (
+        {otherLayerMode === 'full' ? (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
+            <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+          </svg>
+        ) : otherLayerMode === 'ghost' ? (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8" />
+            <path d="M23 12s-4 8-11 8S1 12 1 12" strokeDasharray="3 2.5" opacity="0.65" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        ) : (
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20C7 20 2.73 16.11 1 12c.73-1.71 1.84-3.25 3.21-4.53" />
             <path d="M9.9 4.24A10.8 10.8 0 0 1 12 4c5 0 9.27 3.89 11 8a11.7 11.7 0 0 1-2.06 3.27" />
             <line x1="2" y1="2" x2="22" y2="22" />
-          </svg>
-        ) : (
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z" />
-            <circle cx="12" cy="12" r="3" />
           </svg>
         )}
       </button>
@@ -105,7 +112,8 @@ export const FloorStackRail: React.FC<FloorStackRailProps> = ({
           const info = countsByFloor.get(f);
           const hasContent = Boolean(info && (info.mods > 0 || info.blds > 0));
           const isCurrent = f === focusFloor;
-          const isHiddenFloor = hideAbove && (isShip ? f !== focusFloor : f > focusFloor);
+          const isHiddenFloor = !isCurrent && otherLayerMode === 'solo';
+          const isGhostedFloor = !isCurrent && otherLayerMode === 'ghost';
           const tip = hasContent
             ? isShip
               ? isEn
@@ -120,7 +128,7 @@ export const FloorStackRail: React.FC<FloorStackRailProps> = ({
               key={f}
               type="button"
               className={`floor-rail-pill ${isCurrent ? 'active' : ''} ${hasContent ? 'populated' : ''} ${
-                isHiddenFloor ? 'dimmed' : ''
+                isHiddenFloor ? 'dimmed' : isGhostedFloor ? 'ghosted' : ''
               }`}
               onClick={() => onSelectFloor(f)}
               title={tip}

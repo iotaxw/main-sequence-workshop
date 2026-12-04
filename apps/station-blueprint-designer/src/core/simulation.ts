@@ -1947,9 +1947,44 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
 
   const crafterOutputEff = new Map<string, number>();
 
-  const runForwardSolver = (allowCycleSeed: boolean, maxIters = 32) => {
+  // Pre-identify self-recycling crafters (e.g. Xenobacteria/Eukarya/Archaea recycling: 1 Seed + 1 Biomass -> 2 Seed)
+  // whose internal priority self-loop physically backpressures to actual companion-limited consumption (`companionEff * need`)
+  // instead of swallowing infinite rated seed when the companion input is < 100%!
+  const selfRecyclingById = new Map<
+    string,
+    {
+      seedId: string;
+      seedRatedNeed: number;
+      companions: Array<{ itemId: string; need: number }>;
+    }
+  >();
+  for (const b of simNodes) {
+    const def = defById.get(b.id);
+    if (!def || def.kind !== 'crafter' || !b.recipeId) continue;
+    const rec = getRecipeDef(b.recipeId);
+    if (!rec || rec.inputs.length < 2 || rec.outputs.length === 0) continue;
+    const dur = rec.durationSeconds && rec.durationSeconds > 0 ? rec.durationSeconds : 1;
+    for (const inp of rec.inputs) {
+      const matchingOut = rec.outputs.find((o) => o.itemId === inp.itemId && (o.quantity ?? 1) > (inp.quantity ?? 1));
+      if (!matchingOut) continue;
+      const companions = rec.inputs
+        .filter((ci) => ci.itemId !== inp.itemId)
+        .map((ci) => ({ itemId: ci.itemId, need: (ci.quantity ?? 1) / dur }));
+      if (companions.length > 0) {
+        selfRecyclingById.set(b.id, {
+          seedId: inp.itemId,
+          seedRatedNeed: (inp.quantity ?? 1) / dur,
+          companions,
+        });
+        break;
+      }
+    }
+  }
+
+  const runForwardSolver = (allowCycleSeed: boolean, maxIters = 40) => {
     for (let iter = 0; iter < maxIters; iter++) {
       let maxDelta = 0;
+      let selfLoopDemandChanged = false;
       const setEdgeFlow = (key: string, fm: FlowMap) => {
         const prev = edgeFlows.get(key);
         if (prev) {
@@ -2040,6 +2075,30 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
           crafterOutputEff.set(b.id, outputEff);
           const eff = Math.max(0, Math.min(1, Math.min(inputEff, outputEff)));
           crafterEfficiency.set(b.id, eff);
+
+          // Zero-lag physical self-loop backpressure: when a self-recycling crafter (1 Seed + Companion -> k Seed)
+          // runs at companion-limited efficiency < 100%, immediately synchronize its seed demand to `compEff * need`
+          // BEFORE the downstream priority splitter evaluates, so the splitter never swallows net overflow on stale demand!
+          const sr = !backpressureMode ? selfRecyclingById.get(b.id) : undefined;
+          if (sr && (!allowCycleSeed || iter >= 3)) {
+            let compEff = 1.0;
+            for (const comp of sr.companions) {
+              let got = inFlow.get(comp.itemId) ?? 0;
+              if (got <= 1e-4 && headSet?.has(comp.itemId)) got = comp.need;
+              compEff = Math.min(compEff, comp.need > 0 ? got / comp.need : 1);
+            }
+            const dm = nodeDemand.get(b.id);
+            if (dm && compEff > 1e-6) {
+              const target = Math.max(1e-6, Math.min(sr.seedRatedNeed, compEff * sr.seedRatedNeed));
+              const prev = dm.get(sr.seedId) ?? sr.seedRatedNeed;
+              if (Math.abs(prev - target) > 1e-5) {
+                dm.set(sr.seedId, target);
+                enqueuePreds(b.id);
+                propagateDemandWorklist();
+                selfLoopDemandChanged = true;
+              }
+            }
+          }
 
           if (outs.length === 0) continue;
           if (rec.outputs.length === 1) {
@@ -2280,7 +2339,7 @@ export function simulateBlueprint(doc: BlueprintDocument, options?: SimulateOpti
         }
       }
 
-      if ((!allowCycleSeed || iter > 4) && maxDelta < 1e-5) break;
+      if ((!allowCycleSeed || iter > 4) && !selfLoopDemandChanged && maxDelta < 1e-5) break;
     }
   };
 

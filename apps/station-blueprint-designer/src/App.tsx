@@ -4,9 +4,11 @@ import {
   buildBeltStrokeSpecs,
   buildMultiWaypointBeltPath,
   extendBeltStrokeWithTunnels,
+  findActivePendingUndergroundEntry,
   getMatchingBeltType,
   getMatchingUndergroundType,
   inferInitialBeltFlipCorner,
+  resolveUndergroundExitTarget,
   selectConnectedBeltChain,
   stepBeltEndRotation,
   toggleBeltStrokeTunnel,
@@ -83,11 +85,13 @@ import type {
   BlueprintDocument,
   LibraryFileEntry,
   LibraryNode,
+  OtherLayerMode,
   Rotation,
   SelectionLayerMode,
   SelectionState,
   ViewMode,
 } from './core/types';
+import { cycleOtherLayerMode, DEFAULT_OTHER_LAYER_MODE } from './core/visual-optics';
 import { PITCH_SNAP_PRESETS, SHIP_PITCH_PRESETS } from './renderer/camera-rig';
 import { type BoxSelectMode, CadSceneController } from './renderer/scene-controller';
 import { CAD_THEMES, type CadThemeId, loadSavedTheme, saveTheme } from './renderer/theme';
@@ -153,7 +157,7 @@ export const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>('station');
   const [theme, setTheme] = useState<CadThemeId>(() => loadSavedTheme());
   const [focusFloor, setFocusFloor] = useState(0);
-  const [hideAbove, setHideAbove] = useState(true);
+  const [otherLayerMode, setOtherLayerMode] = useState<OtherLayerMode>(DEFAULT_OTHER_LAYER_MODE);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [shipFreeRotate, setShipFreeRotate] = useState(false);
   const [selectionLayerMode, setSelectionLayerMode] = useState<SelectionLayerMode>('focus');
@@ -547,7 +551,7 @@ export const App: React.FC = () => {
     doc,
     viewMode,
     focusFloor,
-    hideAbove,
+    otherLayerMode,
     cleanView,
     shipFreeRotate,
     selection,
@@ -569,7 +573,7 @@ export const App: React.FC = () => {
     doc,
     viewMode,
     focusFloor,
-    hideAbove,
+    otherLayerMode,
     cleanView,
     shipFreeRotate,
     selection,
@@ -740,6 +744,30 @@ export const App: React.FC = () => {
       clearBeltSession();
     }
   }, [activeTool, viewMode, focusFloor, clearBeltSession]);
+
+  // Auto-converge underground exit placement back to clean IN state whenever the pending entry
+  // disappears (e.g. Ctrl+Z undo), floor changes (Q/E), or entry becomes paired externally.
+  useEffect(() => {
+    if (activeTool.kind !== 'place-building') return;
+    const def = getBuildableDef(activeTool.buildingType);
+    if (!def || def.kind !== 'underground') return;
+    if (activeTool.undergroundMode !== 'out' && !activeTool.pendingUndergroundInId) return;
+    const activeEntry = findActivePendingUndergroundEntry(doc, activeTool, focusFloor);
+    if (!activeEntry) {
+      setActiveTool((cur) => {
+        if (cur.kind !== 'place-building' || cur.buildingType !== activeTool.buildingType) return cur;
+        if (cur.undergroundMode === 'in' && !cur.pendingUndergroundInId && !cur.pendingUndergroundUndoOnCancel) {
+          return cur;
+        }
+        return {
+          ...cur,
+          undergroundMode: 'in',
+          pendingUndergroundInId: undefined,
+          pendingUndergroundUndoOnCancel: undefined,
+        };
+      });
+    }
+  }, [activeTool, doc, focusFloor]);
 
   const spaceHeldRef = useRef(false);
 
@@ -927,7 +955,7 @@ export const App: React.FC = () => {
       theme,
       viewMode,
       focusFloor,
-      hideAbove,
+      otherLayerMode,
       selection: cleanView ? EMPTY_SELECTION : selection,
       selectionLayerMode,
       activeTool: cleanView ? { kind: 'select' } : activeTool,
@@ -942,7 +970,7 @@ export const App: React.FC = () => {
     theme,
     viewMode,
     focusFloor,
-    hideAbove,
+    otherLayerMode,
     cleanView,
     selection,
     selectionLayerMode,
@@ -1136,6 +1164,23 @@ export const App: React.FC = () => {
     }
   }, [saveDialog, driver, refreshLibrary, showToast]);
 
+  const discardPendingUndergroundEntry = useCallback((): boolean => {
+    const { activeTool: tool, doc: curDoc, focusFloor: fl } = stateRef.current;
+    const pending = findActivePendingUndergroundEntry(curDoc, tool, fl);
+    if (!pending) return false;
+    if (tool.kind === 'place-building' && tool.pendingUndergroundUndoOnCancel) {
+      setHistory((h) => {
+        const lastPast = h.past[h.past.length - 1];
+        if (lastPast && !lastPast.buildings.some((b) => b.id === pending.id)) {
+          return undoHistory(h);
+        }
+        const del = deleteSelectionCmd(h.present, { moduleIds: [], buildingIds: [pending.id] });
+        return del.changed ? { ...h, present: del.doc } : h;
+      });
+    }
+    return true;
+  }, []);
+
   const selectEntityTool = useCallback(
     (
       entityId: string,
@@ -1154,6 +1199,7 @@ export const App: React.FC = () => {
     ) => {
       setStampingLibPath(null);
       clearBeltSession();
+      discardPendingUndergroundEntry();
       const docCat = stateRef.current.doc.category ?? 'station';
       const canonical = getCanonicalGroupMember(entityId, docCat);
       const resolvedId = opts?.explicitVariant
@@ -1192,14 +1238,14 @@ export const App: React.FC = () => {
         if (opts?.rotation !== undefined) {
           setLastEntityRotation((prev) => ({ ...prev, [resolvedId]: nextRot }));
         }
-        setActiveTool((prev) => ({
+        // Paired factory-game underground placement always starts cleanly with Entry (IN)
+        setActiveTool({
           kind: 'place-building',
           buildingType: resolvedId,
           rotation: nextRot,
-          undergroundMode:
-            bldDef.kind === 'underground'
-              ? opts?.undergroundMode ?? (prev.kind === 'place-building' ? prev.undergroundMode : undefined) ?? 'in'
-              : undefined,
+          undergroundMode: bldDef.kind === 'underground' ? 'in' : undefined,
+          pendingUndergroundInId: undefined,
+          pendingUndergroundUndoOnCancel: undefined,
           ...(opts?.recipeId ? { recipeId: opts.recipeId } : {}),
           ...(opts?.label ? { label: opts.label } : {}),
           ...(opts?.disabledPorts && opts.disabledPorts.length > 0
@@ -1213,10 +1259,10 @@ export const App: React.FC = () => {
           ...(opts?.filterItems && opts.filterItems.length > 0
             ? { filterItems: [...opts.filterItems] }
             : {}),
-        }));
+        });
       }
     },
-    [clearBeltSession]
+    [clearBeltSession, discardPendingUndergroundEntry]
   );
 
   const applyMirrorAction = useCallback(
@@ -1265,6 +1311,30 @@ export const App: React.FC = () => {
           portFilters: tool.portFilters,
         });
         setLastEntityRotation((prev) => ({ ...prev, [tool.buildingType]: nextRot }));
+        if (def?.kind === 'underground') {
+          const pending = findActivePendingUndergroundEntry(curDoc, tool, stateRef.current.focusFloor);
+          if (pending && tool.pendingUndergroundUndoOnCancel) {
+            setHistory((h) => ({
+              ...h,
+              present: {
+                ...h.present,
+                buildings: h.present.buildings.map((b) =>
+                  b.id === pending.id ? { ...b, rotation: nextRot } : b
+                ),
+              },
+            }));
+            setActiveTool({ ...tool, rotation: nextRot });
+            return;
+          }
+          setActiveTool({
+            ...tool,
+            rotation: nextRot,
+            undergroundMode: 'in',
+            pendingUndergroundInId: undefined,
+            pendingUndergroundUndoOnCancel: undefined,
+          });
+          return;
+        }
         setActiveTool({
           ...tool,
           rotation: nextRot,
@@ -1318,6 +1388,31 @@ export const App: React.FC = () => {
       } else if (tool.kind === 'place-building') {
         const nextRot = normalizeRotation(tool.rotation + delta);
         setLastEntityRotation((prev) => ({ ...prev, [tool.buildingType]: nextRot }));
+        const def = getBuildableDef(tool.buildingType);
+        if (def?.kind === 'underground') {
+          const pending = findActivePendingUndergroundEntry(curDoc, tool, stateRef.current.focusFloor);
+          if (pending && tool.pendingUndergroundUndoOnCancel) {
+            setHistory((h) => ({
+              ...h,
+              present: {
+                ...h.present,
+                buildings: h.present.buildings.map((b) =>
+                  b.id === pending.id ? { ...b, rotation: nextRot } : b
+                ),
+              },
+            }));
+            setActiveTool({ ...tool, rotation: nextRot });
+            return;
+          }
+          setActiveTool({
+            ...tool,
+            rotation: nextRot,
+            undergroundMode: 'in',
+            pendingUndergroundInId: undefined,
+            pendingUndergroundUndoOnCancel: undefined,
+          });
+          return;
+        }
         setActiveTool({ ...tool, rotation: nextRot });
       } else if (tool.kind === 'stamp-blueprint') {
         setActiveTool({
@@ -1400,7 +1495,19 @@ export const App: React.FC = () => {
       clearBeltSession();
       return;
     }
-    const { activeTool: tool, selection: sel } = stateRef.current;
+    const { activeTool: tool, selection: sel, doc: curDoc, focusFloor: fl } = stateRef.current;
+    // Two-step underground cancel: first RMB/Esc cancels the pending exit (undoing the half-placed entry)
+    // and stays in Underground Entry (IN) mode; second RMB/Esc exits the tool cleanly.
+    if (tool.kind === 'place-building' && findActivePendingUndergroundEntry(curDoc, tool, fl)) {
+      discardPendingUndergroundEntry();
+      setActiveTool({
+        ...tool,
+        undergroundMode: 'in',
+        pendingUndergroundInId: undefined,
+        pendingUndergroundUndoOnCancel: undefined,
+      });
+      return;
+    }
     if (tool.kind !== 'select') {
       setActiveTool({ kind: 'select' });
       setStampingLibPath(null);
@@ -1410,7 +1517,7 @@ export const App: React.FC = () => {
     if (sel.moduleIds.length > 0 || sel.buildingIds.length > 0) {
       setSelection(EMPTY_SELECTION);
     }
-  }, [clearBeltSession]);
+  }, [clearBeltSession, discardPendingUndergroundEntry]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1480,7 +1587,7 @@ export const App: React.FC = () => {
           setFocusFloor((f) => Math.max(-2, f - 1));
         } else if (lower === 'v') {
           e.preventDefault();
-          setHideAbove((v) => !v);
+          setOtherLayerMode(cycleOtherLayerMode);
         } else if (e.key === 'Home') {
           e.preventDefault();
           fitAllStation();
@@ -1574,7 +1681,7 @@ export const App: React.FC = () => {
       }
       if (lower === 'v') {
         e.preventDefault();
-        setHideAbove((v) => !v);
+        setOtherLayerMode(cycleOtherLayerMode);
         return;
       }
       if (lower === 'g') {
@@ -1617,6 +1724,7 @@ export const App: React.FC = () => {
       }
       if (lower === 'x') {
         e.preventDefault();
+        discardPendingUndergroundEntry();
         setActiveTool((t) => (t.kind === 'demolish' ? { kind: 'select' } : { kind: 'demolish' }));
         return;
       }
@@ -1784,6 +1892,7 @@ export const App: React.FC = () => {
     clearBeltSession,
     commitDoc,
     copySelectionToGhost,
+    discardPendingUndergroundEntry,
     enterCleanView,
     exitCleanView,
     fitAllStation,
@@ -1919,6 +2028,146 @@ export const App: React.FC = () => {
     const hitMod = findModuleAtWorldPoint(curDoc, world.x, world.y, fl);
     setSelection(hitMod ? { moduleIds: [hitMod.id], buildingIds: [] } : EMPTY_SELECTION);
   };
+
+  const placeBuildingAtWorld = useCallback(
+    (
+      curDoc: BlueprintDocument,
+      fl: number,
+      tool: Extract<ActiveTool, { kind: 'place-building' }>,
+      world: { x: number; y: number },
+      allowForceReplace: boolean
+    ) => {
+      const def = getBuildableDef(tool.buildingType);
+      if (!def) return;
+
+      if (def.kind === 'underground') {
+        const pendingEntry = findActivePendingUndergroundEntry(curDoc, tool, fl);
+        if (pendingEntry) {
+          // Step 2: place paired EXIT (OUT) aligned along entry's forward ray (1..maxSpan)
+          const target = resolveUndergroundExitTarget(pendingEntry, def, world);
+          if (!target.validDirection) {
+            showToast(
+              t(
+                `请在入口前方 1–${target.maxSpan} 格放置出口（右键 / Esc 取消入口）`,
+                `Place exit 1–${target.maxSpan} tiles ahead of entry (RMB / Esc to cancel)`
+              ),
+              'warn'
+            );
+            return;
+          }
+          const res = placeBuildingCmd(
+            curDoc,
+            {
+              type: tool.buildingType,
+              x: target.x,
+              y: target.y,
+              floor: fl,
+              rotation: pendingEntry.rotation,
+              undergroundMode: 'out',
+              undergroundPartnerId: pendingEntry.id,
+            },
+            { allowBeltReplace: true, allowForceReplace }
+          );
+          if (res.changed) {
+            if (tool.pendingUndergroundUndoOnCancel) {
+              // Merge step 1 (IN) + step 2 (OUT) into ONE atomic undo step so Ctrl+Z never leaves an orphan half-tunnel
+              setHistory((h) => ({ ...h, present: res.doc }));
+              setDirty(true);
+            } else {
+              commitDoc(res.doc);
+            }
+            setActiveTool({
+              ...tool,
+              rotation: pendingEntry.rotation,
+              undergroundMode: 'in',
+              pendingUndergroundInId: undefined,
+              pendingUndergroundUndoOnCancel: undefined,
+            });
+          } else if (res.message) {
+            showToast(res.message, 'warn');
+          }
+          return;
+        }
+
+        // Step 1: place ENTRY (IN) — or resume pairing if clicking an existing unpaired same-type IN
+        const bx = Math.floor(world.x);
+        const by = Math.floor(world.y);
+        if (!allowForceReplace) {
+          const existing = findBuildingAtCell(curDoc, bx, by, fl);
+          if (
+            existing &&
+            existing.type === tool.buildingType &&
+            existing.undergroundMode !== 'out' &&
+            (!existing.undergroundPartnerId ||
+              !curDoc.buildings.some((b) => b.id === existing.undergroundPartnerId))
+          ) {
+            setLastEntityRotation((prev) => ({ ...prev, [tool.buildingType]: existing.rotation }));
+            setActiveTool({
+              ...tool,
+              rotation: existing.rotation,
+              undergroundMode: 'out',
+              pendingUndergroundInId: existing.id,
+              pendingUndergroundUndoOnCancel: false,
+            });
+            return;
+          }
+        }
+
+        const res = placeBuildingCmd(
+          curDoc,
+          {
+            type: tool.buildingType,
+            x: bx,
+            y: by,
+            floor: fl,
+            rotation: tool.rotation,
+            undergroundMode: 'in',
+          },
+          { allowBeltReplace: true, allowForceReplace, deferUndergroundPairing: true }
+        );
+        if (res.changed) {
+          commitDoc(res.doc);
+          setActiveTool({
+            ...tool,
+            undergroundMode: 'out',
+            pendingUndergroundInId: res.addedBuildingIds?.[0],
+            pendingUndergroundUndoOnCancel: true,
+          });
+        } else if (res.message) {
+          showToast(res.message, 'warn');
+        }
+        return;
+      }
+
+      const [w, d] = getBuildingSizeCells(def, tool.rotation);
+      const bx = Math.floor(world.x - w / 2 + 0.5);
+      const by = Math.floor(world.y - d / 2 + 0.5);
+      const res = placeBuildingCmd(
+        curDoc,
+        {
+          type: tool.buildingType,
+          x: bx,
+          y: by,
+          floor: fl,
+          rotation: tool.rotation,
+          ...(tool.recipeId ? { recipeId: tool.recipeId } : {}),
+          ...(tool.label ? { label: tool.label } : {}),
+          ...(tool.disabledPorts && tool.disabledPorts.length > 0 ? { disabledPorts: [...tool.disabledPorts] } : {}),
+          ...(tool.priorityIn !== undefined ? { priorityIn: tool.priorityIn } : {}),
+          ...(tool.priorityOut !== undefined ? { priorityOut: tool.priorityOut } : {}),
+          ...(tool.portFilters && Object.keys(tool.portFilters).length > 0 ? { portFilters: { ...tool.portFilters } } : {}),
+          ...(tool.filterItems && tool.filterItems.length > 0 ? { filterItems: [...tool.filterItems] } : {}),
+        },
+        { allowForceReplace }
+      );
+      if (res.changed) {
+        commitDoc(res.doc);
+      } else if (res.message) {
+        showToast(res.message, 'warn');
+      }
+    },
+    [commitDoc, showToast, t]
+  );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -2170,45 +2419,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      const [w, d] = getBuildingSizeCells(def, tool.rotation);
-      const bx = Math.floor(world.x - w / 2 + 0.5);
-      const by = Math.floor(world.y - d / 2 + 0.5);
-      const ugMode = def.kind === 'underground' ? (tool.undergroundMode ?? 'in') : undefined;
-      const res = placeBuildingCmd(
-        curDoc,
-        {
-          type: tool.buildingType,
-          x: bx,
-          y: by,
-          floor: fl,
-          rotation: tool.rotation,
-          undergroundMode: ugMode,
-          ...(def.kind === 'underground' && ugMode === 'out' && tool.pendingUndergroundInId
-            ? { undergroundPartnerId: tool.pendingUndergroundInId }
-            : {}),
-          ...(tool.recipeId ? { recipeId: tool.recipeId } : {}),
-          ...(tool.label ? { label: tool.label } : {}),
-          ...(tool.disabledPorts && tool.disabledPorts.length > 0 ? { disabledPorts: [...tool.disabledPorts] } : {}),
-          ...(tool.priorityIn !== undefined ? { priorityIn: tool.priorityIn } : {}),
-          ...(tool.priorityOut !== undefined ? { priorityOut: tool.priorityOut } : {}),
-          ...(tool.portFilters && Object.keys(tool.portFilters).length > 0 ? { portFilters: { ...tool.portFilters } } : {}),
-          ...(tool.filterItems && tool.filterItems.length > 0 ? { filterItems: [...tool.filterItems] } : {}),
-        },
-        { allowForceReplace: false }
-      );
-      if (res.changed) {
-        commitDoc(res.doc);
-        if (def.kind === 'underground') {
-          const nextMode = ugMode === 'out' ? 'in' : 'out';
-          setActiveTool({
-            ...tool,
-            undergroundMode: nextMode,
-            pendingUndergroundInId: ugMode === 'in' ? res.addedBuildingIds?.[0] : undefined,
-          });
-        }
-      } else if (res.message) {
-        showToast(res.message, 'warn');
-      }
+      placeBuildingAtWorld(curDoc, fl, tool, world, false);
       return;
     }
 
@@ -2317,12 +2528,12 @@ export const App: React.FC = () => {
         maxX: Math.max(d.startWorld.x, world.x),
         maxY: Math.max(d.startWorld.y, world.y),
       };
-      const { doc: curDoc, viewMode: vm, focusFloor: fl, selection: prevSel, hideAbove: ha, selectionLayerMode: slm, boxSelectFilter: bsf } =
+      const { doc: curDoc, viewMode: vm, focusFloor: fl, selection: prevSel, otherLayerMode: olm, selectionLayerMode: slm, boxSelectFilter: bsf } =
         stateRef.current;
       const hitSel = boxSelectEntities(curDoc, rect, {
         viewMode: vm,
         focusFloor: fl,
-        hideAbove: ha,
+        otherLayerMode: olm,
         layerMode: slm,
         buildingFilter: d.kind === 'box-demolish' || vm !== 'building' ? 'all' : bsf,
       });
@@ -2590,48 +2801,7 @@ export const App: React.FC = () => {
         if (res.changed) commitDoc(res.doc);
         else if (res.message) showToast(res.message, 'warn');
       } else if (tool.kind === 'place-building') {
-        const def = getBuildableDef(tool.buildingType);
-        if (def) {
-          const [w, dep] = getBuildingSizeCells(def, tool.rotation);
-          const bx = Math.floor(world.x - w / 2 + 0.5);
-          const by = Math.floor(world.y - dep / 2 + 0.5);
-          const ugMode = def.kind === 'underground' ? (tool.undergroundMode ?? 'in') : undefined;
-          const res = placeBuildingCmd(
-            curDoc,
-            {
-              type: tool.buildingType,
-              x: bx,
-              y: by,
-              floor: fl,
-              rotation: tool.rotation,
-              undergroundMode: ugMode,
-              ...(def.kind === 'underground' && ugMode === 'out' && tool.pendingUndergroundInId
-                ? { undergroundPartnerId: tool.pendingUndergroundInId }
-                : {}),
-              ...(tool.recipeId ? { recipeId: tool.recipeId } : {}),
-              ...(tool.label ? { label: tool.label } : {}),
-              ...(tool.disabledPorts && tool.disabledPorts.length > 0 ? { disabledPorts: [...tool.disabledPorts] } : {}),
-              ...(tool.priorityIn !== undefined ? { priorityIn: tool.priorityIn } : {}),
-              ...(tool.priorityOut !== undefined ? { priorityOut: tool.priorityOut } : {}),
-              ...(tool.portFilters && Object.keys(tool.portFilters).length > 0 ? { portFilters: { ...tool.portFilters } } : {}),
-              ...(tool.filterItems && tool.filterItems.length > 0 ? { filterItems: [...tool.filterItems] } : {}),
-            },
-            { allowForceReplace: true }
-          );
-          if (res.changed) {
-            commitDoc(res.doc);
-            if (def.kind === 'underground') {
-              const nextMode = ugMode === 'out' ? 'in' : 'out';
-              setActiveTool({
-                ...tool,
-                undergroundMode: nextMode,
-                pendingUndergroundInId: ugMode === 'in' ? res.addedBuildingIds?.[0] : undefined,
-              });
-            }
-          } else if (res.message) {
-            showToast(res.message, 'warn');
-          }
-        }
+        placeBuildingAtWorld(curDoc, fl, tool, world, true);
       }
     } else if (d.kind === 'box-demolish') {
       const targetSel = d.liveSelection;
@@ -2653,7 +2823,7 @@ export const App: React.FC = () => {
         }
       }
     } else if (d.kind === 'box-select') {
-      const { doc: curDoc, viewMode: vm, focusFloor: fl, selection: prevSel, hideAbove: ha, selectionLayerMode: slm, activeTool: curTool } =
+      const { doc: curDoc, viewMode: vm, focusFloor: fl, selection: prevSel, otherLayerMode: olm, selectionLayerMode: slm, activeTool: curTool } =
         stateRef.current;
       sceneRef.current?.setLiveBoxSelect(null);
       updateBoxBadge(false);
@@ -2671,7 +2841,7 @@ export const App: React.FC = () => {
             {
               viewMode: vm,
               focusFloor: fl,
-              hideAbove: ha,
+              otherLayerMode: olm,
               layerMode: slm,
               buildingFilter: vm === 'building' ? stateRef.current.boxSelectFilter : 'all',
             }
@@ -2874,15 +3044,14 @@ export const App: React.FC = () => {
       setSelection(EMPTY_SELECTION);
       setActiveTool({ kind: 'select' });
       setStampingLibPath(null);
+      setOtherLayerMode(DEFAULT_OTHER_LAYER_MODE);
       if (loaded.category === 'ship') {
         setViewMode('station');
-        setHideAbove(false);
         setSimOpen(false);
         setActiveSimIssueId(null);
         sceneRef.current?.rig.setViewMode('station', false);
         sceneRef.current?.rig.setYaw(Math.PI, true);
       } else {
-        setHideAbove(true);
         sceneRef.current?.rig.setYaw(0, true);
       }
       if (warnings.length > 0) {
@@ -3138,14 +3307,13 @@ export const App: React.FC = () => {
     setSimOpen(false);
     setActiveSimIssueId(null);
     setViewMode('station');
+    setOtherLayerMode(DEFAULT_OTHER_LAYER_MODE);
     if (category === 'ship') {
-      setHideAbove(false);
       setActiveTool({ kind: 'place-module', moduleType: 'BPO_Cockpit_01', rotation: 0 });
       sceneRef.current?.rig.setViewMode('station', false);
       sceneRef.current?.rig.setYaw(Math.PI, true);
       sceneRef.current?.rig.focusPoint(4, 4, 42);
     } else {
-      setHideAbove(true);
       setActiveTool({ kind: 'place-module', moduleType: 'BPO_Station_02A', rotation: 0 });
       sceneRef.current?.rig.setViewMode('station', true);
       sceneRef.current?.rig.setYaw(0, true);
@@ -3271,15 +3439,26 @@ export const App: React.FC = () => {
         };
       }
       if (def?.kind === 'underground') {
+        const isPlacingExit = Boolean(findActivePendingUndergroundEntry(doc, activeTool, focusFloor));
+        const maxSpan = getUndergroundMaxSpan(def);
         return {
           mode: name,
-          badge: activeTool.undergroundMode === 'out' ? 'OUT' : 'IN',
+          badge: isPlacingExit
+            ? t(`放出口 OUT · ≤${maxSpan}格`, `Exit OUT · ≤${maxSpan}`)
+            : t(`放入口 IN · ≤${maxSpan}格`, `Entry IN · ≤${maxSpan}`),
           tone: 'accent',
-          hints: [
-            { keys: 'R', label: t('旋转', 'Rotate') },
-            { keys: 'T', label: t('地面', 'Belt') },
-            { keys: 'Tab', label: t('换型', 'Variant') },
-          ],
+          hints: isPlacingExit
+            ? [
+                { keys: t('左键', 'LMB'), label: t('落出口配对', 'Place Exit') },
+                { keys: 'R', label: t('转向', 'Rotate') },
+                { keys: t('右键/Esc', 'RMB/Esc'), label: t('取消入口', 'Cancel') },
+              ]
+            : [
+                { keys: t('左键', 'LMB'), label: t('放入口', 'Place Entry') },
+                { keys: 'R', label: t('旋转', 'Rotate') },
+                { keys: 'T', label: t('地面', 'Belt') },
+                { keys: 'Tab', label: t('换型', 'Variant') },
+              ],
         };
       }
       const recBadge = activeTool.recipeId
@@ -3310,7 +3489,7 @@ export const App: React.FC = () => {
         ...(!activeTool.fromCut ? [{ keys: 'Shift', label: t('覆盖', 'Overwrite') }] : []),
       ],
     };
-  }, [activeTool, beltHudFlags.reverse, beltHudFlags.tunnel, beltSessionMode, doc.category, isEn, isShip, lang, shipFreeRotate, t]);
+  }, [activeTool, beltHudFlags.reverse, beltHudFlags.tunnel, beltSessionMode, doc, focusFloor, isEn, isShip, lang, shipFreeRotate, t]);
 
   return (
     <div className={`cad-shell ${cleanView ? 'clean-view' : ''} ${isMobile ? 'mobile-mode' : ''}`} data-theme={theme}>
@@ -3923,10 +4102,10 @@ export const App: React.FC = () => {
             <FloorStackRail
               doc={doc}
               focusFloor={focusFloor}
-              hideAbove={hideAbove}
+              otherLayerMode={otherLayerMode}
               shifted={false}
               onSelectFloor={setFocusFloor}
-              onToggleHideAbove={() => setHideAbove((v) => !v)}
+              onCycleOtherLayerMode={() => setOtherLayerMode(cycleOtherLayerMode)}
             />
             <div className="mobile-cam-rail" aria-label={t('触控视角', 'Touch camera')}>
               <button
@@ -3951,10 +4130,10 @@ export const App: React.FC = () => {
           <FloorStackRail
             doc={doc}
             focusFloor={focusFloor}
-            hideAbove={hideAbove}
+            otherLayerMode={otherLayerMode}
             shifted={hasRightPanel}
             onSelectFloor={setFocusFloor}
-            onToggleHideAbove={() => setHideAbove((v) => !v)}
+            onCycleOtherLayerMode={() => setOtherLayerMode(cycleOtherLayerMode)}
           />
         )}
 
@@ -4110,6 +4289,7 @@ export const App: React.FC = () => {
               lastEntityRotation={lastEntityRotation}
               onSelectEntity={(id) => selectEntityTool(id)}
               onSelectTool={(tTool) => {
+                discardPendingUndergroundEntry();
                 setActiveTool(tTool);
                 setStampingLibPath(null);
               }}

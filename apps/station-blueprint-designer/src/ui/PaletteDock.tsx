@@ -135,6 +135,7 @@ export const PaletteDock: React.FC<PaletteDockProps> = ({
           ]
         : b?.kind === 'underground'
           ? [
+              { keys: t('左键', 'LMB'), label: t('先入口→再出口', 'IN → OUT Pair') },
               { keys: 'R', label: t('旋转', 'Rotate') },
               { keys: 'T', label: t('地面', 'Belt') },
             ]

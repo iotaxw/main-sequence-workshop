@@ -29,6 +29,7 @@ import type {
   BlueprintCategory,
   BlueprintDocument,
   BuildableDef,
+  OtherLayerMode,
   PlacedBuilding,
   PlacedModule,
   Rotation,
@@ -188,7 +189,13 @@ export function placeBuildingCmd(
     portFilters?: Record<number, string>;
     filterItems?: string[];
   },
-  options: { allowBeltReplace?: boolean; allowForceReplace?: boolean; preserveEncodedPartner?: boolean } = {}
+  options: {
+    allowBeltReplace?: boolean;
+    allowForceReplace?: boolean;
+    preserveEncodedPartner?: boolean;
+    /** When true, newly placed underground entry waits for explicit paired exit instead of auto-binding to an unrelated existing exit */
+    deferUndergroundPairing?: boolean;
+  } = {}
 ): CommandResult {
   const issue = validateBuildingPlacement(doc, spec, options);
   if (issue) {
@@ -199,7 +206,7 @@ export function placeBuildingCmd(
 
   let remaining = doc.buildings;
   const removeIds = new Set<string>();
-  if (options.allowForceReplace || (options.allowBeltReplace && def.kind === 'belt')) {
+  if (options.allowForceReplace || (options.allowBeltReplace && (def.kind === 'belt' || def.kind === 'underground'))) {
     const overlapping = findOverlappingBuildings(doc, spec.x, spec.y, w, d, spec.floor);
     for (const b of overlapping) {
       if (options.allowForceReplace || getBuildableDef(b.type)?.kind === 'belt') {
@@ -236,49 +243,53 @@ export function placeBuildingCmd(
   if (def.kind === 'underground' && !options.preserveEncodedPartner) {
     const mode = building.undergroundMode ?? 'in';
     building.undergroundMode = mode;
-    const maxSpan = getUndergroundMaxSpan(def);
-    const [dx, dy] = rotationToDelta(rot);
-    const isPartnerInline = (cand: PlacedBuilding): boolean => {
-      if (cand.type !== building.type) return false;
-      if (cand.floor !== building.floor || cand.rotation !== rot) return false;
-      const cMode = cand.undergroundMode ?? 'in';
-      if (cMode === mode) return false;
-      const entry = mode === 'in' ? building : cand;
-      const exit = mode === 'out' ? building : cand;
-      const rx = exit.x - entry.x;
-      const ry = exit.y - entry.y;
-      const along = rx * dx + ry * dy;
-      const perp = Math.abs(rx * dy - ry * dx);
-      return perp === 0 && along >= 1 && along <= maxSpan;
-    };
+    if (options.deferUndergroundPairing && !spec.undergroundPartnerId) {
+      delete building.undergroundPartnerId;
+    } else {
+      const maxSpan = getUndergroundMaxSpan(def);
+      const [dx, dy] = rotationToDelta(rot);
+      const isPartnerInline = (cand: PlacedBuilding): boolean => {
+        if (cand.type !== building.type) return false;
+        if (cand.floor !== building.floor || cand.rotation !== rot) return false;
+        const cMode = cand.undergroundMode ?? 'in';
+        if (cMode === mode) return false;
+        const entry = mode === 'in' ? building : cand;
+        const exit = mode === 'out' ? building : cand;
+        const rx = exit.x - entry.x;
+        const ry = exit.y - entry.y;
+        const along = rx * dx + ry * dy;
+        const perp = Math.abs(rx * dy - ry * dx);
+        return perp === 0 && along >= 1 && along <= maxSpan;
+      };
 
-    let matchedPartnerId: string | undefined;
-    if (spec.undergroundPartnerId) {
-      const pref = remaining.find((b) => b.id === spec.undergroundPartnerId);
-      if (pref && !pref.undergroundPartnerId && isPartnerInline(pref)) {
-        matchedPartnerId = pref.id;
-      }
-    }
-    if (!matchedPartnerId) {
-      // Auto-bind nearest compatible unpaired same-type partner inline within native maxSpan (maxLength - 1)
-      let bestDist = maxSpan + 1;
-      for (const cand of remaining) {
-        if (cand.undergroundPartnerId) continue;
-        if (!isPartnerInline(cand)) continue;
-        const dist = Math.abs(cand.x - building.x) + Math.abs(cand.y - building.y);
-        if (dist < bestDist) {
-          bestDist = dist;
-          matchedPartnerId = cand.id;
+      let matchedPartnerId: string | undefined;
+      if (spec.undergroundPartnerId) {
+        const pref = remaining.find((b) => b.id === spec.undergroundPartnerId);
+        if (pref && !pref.undergroundPartnerId && isPartnerInline(pref)) {
+          matchedPartnerId = pref.id;
         }
       }
-    }
-    if (matchedPartnerId) {
-      building.undergroundPartnerId = matchedPartnerId;
-      remaining = remaining.map((b) =>
-        b.id === matchedPartnerId ? { ...b, undergroundPartnerId: building.id } : b
-      );
-    } else {
-      delete building.undergroundPartnerId;
+      if (!matchedPartnerId) {
+        // Auto-bind nearest compatible unpaired same-type partner inline within native maxSpan (maxLength - 1)
+        let bestDist = maxSpan + 1;
+        for (const cand of remaining) {
+          if (cand.undergroundPartnerId) continue;
+          if (!isPartnerInline(cand)) continue;
+          const dist = Math.abs(cand.x - building.x) + Math.abs(cand.y - building.y);
+          if (dist < bestDist) {
+            bestDist = dist;
+            matchedPartnerId = cand.id;
+          }
+        }
+      }
+      if (matchedPartnerId) {
+        building.undergroundPartnerId = matchedPartnerId;
+        remaining = remaining.map((b) =>
+          b.id === matchedPartnerId ? { ...b, undergroundPartnerId: building.id } : b
+        );
+      } else {
+        delete building.undergroundPartnerId;
+      }
     }
   }
 
@@ -464,7 +475,8 @@ export function updateBuildingConfigCmd(
   const idSet = new Set(buildingIds);
   if (idSet.size === 0) return { doc, changed: false };
   let changed = false;
-  const nextBuildings = doc.buildings.map((b) => {
+  const unpairPartnerIds = new Set<string>();
+  const nextBuildingsRaw = doc.buildings.map((b) => {
     if (!idSet.has(b.id)) return b;
     changed = true;
     const next: PlacedBuilding = { ...b };
@@ -483,6 +495,10 @@ export function updateBuildingConfigCmd(
       else next.disabledPorts = clean;
     }
     if (patch.undergroundMode !== undefined) {
+      if (b.undergroundMode !== patch.undergroundMode && b.undergroundPartnerId) {
+        unpairPartnerIds.add(b.undergroundPartnerId);
+        delete next.undergroundPartnerId;
+      }
       next.undergroundMode = patch.undergroundMode;
     }
     if (patch.priorityIn !== undefined) {
@@ -503,6 +519,15 @@ export function updateBuildingConfigCmd(
     }
     return next;
   });
+  const nextBuildings =
+    unpairPartnerIds.size > 0
+      ? nextBuildingsRaw.map((b) => {
+          if (!unpairPartnerIds.has(b.id) || !b.undergroundPartnerId) return b;
+          const copy = { ...b };
+          delete copy.undergroundPartnerId;
+          return copy;
+        })
+      : nextBuildingsRaw;
   return { doc: changed ? { ...doc, buildings: nextBuildings } : doc, changed };
 }
 
@@ -585,14 +610,30 @@ export function rotateSelectionInPlaceCmd(
     return { ...m, rotation: nextRot };
   });
 
-  const nextBuildings = doc.buildings.map((b) => {
+  const unpairRotatedPartners = new Set<string>();
+  const nextBuildingsRaw = doc.buildings.map((b) => {
     if (!bldSet.has(b.id)) return b;
     const nextRot = normalizeRotation(b.rotation + deltaRot);
     const issue = validateBuildingPlacement(doc, { ...b, rotation: nextRot }, { ignoreBuildingIds: bldSet });
     if (issue) return b;
     changed = true;
+    if (b.undergroundPartnerId) {
+      unpairRotatedPartners.add(b.undergroundPartnerId);
+      const copy = { ...b, rotation: nextRot };
+      delete copy.undergroundPartnerId;
+      return copy;
+    }
     return { ...b, rotation: nextRot };
   });
+  const nextBuildings =
+    unpairRotatedPartners.size > 0
+      ? nextBuildingsRaw.map((b) => {
+          if (!unpairRotatedPartners.has(b.id) || !b.undergroundPartnerId) return b;
+          const copy = { ...b };
+          delete copy.undergroundPartnerId;
+          return copy;
+        })
+      : nextBuildingsRaw;
 
   return {
     doc: changed ? { ...doc, modules: nextModules, buildings: nextBuildings } : doc,
@@ -945,24 +986,20 @@ export function boxSelectEntities(
   options: {
     viewMode: ViewMode;
     focusFloor: number;
-    hideAbove: boolean;
+    otherLayerMode: OtherLayerMode;
     layerMode: SelectionLayerMode;
     buildingFilter?: BuildingSelectFilter;
   }
 ): SelectionState {
-  const { viewMode, focusFloor, hideAbove, layerMode, buildingFilter = 'all' } = options;
+  const { viewMode, focusFloor, otherLayerMode, layerMode, buildingFilter = 'all' } = options;
 
-  const isShip = doc.category === 'ship';
   const floorAllowed = (floor: number, span = 1): boolean => {
     const topFloor = floor + span - 1;
     if (layerMode === 'focus') {
       return focusFloor >= floor && focusFloor <= topFloor;
     }
     if (layerMode === 'visible') {
-      if (isShip) {
-        return hideAbove ? focusFloor >= floor && focusFloor <= topFloor : true;
-      }
-      return hideAbove ? floor <= focusFloor : true;
+      return otherLayerMode === 'solo' ? focusFloor >= floor && focusFloor <= topFloor : true;
     }
     return true; // 'all'
   };
@@ -1397,191 +1434,507 @@ export interface StampPlacementValidation {
   message: string | null;
 }
 
+interface PreparedStampModule {
+  mod: PlacedModule;
+  def: ReturnType<typeof getModuleDef>;
+  wu: number;
+  du: number;
+  hu: number;
+}
+
+interface PreparedStampBuilding {
+  bld: PlacedBuilding;
+  def: BuildableDef | undefined;
+  w: number;
+  d: number;
+  isBelt: boolean;
+  /** Index of a single module inside `bp.modules` whose floor covers the entire building footprint, or -1 */
+  ownModuleIdx: number;
+}
+
+interface PreparedStampBlueprint {
+  modulesRef: PlacedModule[];
+  buildingsRef: PlacedBuilding[];
+  modulesLen: number;
+  buildingsLen: number;
+  modules: PreparedStampModule[];
+  buildings: PreparedStampBuilding[];
+  /** False for 99.9% of blueprints where no two buildings inside `bp` share a cell on the same floor */
+  hasInternalOverlap: boolean;
+}
+
+const preparedStampCache = new WeakMap<BlueprintDocument, PreparedStampBlueprint>();
+
+function getPreparedStampBlueprint(bp: BlueprintDocument): PreparedStampBlueprint {
+  const cached = preparedStampCache.get(bp);
+  if (
+    cached &&
+    cached.modulesRef === bp.modules &&
+    cached.buildingsRef === bp.buildings &&
+    cached.modulesLen === bp.modules.length &&
+    cached.buildingsLen === bp.buildings.length
+  ) {
+    return cached;
+  }
+
+  const unitM = getFrameGridSpec(bp.category).unitM;
+  const modules: PreparedStampModule[] = new Array(bp.modules.length);
+  const localModGridByFloor = new Map<number, Map<number, number[]>>();
+  for (let i = 0; i < bp.modules.length; i++) {
+    const mod = bp.modules[i];
+    const def = getModuleDef(mod.type);
+    const [wu, du, hu] = def ? getModuleSizeUnits(def, mod.rotation) : [1, 1, 1];
+    modules[i] = { mod, def, wu, du, hu };
+    if (def && def.hasFactoryFloor) {
+      for (let df = 0; df < hu; df++) {
+        const f = mod.floor + df;
+        let grid = localModGridByFloor.get(f);
+        if (!grid) {
+          grid = new Map();
+          localModGridByFloor.set(f, grid);
+        }
+        for (let dx = 0; dx < wu; dx++) {
+          for (let dy = 0; dy < du; dy++) {
+            const k = packCellKey(mod.gx + dx, mod.gy + dy);
+            const list = grid.get(k);
+            if (list) list.push(i);
+            else grid.set(k, [i]);
+          }
+        }
+      }
+    }
+  }
+
+  const buildings: PreparedStampBuilding[] = new Array(bp.buildings.length);
+  const seenCellsByFloor = new Map<number, Set<number>>();
+  let hasInternalOverlap = false;
+
+  for (let i = 0; i < bp.buildings.length; i++) {
+    const bld = bp.buildings[i];
+    const def = getBuildableDef(bld.type);
+    const [w, d] = def ? getBuildingSizeCells(def, bld.rotation) : [1, 1];
+
+    // Check if any single blueprint module covers the building's entire w x d footprint
+    let ownModuleIdx = -1;
+    if (def && bp.modules.length > 0) {
+      const mGrid = localModGridByFloor.get(bld.floor);
+      const candidates = mGrid?.get(packCellKey(Math.floor(bld.x / unitM), Math.floor(bld.y / unitM)));
+      if (candidates) {
+        for (let ci = 0; ci < candidates.length; ci++) {
+          const mIdx = candidates[ci];
+          const pm = modules[mIdx];
+          if (!pm.def) continue;
+          let allCovered = true;
+          for (let dx = 0; dx < w && allCovered; dx++) {
+            for (let dy = 0; dy < d; dy++) {
+              if (!isCellBuildableOnModule(pm.mod, pm.def, bld.x + dx, bld.y + dy, bld.floor)) {
+                allCovered = false;
+                break;
+              }
+            }
+          }
+          if (allCovered) {
+            ownModuleIdx = mIdx;
+            break;
+          }
+        }
+      }
+    }
+
+    if (def && !hasInternalOverlap) {
+      let seen = seenCellsByFloor.get(bld.floor);
+      if (!seen) {
+        seen = new Set<number>();
+        seenCellsByFloor.set(bld.floor, seen);
+      }
+      for (let dx = 0; dx < w && !hasInternalOverlap; dx++) {
+        for (let dy = 0; dy < d; dy++) {
+          const ck = packCellKey(bld.x + dx, bld.y + dy);
+          if (seen.has(ck)) {
+            hasInternalOverlap = true;
+            break;
+          }
+          seen.add(ck);
+        }
+      }
+    }
+
+    buildings[i] = { bld, def, w, d, isBelt: def?.kind === 'belt', ownModuleIdx };
+  }
+
+  const prepared: PreparedStampBlueprint = {
+    modulesRef: bp.modules,
+    buildingsRef: bp.buildings,
+    modulesLen: bp.modules.length,
+    buildingsLen: bp.buildings.length,
+    modules,
+    buildings,
+    hasInternalOverlap,
+  };
+  preparedStampCache.set(bp, prepared);
+  return prepared;
+}
+
+// Reusable scratch buffers for zero-allocation stamp placement evaluation (single-threaded synchronous use)
+const scratchGhostModByFloor = new Map<number, Map<number, number>>();
+const scratchGhostModTouchedFloors: number[] = [];
+const scratchLocalBldByFloor = new Map<number, Map<number, number>>();
+const scratchLocalBldTouchedFloors: number[] = [];
+const scratchRemoveBaseIds = new Set<string>();
+const scratchLocalToReplace: number[] = [];
+const scratchBaseToReplace: string[] = [];
+let scratchLocalActive = new Uint8Array(256);
+let scratchModAccepted = new Uint8Array(64);
+
+function ensureScratchByteArray(arr: Uint8Array<ArrayBuffer>, len: number): Uint8Array<ArrayBuffer> {
+  if (arr.length < len) {
+    let cap = arr.length;
+    while (cap < len) cap *= 2;
+    arr = new Uint8Array(cap);
+  }
+  arr.fill(0, 0, len);
+  return arr;
+}
+
+function getScratchFloorMap(
+  pool: Map<number, Map<number, number>>,
+  touched: number[],
+  floor: number
+): Map<number, number> {
+  let m = pool.get(floor);
+  if (!m) {
+    m = new Map<number, number>();
+    pool.set(floor, m);
+  }
+  if (m.size === 0) {
+    touched.push(floor);
+  }
+  return m;
+}
+
+function clearScratchFloorPool(pool: Map<number, Map<number, number>>, touched: number[]): void {
+  for (let i = 0; i < touched.length; i++) {
+    pool.get(touched[i])?.clear();
+  }
+  touched.length = 0;
+}
+
+function runStampValidationCore(
+  doc: BlueprintDocument,
+  bp: BlueprintDocument,
+  anchor: { x: number; y: number; floor: number },
+  forceReplace: boolean,
+  collectMessages: boolean,
+  moduleIssues: Array<string | null> | null,
+  buildingIssues: Array<string | null> | null,
+  outEntityStatus: Uint8Array | null
+): string | null {
+  const prep = getPreparedStampBlueprint(bp);
+  const unitM = getFrameGridSpec(doc.category).unitM;
+  const modCount = prep.modules.length;
+  const bldCount = prep.buildings.length;
+  const hasModules = modCount > 0;
+  const shiftGx = hasModules ? Math.floor(anchor.x / unitM) : 0;
+  const shiftGy = hasModules ? Math.floor(anchor.y / unitM) : 0;
+  const shiftX = hasModules ? shiftGx * unitM : anchor.x;
+  const shiftY = hasModules ? shiftGy * unitM : anchor.y;
+  const moduleOffset = { gx: shiftGx, gy: shiftGy, floor: anchor.floor };
+  let message: string | null = null;
+
+  const baseIdx = getDocSpatialIndex(doc);
+  const trackLocalOverlap = prep.hasInternalOverlap;
+  if (trackLocalOverlap && bldCount > 0) {
+    scratchLocalActive = ensureScratchByteArray(scratchLocalActive, bldCount);
+  }
+  if (modCount > 0) {
+    scratchModAccepted = ensureScratchByteArray(scratchModAccepted, modCount);
+  }
+  const localActive = scratchLocalActive;
+  const modAccepted = scratchModAccepted;
+
+  try {
+    // 1. Validate modules
+    for (let i = 0; i < modCount; i++) {
+      const pm = prep.modules[i];
+      const def = pm.def;
+      if (!def) {
+        if (outEntityStatus) outEntityStatus[i] = 255;
+        if (collectMessages) {
+          const msg = `未知空间站模块类型：${pm.mod.type}`;
+          moduleIssues![i] = msg;
+          if (!forceReplace && message === null) message = msg;
+        }
+        continue;
+      }
+      const gx = pm.mod.gx + shiftGx;
+      const gy = pm.mod.gy + shiftGy;
+      const floor = pm.mod.floor + anchor.floor;
+      const wu = pm.wu;
+      const du = pm.du;
+      const hu = pm.hu;
+
+      let conflict = false;
+      let conflictMsg: string | null = null;
+      for (let df = 0; df < hu && !conflict; df++) {
+        const f = floor + df;
+        const baseGrid = baseIdx.moduleGridByFloor.get(f);
+        const localGrid = scratchGhostModByFloor.get(f);
+        const hasLocal = localGrid !== undefined && localGrid.size > 0;
+        if (!baseGrid && !hasLocal) continue;
+        for (let dx = 0; dx < wu && !conflict; dx++) {
+          for (let dy = 0; dy < du; dy++) {
+            const k = packCellKey(gx + dx, gy + dy);
+            if (hasLocal && localGrid!.has(k)) {
+              conflict = true;
+              if (collectMessages) conflictMsg = '蓝图内部模块位置重叠';
+              break;
+            }
+            const hits = baseGrid?.get(k);
+            if (hits && hits.length > 0) {
+              conflict = true;
+              if (collectMessages) {
+                const mDef = getModuleDef(hits[0].type);
+                conflictMsg = `与已有模块「${mDef?.nameZh ?? hits[0].type}」空间重叠`;
+              }
+              break;
+            }
+          }
+        }
+      }
+
+      if (conflict) {
+        if (outEntityStatus) outEntityStatus[i] = 255;
+        if (collectMessages && conflictMsg) {
+          moduleIssues![i] = conflictMsg;
+          if (!forceReplace && message === null) message = conflictMsg;
+        }
+        continue;
+      }
+
+      if (outEntityStatus) outEntityStatus[i] = 0;
+      modAccepted[i] = 1;
+      for (let df = 0; df < hu; df++) {
+        const grid = getScratchFloorMap(scratchGhostModByFloor, scratchGhostModTouchedFloors, floor + df);
+        for (let dx = 0; dx < wu; dx++) {
+          for (let dy = 0; dy < du; dy++) {
+            grid.set(packCellKey(gx + dx, gy + dy), i);
+          }
+        }
+      }
+    }
+
+    // 2. Validate buildings
+    const hasAcceptedGhostMods = scratchGhostModTouchedFloors.length > 0;
+    const baseModGridByFloor = baseIdx.moduleGridByFloor;
+    const baseBldCellByFloor = baseIdx.buildingCellByFloor;
+
+    for (let i = 0; i < bldCount; i++) {
+      const pb = prep.buildings[i];
+      const def = pb.def;
+      if (!def) {
+        if (outEntityStatus) outEntityStatus[modCount + i] = 255;
+        if (collectMessages) {
+          const msg = `未知建筑类型：${pb.bld.type}`;
+          buildingIssues![i] = msg;
+          if (!forceReplace && message === null) message = msg;
+        }
+        continue;
+      }
+
+      const x = pb.bld.x + shiftX;
+      const y = pb.bld.y + shiftY;
+      const floor = pb.bld.floor + anchor.floor;
+      const w = pb.w;
+      const d = pb.d;
+
+      // O(1) floor fast-path: if this building lies completely on an accepted blueprint module, floor is guaranteed valid!
+      let floorOk = pb.ownModuleIdx >= 0 && modAccepted[pb.ownModuleIdx] === 1;
+      if (!floorOk) {
+        const baseModGrid = baseModGridByFloor.get(floor);
+        const ghostModGrid = hasAcceptedGhostMods ? scratchGhostModByFloor.get(floor) : undefined;
+        const hasGhostFloor = ghostModGrid !== undefined && ghostModGrid.size > 0;
+
+        if (baseModGrid || hasGhostFloor) {
+          floorOk = true;
+          for (let dx = 0; dx < w && floorOk; dx++) {
+            const cx = x + dx;
+            const ugx = Math.floor(cx / unitM);
+            for (let dy = 0; dy < d; dy++) {
+              const cy = y + dy;
+              const cellModKey = packCellKey(ugx, Math.floor(cy / unitM));
+              let cellOk = false;
+              if (baseModGrid) {
+                const mods = baseModGrid.get(cellModKey);
+                if (mods) {
+                  for (let mi = 0; mi < mods.length; mi++) {
+                    const mod = mods[mi];
+                    const mDef = getModuleDef(mod.type);
+                    if (mDef && isCellBuildableOnModule(mod, mDef, cx, cy, floor)) {
+                      cellOk = true;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (!cellOk && hasGhostFloor) {
+                const gIdx = ghostModGrid!.get(cellModKey);
+                if (gIdx !== undefined) {
+                  const gm = prep.modules[gIdx];
+                  if (gm.def && isCellBuildableOnModule(gm.mod, gm.def, cx, cy, floor, moduleOffset)) {
+                    cellOk = true;
+                  }
+                }
+              }
+              if (!cellOk) {
+                floorOk = false;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (!floorOk) {
+        if (outEntityStatus) outEntityStatus[modCount + i] = 255;
+        if (collectMessages) {
+          const msg = '超出可建造工厂地板范围（墙体、镂空或无地板）';
+          buildingIssues![i] = msg;
+          if (!forceReplace && message === null) message = msg;
+        }
+        continue;
+      }
+
+      const baseFloorMap = baseBldCellByFloor.get(floor);
+      const localFloorMap = trackLocalOverlap ? scratchLocalBldByFloor.get(floor) : undefined;
+      const hasLocalFloor = localFloorMap !== undefined && localFloorMap.size > 0;
+      const isBelt = pb.isBelt;
+      scratchLocalToReplace.length = 0;
+      scratchBaseToReplace.length = 0;
+      let conflict = false;
+      let conflictMsg: string | null = null;
+
+      if (baseFloorMap || hasLocalFloor) {
+        const hasRemovedBase = scratchRemoveBaseIds.size > 0;
+        for (let dx = 0; dx < w && !conflict; dx++) {
+          for (let dy = 0; dy < d; dy++) {
+            const k = packCellKey(x + dx, y + dy);
+            if (hasLocalFloor) {
+              const localIdx = localFloorMap!.get(k);
+              if (localIdx !== undefined && localActive[localIdx] === 1) {
+                const localPb = prep.buildings[localIdx];
+                if (forceReplace || (isBelt && localPb.isBelt)) {
+                  scratchLocalToReplace.push(localIdx);
+                } else {
+                  conflict = true;
+                  if (collectMessages) conflictMsg = `与已有「${localPb.def!.nameZh}」占地冲突`;
+                  break;
+                }
+              }
+            }
+            if (baseFloorMap) {
+              const baseHit = baseFloorMap.get(k);
+              if (baseHit) {
+                if (Array.isArray(baseHit)) {
+                  for (let j = 0; j < baseHit.length; j++) {
+                    const existing = baseHit[j];
+                    if (hasRemovedBase && scratchRemoveBaseIds.has(existing.id)) continue;
+                    const eDef = getBuildableDef(existing.type);
+                    if (forceReplace || (isBelt && eDef?.kind === 'belt')) {
+                      scratchBaseToReplace.push(existing.id);
+                    } else {
+                      conflict = true;
+                      if (collectMessages) conflictMsg = `与已有「${eDef?.nameZh ?? existing.type}」占地冲突`;
+                      break;
+                    }
+                  }
+                } else if (!hasRemovedBase || !scratchRemoveBaseIds.has(baseHit.id)) {
+                  const eDef = getBuildableDef(baseHit.type);
+                  if (forceReplace || (isBelt && eDef?.kind === 'belt')) {
+                    scratchBaseToReplace.push(baseHit.id);
+                  } else {
+                    conflict = true;
+                    if (collectMessages) conflictMsg = `与已有「${eDef?.nameZh ?? baseHit.type}」占地冲突`;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (conflict) {
+        if (outEntityStatus) outEntityStatus[modCount + i] = 255;
+        if (collectMessages && conflictMsg) {
+          buildingIssues![i] = conflictMsg;
+          if (!forceReplace && message === null) message = conflictMsg;
+        }
+        continue;
+      }
+
+      if (outEntityStatus) outEntityStatus[modCount + i] = 0;
+      for (let r = 0; r < scratchBaseToReplace.length; r++) {
+        scratchRemoveBaseIds.add(scratchBaseToReplace[r]);
+      }
+      if (trackLocalOverlap) {
+        for (let r = 0; r < scratchLocalToReplace.length; r++) {
+          localActive[scratchLocalToReplace[r]] = 0;
+        }
+        localActive[i] = 1;
+        const targetFloorMap = getScratchFloorMap(scratchLocalBldByFloor, scratchLocalBldTouchedFloors, floor);
+        for (let dx = 0; dx < w; dx++) {
+          for (let dy = 0; dy < d; dy++) {
+            targetFloorMap.set(packCellKey(x + dx, y + dy), i);
+          }
+        }
+      }
+    }
+  } finally {
+    clearScratchFloorPool(scratchGhostModByFloor, scratchGhostModTouchedFloors);
+    if (scratchLocalBldTouchedFloors.length > 0) {
+      clearScratchFloorPool(scratchLocalBldByFloor, scratchLocalBldTouchedFloors);
+    }
+    if (scratchRemoveBaseIds.size > 0) scratchRemoveBaseIds.clear();
+    scratchLocalToReplace.length = 0;
+    scratchBaseToReplace.length = 0;
+  }
+
+  return message;
+}
+
+/**
+ * Zero-allocation fast stamp validity evaluator for interactive mouse-follow ghost updates.
+ * Writes `0` (valid) or `255` (invalid) into `outEntityStatus[0..M-1]` (modules) and
+ * `outEntityStatus[M..M+B-1]` (buildings), sharing exact semantics with `validateStampBlueprintPlacement`.
+ */
+export function evaluateStampPlacementStatus(
+  doc: BlueprintDocument,
+  bp: BlueprintDocument,
+  anchor: { x: number; y: number; floor: number },
+  outEntityStatus: Uint8Array,
+  options: { forceReplace?: boolean } = {}
+): void {
+  runStampValidationCore(doc, bp, anchor, Boolean(options.forceReplace), false, null, null, outEntityStatus);
+}
+
 export function validateStampBlueprintPlacement(
   doc: BlueprintDocument,
   bp: BlueprintDocument,
   anchor: { x: number; y: number; floor: number },
   options: { forceReplace?: boolean } = {}
 ): StampPlacementValidation {
-  const unitM = getFrameGridSpec(doc.category).unitM;
-  const forceReplace = Boolean(options.forceReplace);
-  const hasModules = bp.modules.length > 0;
-  const shiftGx = hasModules ? Math.floor(anchor.x / unitM) : 0;
-  const shiftGy = hasModules ? Math.floor(anchor.y / unitM) : 0;
-  const shiftX = hasModules ? shiftGx * unitM : anchor.x;
-  const shiftY = hasModules ? shiftGy * unitM : anchor.y;
-  const moduleOffset = { gx: shiftGx, gy: shiftGy, floor: anchor.floor };
   const moduleIssues: Array<string | null> = new Array(bp.modules.length).fill(null);
   const buildingIssues: Array<string | null> = new Array(bp.buildings.length).fill(null);
-  let message: string | null = null;
-  const recordIssue = (issues: Array<string | null>, index: number, issue: string): void => {
-    issues[index] = issue;
-    if (!forceReplace && message === null) message = issue;
-  };
-
-  const baseIdx = getDocSpatialIndex(doc);
-  const ghostModGridByFloor = new Map<number, Map<number, PlacedModule[]>>();
-  for (let i = 0; i < bp.modules.length; i++) {
-    const m = bp.modules[i];
-    const def = getModuleDef(m.type);
-    if (!def) {
-      recordIssue(moduleIssues, i, `未知空间站模块类型：${m.type}`);
-      continue;
-    }
-    const gx = m.gx + shiftGx;
-    const gy = m.gy + shiftGy;
-    const floor = m.floor + anchor.floor;
-    const [wu, du, hu] = getModuleSizeUnits(def, m.rotation);
-    let conflictMsg: string | null = null;
-    for (let df = 0; df < hu && !conflictMsg; df++) {
-      const f = floor + df;
-      const baseGrid = baseIdx.moduleGridByFloor.get(f);
-      const localGrid = ghostModGridByFloor.get(f);
-      for (let dx = 0; dx < wu && !conflictMsg; dx++) {
-        for (let dy = 0; dy < du; dy++) {
-          const k = packCellKey(gx + dx, gy + dy);
-          if (localGrid?.has(k)) {
-            conflictMsg = '蓝图内部模块位置重叠';
-            break;
-          }
-          const hits = baseGrid?.get(k);
-          if (hits && hits.length > 0) {
-            const mDef = getModuleDef(hits[0].type);
-            conflictMsg = `与已有模块「${mDef?.nameZh ?? hits[0].type}」空间重叠`;
-            break;
-          }
-        }
-      }
-    }
-    if (conflictMsg) {
-      recordIssue(moduleIssues, i, conflictMsg);
-      continue;
-    }
-
-    for (let df = 0; df < hu; df++) {
-      const f = floor + df;
-      let grid = ghostModGridByFloor.get(f);
-      if (!grid) {
-        grid = new Map();
-        ghostModGridByFloor.set(f, grid);
-      }
-      for (let dx = 0; dx < wu; dx++) {
-        for (let dy = 0; dy < du; dy++) {
-          const k = packCellKey(gx + dx, gy + dy);
-          const list = grid.get(k);
-          if (list) list.push(m);
-          else grid.set(k, [m]);
-        }
-      }
-    }
-  }
-
-  const isOnStampFloor = (x: number, y: number, floor: number): boolean => {
-    if (isCellBuildable(doc, x, y, floor)) return true;
-    const grid = ghostModGridByFloor.get(floor);
-    const candidates = grid?.get(packCellKey(Math.floor(x / unitM), Math.floor(y / unitM)));
-    if (!candidates) return false;
-    for (const m of candidates) {
-      const def = getModuleDef(m.type);
-      if (def && isCellBuildableOnModule(m, def, x, y, floor, moduleOffset)) return true;
-    }
-    return false;
-  };
-
-  interface LocalStampBuilding {
-    def: BuildableDef;
-    active: boolean;
-  }
-  const removeIds = new Set<string>();
-  const addedBldByCell = new Map<number, Map<number, LocalStampBuilding>>();
-  for (let i = 0; i < bp.buildings.length; i++) {
-    const b = bp.buildings[i];
-    const def = getBuildableDef(b.type);
-    if (!def) {
-      recordIssue(buildingIssues, i, `未知建筑类型：${b.type}`);
-      continue;
-    }
-    const x = b.x + shiftX;
-    const y = b.y + shiftY;
-    const floor = b.floor + anchor.floor;
-    const [w, d] = getBuildingSizeCells(def, b.rotation);
-    let floorOk = true;
-    for (let dx = 0; dx < w && floorOk; dx++) {
-      for (let dy = 0; dy < d; dy++) {
-        if (!isOnStampFloor(x + dx, y + dy, floor)) {
-          floorOk = false;
-          break;
-        }
-      }
-    }
-    if (!floorOk) {
-      recordIssue(buildingIssues, i, '超出可建造工厂地板范围（墙体、镂空或无地板）');
-      continue;
-    }
-
-    const baseFloorMap = baseIdx.buildingCellByFloor.get(floor);
-    const localFloorMap = addedBldByCell.get(floor);
-    const isBelt = def.kind === 'belt';
-    const localToReplace: LocalStampBuilding[] = [];
-    const baseToReplace: string[] = [];
-    let conflictMsg: string | null = null;
-    for (let dx = 0; dx < w && !conflictMsg; dx++) {
-      for (let dy = 0; dy < d; dy++) {
-        const k = packCellKey(x + dx, y + dy);
-        const localHit = localFloorMap?.get(k);
-        if (localHit?.active) {
-          if (forceReplace || (isBelt && localHit.def.kind === 'belt')) {
-            localToReplace.push(localHit);
-          } else {
-            conflictMsg = `与已有「${localHit.def.nameZh}」占地冲突`;
-            break;
-          }
-        }
-        const baseHit = baseFloorMap?.get(k);
-        if (baseHit) {
-          if (Array.isArray(baseHit)) {
-            for (const existing of baseHit) {
-              if (removeIds.has(existing.id)) continue;
-              const eDef = getBuildableDef(existing.type);
-              if (forceReplace || (isBelt && eDef?.kind === 'belt')) {
-                baseToReplace.push(existing.id);
-              } else {
-                conflictMsg = `与已有「${eDef?.nameZh ?? existing.type}」占地冲突`;
-                break;
-              }
-            }
-          } else if (!removeIds.has(baseHit.id)) {
-            const eDef = getBuildableDef(baseHit.type);
-            if (forceReplace || (isBelt && eDef?.kind === 'belt')) {
-              baseToReplace.push(baseHit.id);
-            } else {
-              conflictMsg = `与已有「${eDef?.nameZh ?? baseHit.type}」占地冲突`;
-              break;
-            }
-          }
-        }
-      }
-    }
-    if (conflictMsg) {
-      recordIssue(buildingIssues, i, conflictMsg);
-      continue;
-    }
-
-    for (const local of localToReplace) local.active = false;
-    for (const id of baseToReplace) removeIds.add(id);
-    const placed: LocalStampBuilding = { def, active: true };
-    let targetFloorMap = localFloorMap;
-    if (!targetFloorMap) {
-      targetFloorMap = new Map();
-      addedBldByCell.set(floor, targetFloorMap);
-    }
-    for (let dx = 0; dx < w; dx++) {
-      for (let dy = 0; dy < d; dy++) {
-        targetFloorMap.set(packCellKey(x + dx, y + dy), placed);
-      }
-    }
-  }
-
+  const message = runStampValidationCore(
+    doc,
+    bp,
+    anchor,
+    Boolean(options.forceReplace),
+    true,
+    moduleIssues,
+    buildingIssues,
+    null
+  );
   return { moduleIssues, buildingIssues, message };
 }
 
