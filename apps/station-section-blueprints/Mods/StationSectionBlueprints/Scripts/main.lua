@@ -23,6 +23,12 @@ local store_module = load_module("ssb_store")
 load_module("ssb_ui_theme")
 load_module("ssb_toast")
 local ui = load_module("ssb_ui")
+-- Hot-reload generation guard: supersede any previous main.lua poll loop and detach lingering HUD cleanly.
+_G.__StationSectionBlueprintsMainGen = (_G.__StationSectionBlueprintsMainGen or 0) + 1
+local main_generation = _G.__StationSectionBlueprintsMainGen
+if _G.__StationSectionBlueprintsUIRuntime and _G.__StationSectionBlueprintsUIRuntime.attached then
+    pcall(ui.detach, _G.__StationSectionBlueprintsUIRuntime.attached)
+end
 local development_command_file = os.getenv("SSB_DEV_COMMAND_FILE")
 local development = development_command_file ~= nil and development_command_file ~= ""
 local store
@@ -91,7 +97,13 @@ local function try_attach()
 end
 
 local function poll()
+    if main_generation ~= _G.__StationSectionBlueprintsMainGen then
+        return
+    end
     ExecuteInGameThread(function()
+        if main_generation ~= _G.__StationSectionBlueprintsMainGen then
+            return
+        end
         local ok, err = xpcall(function()
             local session = designer_native.find_session()
             if session then
@@ -113,7 +125,9 @@ local function poll()
             print("[StationSectionBlueprints] UI update failed: " .. tostring(err) .. "\n")
         end
     end)
-    ExecuteWithDelay(200, poll)
+    if main_generation == _G.__StationSectionBlueprintsMainGen then
+        ExecuteWithDelay(200, poll)
+    end
 end
 
 if os.getenv("SSB_DISABLE_UI") ~= "1" then

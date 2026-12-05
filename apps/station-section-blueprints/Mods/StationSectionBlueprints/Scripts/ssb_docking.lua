@@ -555,16 +555,99 @@ function Controller:nudge(right_steps, forward_steps, floor_steps, camera_yaw_de
     return recompute_pose(self)
 end
 
-function Controller:status_text()
+function Controller:status_text(overlap_flag)
     local mode = self.mode == "locked" and "已锁定" or "悬浮微调"
     local floor_m = self.offset_floor * 8
     local floor_label = self.offset_floor == 0 and "0层(0m)"
         or string.format("%+d层(%+dm)", self.offset_floor, floor_m)
+    local status_badge = overlap_flag and "【重叠冲突-请挪开】 | " or ""
     local hints = self.mode == "locked"
         and "方向键微调 [/]调层 R旋转 Enter确认 H解锁"
-        or "方向键微调 [/]调层 R旋转 H锁定 左键确认"
-    return string.format("%s | %s | 旋转 %d° | %s",
-        mode, floor_label, self.drot * 90, hints)
+        or "方向键微调 [/]调层 R旋转 H锁定 左键/Enter确认"
+    return string.format("%s%s | %s | 旋转 %d° | %s",
+        status_badge, mode, floor_label, self.drot * 90, hints)
+end
+
+-- Pure-math 3D module AABB overlap check between a transformed section pose and existing host blocks.
+-- Needed because native UDesigner::UpdatePreview & UDesigner::Confirm skip overlap validation for >1 blocks.
+-- Returns: overlaps (boolean), overlap_count (number), unknown_count (number).
+-- Callers should fail closed when unknown_count > 0 (cannot prove non-overlapping).
+function M.check_pose_overlap(host_blocks, section_doc, pose)
+    if type(host_blocks) ~= "table" or #host_blocks == 0 then
+        return false, 0, 0
+    end
+    if type(section_doc) ~= "table" or type(section_doc.modules) ~= "table" or #section_doc.modules == 0 then
+        return false, 0, 0
+    end
+    if type(pose) ~= "table" then
+        return false, 0, 0
+    end
+    local host_bounds = {}
+    local unknown_count = 0
+    for _, block in ipairs(host_blocks) do
+        local mod = to_module(block)
+        if mod then
+            host_bounds[#host_bounds + 1] = bounds(mod)
+        else
+            unknown_count = unknown_count + 1
+        end
+    end
+    if #host_bounds == 0 then
+        return false, 0, unknown_count
+    end
+    local overlap_count = 0
+    for _, raw_mod in ipairs(section_doc.modules) do
+        local mod = to_module(raw_mod)
+        if mod then
+            local placed = transform_module(mod, {
+                dgx = pose.dgx or 0,
+                dgy = pose.dgy or 0,
+                dfloor = pose.dfloor or 0,
+                drot = (pose.drot or 0) % 4,
+            })
+            local cand_bounds = bounds(placed)
+            for _, hb in ipairs(host_bounds) do
+                if overlaps(cand_bounds, hb) then
+                    overlap_count = overlap_count + 1
+                    break
+                end
+            end
+        else
+            unknown_count = unknown_count + 1
+        end
+    end
+    return overlap_count > 0, overlap_count, unknown_count
+end
+
+-- Computes native-coordinate block records for a placed section so host AABBs can be updated incrementally.
+function M.transformed_section_blocks(section_doc, pose, id_seed)
+    if type(section_doc) ~= "table" or type(section_doc.modules) ~= "table" or type(pose) ~= "table" then
+        return {}
+    end
+    local base_id = type(id_seed) == "number" and id_seed or -100000
+    local out = {}
+    for index, raw_mod in ipairs(section_doc.modules) do
+        local mod = to_module(raw_mod)
+        if mod then
+            local placed = transform_module(mod, {
+                dgx = pose.dgx or 0,
+                dgy = pose.dgy or 0,
+                dfloor = pose.dfloor or 0,
+                drot = (pose.drot or 0) % 4,
+            })
+            local tf = module_native_transform(placed)
+            out[#out + 1] = {
+                id = base_id - index,
+                class_name = placed.type,
+                gx = tf.gx,
+                gy = tf.gy,
+                height = tf.height,
+                rot = tf.rot,
+                palette_id = placed.palette_id or 0,
+            }
+        end
+    end
+    return out
 end
 
 local function rotation_components(rot_deg)

@@ -348,17 +348,57 @@ function M.paste_clipboard(store, designer)
             section_doc = decoded
         end
     end
-    local entry = store.clipboard_entry or {
+    local sav_blocks = #handle.blueprint.Blocks
+    local sav_machines = #handle.blueprint.Machines
+    if section_doc and #section_doc.modules ~= sav_blocks then
+        return nil, "clipboard_artifact_mismatch"
+    end
+    local entry = {
         id = "__clipboard__",
         name = "剪贴板选区",
         folder = "",
-        includes_machines = section_doc ~= nil and type(section_doc.buildings) == "table" and #section_doc.buildings > 0,
-        blocks = #handle.blueprint.Blocks,
-        machines = section_doc and #section_doc.buildings or #handle.blueprint.Machines,
+        includes_machines = sav_machines > 0,
+        blocks = sav_blocks,
+        machines = sav_machines,
+        json_path = json_path,
+        slot = slot,
     }
+    store.clipboard_entry = entry
     local preview, preview_error = native.start_clipboard_preview(designer, handle.blueprint)
     if not preview then return nil, preview_error end
     return preview, entry, section_doc, json_path
+end
+
+-- Generates a natively rotated STATION_PRESET .sav via ms-blueprint-codec and loads it for multi-block preview rotation.
+-- (Native UDesigner::Rotate() returns immediately without rotating whenever PlacementPreviews.Num() != 1.)
+function M.prepare_rotated_preview(store, designer, json_path, drot)
+    if type(json_path) ~= "string" or json_path == "" then
+        return nil, "missing_canonical_json"
+    end
+    local rot = (tonumber(drot) or 0) % 4
+    local ready, ready_error = M.ensure_directory(store, designer)
+    if not ready then return nil, ready_error end
+    local slot = store.root .. "/work/preview_rot"
+    local output_sav = store.directory .. "/work/preview_rot.sav"
+    local summary, transform_error = payload.transform_section_to_sav(json_path, {
+        dgx = 0,
+        dgy = 0,
+        dfloor = 0,
+        drot = rot,
+    }, output_sav)
+    if not summary then
+        return nil, transform_error
+    end
+    local handle, load_error = native.load_from_slot(slot)
+    if not handle then
+        return nil, load_error
+    end
+    local expected_blocks = #handle.blueprint.Blocks
+    local preview, preview_error = native.reload_clipboard_preview(designer, handle.blueprint, expected_blocks)
+    if not preview then
+        return nil, preview_error
+    end
+    return preview, handle
 end
 
 function M.delete(store, id)

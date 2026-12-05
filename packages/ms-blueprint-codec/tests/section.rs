@@ -679,9 +679,12 @@ fn build_plan_emits_structured_live_configuration() {
     });
     let mut teleporter = building("teleporter", "DAT_Teleporter", 9, 9, 0, 0);
     teleporter.label = Some("North gate".to_owned());
+    let mut refinery = building("refinery", "DAT_Refinery", 11, 2, 0, 0);
+    refinery.recipe_id = Some("REC_HydrogenFuel".to_owned());
+    refinery.disabled_ports = Some(vec![0, 2]);
     let doc = document(
         vec![placed_module(1, "BPO_Station_02A", 0, 0, 0, 0)],
-        vec![splitter, container, teleporter],
+        vec![splitter, container, teleporter, refinery],
     );
     let plan = transform_section(
         &doc,
@@ -801,4 +804,13 @@ fn build_plan_emits_structured_live_configuration() {
         decode_elevator_or_teleporter_label(&decode_hex(&teleporter_step.raw_config_hex)).unwrap(),
         Some("North gate".to_owned())
     );
+
+    let refinery_step = plan
+        .machine_build_plan
+        .iter()
+        .find(|step| step.id == "refinery")
+        .unwrap();
+    assert_eq!(refinery_step.config_kind, MachineConfigKind::Assembler);
+    assert_eq!(refinery_step.recipe_id.as_deref(), Some("REC_HydrogenFuel"));
+    assert_eq!(refinery_step.disabled_ports, Some(vec![0, 2]));
 }

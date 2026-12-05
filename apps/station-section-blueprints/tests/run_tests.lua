@@ -1434,19 +1434,21 @@ test("snapshot_frame_blocks refuses GetBlueprintForSaving when Designer session 
         return {}
     end
 
-    -- Case 1: Designer has EXITED (HUD Collapsed) -> must NOT call GetBlueprintForSaving!
-    local blocks_exited = designer_native.snapshot_frame_blocks(des)
+    -- Case 1: Designer has EXITED (HUD Collapsed) -> must NOT call GetBlueprintForSaving AND must fail closed!
+    local blocks_exited, err_exited = designer_native.snapshot_frame_blocks(des)
     equal(getter_calls, 0)
-    equal(type(blocks_exited), "table")
+    equal(blocks_exited, nil)
+    equal(err_exited, "host_snapshot_hook_failed")
 
-    -- Case 2: Designer is active, but PlacementPreviews > 0 (e.g. native IA_Paste race) -> must NOT call GetBlueprintForSaving!
+    -- Case 2: Designer is active, but PlacementPreviews > 0 (e.g. native IA_Paste race) -> must NOT call GetBlueprintForSaving AND must fail closed!
     hud.GetVisibility = function() return 4 end
     des.PlacementPreviews = { { Class = {} } }
-    local blocks_preview = designer_native.snapshot_frame_blocks(des)
+    local blocks_preview, err_preview = designer_native.snapshot_frame_blocks(des)
     equal(getter_calls, 0)
-    equal(type(blocks_preview), "table")
+    equal(blocks_preview, nil)
+    equal(err_preview, "host_snapshot_hook_failed")
 
-    -- Case 3: Designer is active & idle, but allow_save_hook=false -> must NOT call GetBlueprintForSaving!
+    -- Case 3: Designer is active & idle, but allow_save_hook=false -> must NOT call GetBlueprintForSaving, returns lightweight empty table
     des.PlacementPreviews = {}
     local blocks_light = designer_native.snapshot_frame_blocks(des, { allow_save_hook = false })
     equal(getter_calls, 0)
@@ -1537,6 +1539,548 @@ test("ssb_ui.on_designer_exit commits or discards pending machine jobs via Apply
     equal(machine_paste.ready_machine_count(), 0)
 
     _G.ExecuteWithDelay, _G.ExecuteInGameThread = prev_delay, prev_gt
+    _G.EObjectFlags = prev_flags
+end)
+
+test("docking.check_pose_overlap detects 3D module overlaps across rotations and floors", function()
+    local host = {
+        { id = 10, class_name = "BPO_Station_01_C", gx = 0, gy = 0, height = 0, rot = 0 },
+        { id = 11, class_name = "BPO_Station_01_C", gx = 4, gy = 0, height = 0, rot = 0 },
+    }
+    local section = {
+        modules = {
+            { id = "m1", type = "BPO_Station_01", gx = 0, gy = 0, floor = 0, rotation = 0 },
+            { id = "m2", type = "BPO_Station_01", gx = 1, gy = 0, floor = 0, rotation = 0 },
+        },
+    }
+    local hit1, cnt1 = docking.check_pose_overlap(host, section, { dgx = 0, dgy = 0, dfloor = 0, drot = 0 })
+    equal(hit1, true)
+    equal(cnt1, 2)
+    local hit2, cnt2 = docking.check_pose_overlap(host, section, { dgx = 1, dgy = 0, dfloor = 0, drot = 0 })
+    equal(hit2, true)
+    equal(cnt2, 1)
+    local hit3, cnt3 = docking.check_pose_overlap(host, section, { dgx = 2, dgy = 0, dfloor = 0, drot = 0 })
+    equal(hit3, false)
+    equal(cnt3, 0)
+    -- Vertical clearance (+1 floor = +8m) does not overlap floor 0
+    local hit4 = docking.check_pose_overlap(host, section, { dgx = 0, dgy = 0, dfloor = 1, drot = 0 })
+    equal(hit4, false)
+    -- Rotated 90 deg CW at (1, -1) extends into (1, 0) -> overlaps host[2]
+    local hit5 = docking.check_pose_overlap(host, section, { dgx = 1, dgy = -1, dfloor = 0, drot = 1 })
+    equal(hit5, true)
+end)
+
+test("Assembler top-level disabled_ports generates sorted toggle_port actions", function()
+    local actions, err = machine_paste.build_config_actions({
+        building_type = "DAT_Refinery",
+        recipe_id = "REC_HydrogenFuel",
+        disabled_ports = { 3, 1 },
+        palette_id = 2,
+    })
+    truthy(actions, tostring(err))
+    equal(#actions, 4)
+    equal(actions[1].kind, "set_recipe")
+    equal(actions[2].kind, "toggle_port")
+    equal(actions[2].port_index, 1)
+    equal(actions[3].kind, "toggle_port")
+    equal(actions[3].port_index, 3)
+    equal(actions[4].kind, "set_palette")
+end)
+
+test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT tool mode", function()
+    local designer_native = require("ssb_native_designer")
+    local ui = require("ssb_ui")
+    local prev_flags = _G.EObjectFlags
+    local prev_find_all = _G.FindAllOf
+    local prev_delay, prev_gt = _G.ExecuteWithDelay, _G.ExecuteInGameThread
+    local prev_reg_key = _G.RegisterKeyBind
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+    _G.ExecuteWithDelay = nil
+    _G.ExecuteInGameThread = nil
+    _G.RegisterKeyBind = function() end
+
+    local keys_down = {}
+    local function make_block(addr, id)
+        return {
+            multi_selected = false,
+            IsValid = function() return true end,
+            HasAnyFlags = function() return false end,
+            GetAddress = function() return addr end,
+            GetFullName = function() return "BP_Station_01_C /Game/World.Block_" .. id end,
+            GetClass = function() return { GetFName = function() return { ToString = function() return "BP_Station_01_C" end } end } end,
+            IsA = function() return true end,
+            SetMultiSelected = function(self, v) self.multi_selected = v end,
+            SetSelected = function() end,
+        }
+    end
+    local b1, b2 = make_block(8101, 1), make_block(8102, 2)
+    local set_tool_calls = 0
+    local designer = {
+        SelectedActors = {},
+        PlacementPreviews = {},
+        ViewTarget = b1,
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 8200 end,
+        GetFullName = function() return "Designer /Engine/Transient.Designer_Sel" end,
+        GetDesignerTool = function() return 0 end,
+        SetDesignerTool = function() set_tool_calls = set_tool_calls + 1 end,
+        ResetSelection = function(self) self.SelectedActors = {} end,
+        AddBlockToSelection = function(self, a) self.SelectedActors[#self.SelectedActors + 1] = a end,
+    }
+    local controller = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 8201 end,
+        GetFullName = function() return "BP_PlayerController_C /Game/PC_Sel" end,
+        GetClass = function() return { GetFName = function() return { ToString = function() return "BP_PlayerController_C" end } end } end,
+        IsInputKeyDown = function(_, key)
+            return keys_down[key.KeyName] == true
+        end,
+    }
+    designer.Controller = controller
+    local pawn = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 8202 end,
+        GetFullName = function() return "BP_DesignerPawn_C /Game/Pawn_Sel" end,
+        GetClass = function() return { GetFName = function() return { ToString = function() return "BP_DesignerPawn_C" end } end } end,
+        BPC_Designer = {
+            IsValid = function() return true end,
+            HasAnyFlags = function() return false end,
+            GetFullName = function() return "BPC_Designer /Game/Comp" end,
+            Designer = designer,
+        },
+        DesignerHUD = {
+            IsValid = function() return true end,
+            HasAnyFlags = function() return false end,
+            GetFullName = function() return "WBP_DesignerHUD_C /Game/HUD" end,
+            GetVisibility = function() return 0 end,
+        },
+    }
+    controller.Pawn = pawn
+    _G.FindAllOf = function(cls)
+        if cls == "BP_PlayerController_C" then return { controller } end
+        return {}
+    end
+
+    local rt = _G.__StationSectionBlueprintsUIRuntime
+    local prev_attached = rt.attached
+    local prev_actions = rt.actions
+    rt.actions = {}
+    local state = {
+        detached = false,
+        designer = designer,
+        hud = pawn.DesignerHUD,
+        selection_actors = {},
+        drawer_open = false,
+    }
+    rt.attached = state
+
+    -- 1) Shift+Left on b1 adds b1 without switching tool mode
+    keys_down.LeftShift = true
+    ui.dispatch_hovered()
+    equal(#state.selection_actors, 1)
+    equal(b1.multi_selected, true)
+    equal(set_tool_calls, 0)
+
+    -- 2) Shift+Left on b1 again is idempotent (still 1, does not deselect!)
+    ui.dispatch_hovered()
+    equal(#state.selection_actors, 1)
+
+    -- 3) Shift+Left on b2 adds b2 (now 2 selected!)
+    designer.ViewTarget = b2
+    ui.dispatch_hovered()
+    equal(#state.selection_actors, 2)
+    equal(b1.multi_selected, true)
+    equal(b2.multi_selected, true)
+    equal(set_tool_calls, 0)
+
+    -- 4) Alt+Left on b1 removes b1 while keeping b2 selected!
+    keys_down.LeftShift = false
+    keys_down.LeftAlt = true
+    designer.ViewTarget = b1
+    ui.dispatch_hovered()
+    equal(#state.selection_actors, 1)
+    equal(state.selection_actors[1], b2)
+    equal(b1.multi_selected, false)
+    equal(b2.multi_selected, true)
+
+    -- 5) Plain left click on empty space clears selection
+    keys_down.LeftAlt = false
+    designer.ViewTarget = nil
+    ui.dispatch_hovered()
+    equal(#state.selection_actors, 0)
+    equal(b2.multi_selected, false)
+
+    rt.attached = prev_attached
+    rt.actions = prev_actions
+    _G.RegisterKeyBind = prev_reg_key
+    _G.ExecuteWithDelay, _G.ExecuteInGameThread = prev_delay, prev_gt
+    _G.FindAllOf = prev_find_all
+    _G.EObjectFlags = prev_flags
+end)
+
+test("singleton preview hook registers UpdatePreview once across multiple paste sessions", function()
+    local designer_native = require("ssb_native_designer")
+    local prev_flags = _G.EObjectFlags
+    local prev_reg, prev_find = _G.RegisterHook, _G.StaticFindObject
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+
+    local reg_count = 0
+    local hooked_pre = nil
+    _G.StaticFindObject = function(path)
+        if path == "/Script/MainSequence.Designer:UpdatePreview" then
+            return {
+                IsValid = function() return true end,
+                GetFullName = function() return "Function /Script/MainSequence.Designer:UpdatePreview" end,
+            }
+        end
+        return nil
+    end
+    _G.RegisterHook = function(_, pre, _)
+        reg_count = reg_count + 1
+        hooked_pre = pre
+        return reg_count * 2 - 1, reg_count * 2
+    end
+
+    local designer = {
+        bSnapping = true,
+        SetSnapping = function(self, v) self.bSnapping = v end,
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9100 end,
+        GetFullName = function() return "Designer /Engine/Transient.Designer_Singleton" end,
+    }
+    local h1, err1 = designer_native.install_preview_hook(designer, function()
+        return { x = 1600, y = 0, z = 0, suppress_snapping = true }
+    end)
+    truthy(h1, tostring(err1))
+    equal(reg_count, 1)
+
+    local vec = { X = 0, Y = 0, Z = 0 }
+    hooked_pre({ Get = function() return designer end }, { Get = function() return vec end }, nil)
+    equal(vec.X, 1600)
+    equal(designer.bSnapping, false)
+
+    designer_native.remove_preview_hook(h1)
+    equal(designer.bSnapping, true)
+
+    -- Second paste session reuses the EXACT same singleton hook without calling RegisterHook again!
+    local h2, err2 = designer_native.install_preview_hook(designer, function()
+        return { x = 3200, y = 1600, z = 800, suppress_snapping = true }
+    end)
+    truthy(h2, tostring(err2))
+    equal(reg_count, 1)
+    hooked_pre({ Get = function() return designer end }, { Get = function() return vec end }, nil)
+    equal(vec.X, 3200)
+    equal(vec.Y, 1600)
+    equal(vec.Z, 800)
+    designer_native.remove_preview_hook(h2)
+    equal(designer.bSnapping, true)
+
+    _G.RegisterHook, _G.StaticFindObject = prev_reg, prev_find
+    _G.EObjectFlags = prev_flags
+end)
+
+test("Ctrl+C immediately enters handheld preview and R reloads rotated multi-block preview via codec", function()
+    local ui = require("ssb_ui")
+    local prev_flags = _G.EObjectFlags
+    local prev_find_all = _G.FindAllOf
+    local prev_delay, prev_gt = _G.ExecuteWithDelay, _G.ExecuteInGameThread
+    local prev_reg, prev_find = _G.RegisterHook, _G.StaticFindObject
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+    _G.ExecuteWithDelay = nil
+    _G.ExecuteInGameThread = nil
+    _G.StaticFindObject = function(path)
+        if path == "/Script/MainSequence.Designer:UpdatePreview"
+            or path == "/Script/MainSequence.Designer:Confirm"
+            or path == "/Script/MainSequence.Designer:GetBlueprintForSaving" then
+            return {
+                IsValid = function() return true end,
+                GetFullName = function() return "Function " .. path end,
+            }
+        end
+        return nil
+    end
+    local registered_hooks = {}
+    _G.RegisterHook = function(path, pre, post)
+        registered_hooks[path] = { pre = pre, post = post }
+        return 1, 2
+    end
+
+    local block = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9301 end,
+        GetFullName = function() return "BP_Station_01_C /Game/B1" end,
+        GetClass = function() return { GetFName = function() return { ToString = function() return "BP_Station_01_C" end } end } end,
+        IsA = function() return true end,
+        SetMultiSelected = function() end,
+        SetSelected = function() end,
+    }
+    local existing_block = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9399 end,
+        GetFullName = function() return "BPO_Station_01_C /Game/Host1" end,
+        GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "BPO_Station_01_C" end } end } end,
+        ID = 50,
+        PaletteID = 0,
+        GridTransform = { GridLocation = { X = 100, Y = 100 }, Height = 0, GridRotation = 0 },
+    }
+    local designer = {
+        bSnapping = true,
+        SetSnapping = function(self, v) self.bSnapping = v end,
+        SelectedActors = { block },
+        PlacementPreviews = {},
+        ViewTarget = block,
+        Frame = { IsValid = function() return true end, HasAnyFlags = function() return false end, ID = 41632, BuildingBlocks = { existing_block } },
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9300 end,
+        GetFullName = function() return "Designer /Engine/Transient.Designer_CtrlC" end,
+        GetBlueprintType = function() return 0 end,
+        ResetSelection = function() end,
+        AddBlockToSelection = function() end,
+        Confirm = function() return true end,
+        Cancel = function(self) self.PlacementPreviews = {} end,
+    }
+    local controller = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9302 end,
+        GetFullName = function() return "BP_PlayerController_C /Game/PC_CtrlC" end,
+        GetClass = function() return { GetFName = function() return { ToString = function() return "BP_PlayerController_C" end } end } end,
+    }
+    designer.Controller = controller
+    controller.Pawn = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9303 end,
+        GetFullName = function() return "BP_DesignerPawn_C /Game/Pawn_CtrlC" end,
+        GetClass = function() return { GetFName = function() return { ToString = function() return "BP_DesignerPawn_C" end } end } end,
+        BPC_Designer = { IsValid = function() return true end, HasAnyFlags = function() return false end, Designer = designer },
+        DesignerHUD = { IsValid = function() return true end, HasAnyFlags = function() return false end, GetVisibility = function() return 0 end },
+    }
+    _G.FindAllOf = function(cls)
+        if cls == "BP_PlayerController_C" then return { controller } end
+        return {}
+    end
+
+    local rotated_calls = {}
+    local fail_next_rotate = false
+    local section_doc = {
+        modules = {
+            { id = "m1", type = "BPO_Station_01", gx = 0, gy = 0, floor = 0, rotation = 0 },
+            { id = "m2", type = "BPO_Station_01", gx = 1, gy = 0, floor = 0, rotation = 0 },
+        },
+        buildings = {},
+    }
+    local store_api = {
+        copy_selection = function()
+            return { id = "__clipboard__", name = "剪贴板选区", blocks = 2, machines = 0, includes_machines = false }, { kept_machines = 0 }
+        end,
+        paste_clipboard = function()
+            designer.PlacementPreviews = { { Class = {} }, { Class = {} } }
+            return { previews = 2, valid = true, connected = true },
+                { id = "__clipboard__", name = "剪贴板选区", blocks = 2, machines = 0, includes_machines = false },
+                section_doc,
+                "C:/tmp/clipboard.json"
+        end,
+        prepare_rotated_preview = function(_, _, json_path, drot)
+            rotated_calls[#rotated_calls + 1] = { json_path = json_path, drot = drot }
+            if fail_next_rotate then
+                fail_next_rotate = false
+                return nil, "preview_count_mismatch"
+            end
+            designer.PlacementPreviews = { { Class = {} }, { Class = {} } }
+            return { previews = 2, valid = true, connected = true }
+        end,
+    }
+
+    local rt = _G.__StationSectionBlueprintsUIRuntime
+    local prev_attached = rt.attached
+    local state = {
+        detached = false,
+        designer = designer,
+        hud = controller.Pawn.DesignerHUD,
+        store = {},
+        store_api = store_api,
+        selection_actors = { block },
+        drawer_open = false,
+    }
+    rt.attached = state
+
+    -- Ctrl+C immediately enters handheld preview!
+    rt.on_key("copy")
+    truthy(state.paste ~= nil, "Ctrl+C should immediately start handheld preview")
+    equal(state.paste.controller.drot, 0)
+
+    -- Pressing R rotates controller AND reloads rotated multi-block preview via codec!
+    rt.on_key("rotate")
+    equal(state.paste.controller.drot, 1)
+    equal(#rotated_calls, 1)
+    equal(rotated_calls[1].drot, 1)
+    equal(rotated_calls[1].json_path, "C:/tmp/clipboard.json")
+
+    -- Failed R reload MUST roll back controller.drot to previous angle!
+    fail_next_rotate = true
+    rt.on_key("rotate")
+    equal(state.paste.controller.drot, 1)
+    equal(state.paste.controller.pose.drot, 1)
+
+    -- Overlap guard blocks Enter confirm AND native Confirm pre-hook cancels before C++ executes!
+    state.paste.host_blocks = {
+        { id = 50, class_name = "BPO_Station_01_C", gx = 0, gy = 0, height = 0, rot = 0 },
+    }
+    rt.on_key("confirm")
+    equal(state.paste.confirmed_via_key, false)
+    equal(state.paste.pose_overlaps, true)
+
+    local confirm_hook = registered_hooks["/Script/MainSequence.Designer:Confirm"]
+    truthy(confirm_hook ~= nil, "Confirm hook must be registered")
+    local cancel_called = 0
+    local orig_cancel = designer.Cancel
+    designer.Cancel = function(self)
+        cancel_called = cancel_called + 1
+        orig_cancel(self)
+    end
+    confirm_hook.pre({ Get = function() return designer end })
+    equal(cancel_called, 1, "Confirm pre-hook must call Cancel() before overlapping native Confirm executes")
+    -- Preview was restored after block (ExecuteWithDelay is nil -> synchronous restore)
+    equal(#designer.PlacementPreviews, 2)
+    equal(state.paste.restoring_after_block, false)
+
+    ui.detach(state)
+    rt.attached = prev_attached
+    _G.RegisterHook, _G.StaticFindObject = prev_reg, prev_find
+    _G.ExecuteWithDelay, _G.ExecuteInGameThread = prev_delay, prev_gt
+    _G.FindAllOf = prev_find_all
+    _G.EObjectFlags = prev_flags
+end)
+
+test("Phase 2 hardening: unknown host overlap fail-closed, remove_selected_blocks count check, TogglePortEnabled no-fallback, is_modifier_down error tuple, capture_blueprint finally cleanup", function()
+    -- 1. check_pose_overlap reports unknown_count > 0 for unrecognized host modules
+    local host_with_unknown = {
+        { id = 1, class_name = "BPO_Unknown_Future_Module_C", gx = 0, gy = 0, height = 0, rot = 0 },
+    }
+    local sec = { modules = { { id = "m1", type = "BPO_Station_01", gx = 0, gy = 0, floor = 0, rotation = 0 } } }
+    local ov, ov_cnt, unk_cnt = docking.check_pose_overlap(host_with_unknown, sec, { dgx = 0, dgy = 0, dfloor = 0, drot = 0 })
+    equal(ov, false)
+    equal(ov_cnt, 0)
+    equal(unk_cnt, 1)
+
+    -- 2. is_modifier_down returns (false, false) on query error instead of silently returning false
+    local broken_ctrl = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "BP_PlayerController_C /Game/Broken" end,
+        IsInputKeyDown = function() error("input_query_failed") end,
+    }
+    local prev_fname = _G.FName
+    local prev_flags = _G.EObjectFlags
+    _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
+    _G.FName = function(s) return s end
+    local down, ok_q = designer_native.is_modifier_down(broken_ctrl, "shift")
+    equal(down, false)
+    equal(ok_q, false)
+
+    -- 3. remove_selected_blocks fails closed when RemoveBlock removes 0 or partial blocks
+    local b1 = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "BPO_Station_01_C /Game/B1" end,
+    }
+    local b2 = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "BPO_Station_01_C /Game/B2" end,
+    }
+    local partial_calls = 0
+    local partial_designer = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "Designer /Game/Partial" end,
+        SelectedActors = { b1, b2 },
+        RemoveBlock = function()
+            partial_calls = partial_calls + 1
+            if partial_calls == 2 then error("remove_second_failed") end
+        end,
+        ResetSelection = function() end,
+    }
+    local rem, rem_err = designer_native.remove_selected_blocks(partial_designer)
+    equal(rem, nil)
+    truthy(tostring(rem_err):find("remove_selected_partial:1/2", 1, true) ~= nil)
+
+    -- 4. copy_blueprint_to_clipboard empties GreyscaleValues/Blocks even on error path!
+    local prev_reg, prev_find = _G.RegisterHook, _G.StaticFindObject
+    local grey_emptied = false
+    local blocks_emptied = false
+    local fake_bp = {
+        Blocks = { Empty = function() blocks_emptied = true end },
+        Screenshot = { GreyscaleValues = { Empty = function() grey_emptied = true end } },
+    }
+    _G.StaticFindObject = function(path)
+        if path == "/Script/MainSequence.Designer:GetBlueprintForSaving" then
+            return { IsValid = function() return true end, GetFullName = function() return "Function " .. path end }
+        end
+        return nil
+    end
+    local hook_post
+    _G.RegisterHook = function(_, _, post)
+        hook_post = post
+        return 31, 32
+    end
+    local err_designer = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetAddress = function() return 9455 end,
+        GetFullName = function() return "Designer /Game/ErrCap" end,
+        GetBlueprintType = function() return 0 end,
+        PlacementPreviews = {},
+        GetBlueprintForSaving = function(self)
+            hook_post({ Get = function() return self end }, { Get = function() return fake_bp end }, { Get = function() return false end })
+        end,
+    }
+    local cap_ok, cap_err = designer_native.copy_blueprint_to_clipboard(err_designer)
+    equal(cap_ok, nil)
+    equal(cap_err, "native_blueprint_not_struct")
+    equal(grey_emptied, true, "GreyscaleValues must be emptied even on error path")
+    equal(blocks_emptied, true, "Blocks must be emptied even on error path")
+
+    -- 5. reload_clipboard_preview fails when PlacementPreviews count mismatches expected_count
+    local mismatch_designer = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "Designer /Game/Mismatch" end,
+        GetBlueprintType = function() return 0 end,
+        PlacementPreviews = { { Class = {} } },
+        Clipboard = { Blocks = {} },
+        SetClipboard = function(self, bp) self.Clipboard = bp end,
+        Cancel = function(self) self.PlacementPreviews = {} end,
+        StartPreviewingClipboard = function(self) self.PlacementPreviews = { { Class = {} } } end,
+        bValidPlacement = true,
+        bPlacementConnected = true,
+    }
+    local rel, rel_err = designer_native.reload_clipboard_preview(mismatch_designer, { Blocks = { {}, {} } }, 2)
+    equal(rel, nil)
+    truthy(tostring(rel_err):find("preview_count_mismatch:1/2", 1, true) ~= nil)
+    equal(#mismatch_designer.PlacementPreviews, 0, "mismatched preview must be cancelled")
+
+    -- 6. confirm_preview propagates native false return value
+    local reject_designer = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "Designer /Game/Reject" end,
+        Confirm = function() return false end,
+    }
+    local conf_ok, conf_err = designer_native.confirm_preview(reject_designer)
+    equal(conf_ok, false)
+    equal(conf_err, "confirm_rejected")
+
+    _G.RegisterHook, _G.StaticFindObject = prev_reg, prev_find
+    _G.FName = prev_fname
     _G.EObjectFlags = prev_flags
 end)
 

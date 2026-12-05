@@ -36,6 +36,8 @@ local ERROR_MESSAGES = {
     empty_blueprint = "蓝图中没有积木",
     placement_already_active = "请先使用原版确认或取消当前放置预览",
     blueprint_stats_mismatch = "蓝图负载与索引统计不一致，已停止粘贴",
+    clipboard_artifact_mismatch = "剪贴板 .sav 与 JSON 模块数量不一致，请重新 Ctrl+C 复制",
+    preview_count_mismatch = "旋转后预览积木数量校验失败，已自动回滚",
     station_only = "局部蓝图仅支持空间站设计模式",
     blueprint_type_unavailable = "无法确认当前原生设计器类型",
 }
@@ -121,41 +123,119 @@ end
 local function schedule_selection_sync(state, previous_actors)
     local actors = prune_selection(state)
     local prev = previous_actors or {}
+    state.selection_sync_gen = (state.selection_sync_gen or 0) + 1
+    local gen = state.selection_sync_gen
     if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
         ExecuteWithDelay(15, function()
             ExecuteInGameThread(function()
-                if state.detached or not native.is_valid(state.designer) then return end
+                if state.detached or state.paste or state.selection_sync_gen ~= gen
+                    or not native.is_valid(state.designer) then
+                    return
+                end
                 designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud, prev)
             end)
         end)
     else
+        if state.paste then return end
         designer_native.sync_selection_actors(state.designer, actors, state.hud, prev)
     end
 end
 
-local function handle_plain_left_click()
-    -- Skip if Shift+Left fired on this same click!
-    if os.clock() - (runtime.last_shift_left or 0) < 0.15 then return end
-    local state = runtime.attached
+local function apply_selection_change(state, mode, actor)
     if not state or state.detached or state.paste or not native.is_valid(state.designer) then return end
-    -- Skip if mouse clicked inside our open drawer
+    local prev = {}
+    local actors = prune_selection(state)
+    for i, a in ipairs(actors) do prev[i] = a end
+
+    if mode == "add" then
+        if not native.is_valid(actor) or not designer_native.is_block_actor(actor) then return end
+        local ok_addr, addr = pcall(function() return actor:GetAddress() end)
+        local existing_idx = ok_addr and addr and find_actor_index(actors, addr) or nil
+        if not existing_idx then
+            actors[#actors + 1] = actor
+            state.selection_actors = actors
+            schedule_selection_sync(state, prev)
+            set_status(state, string.format("已加入选区；当前已选 %d 块（Alt+左键反选 / Ctrl+C 复制 / Ctrl+X 剪切）", #actors),
+                "info", "局部多选", "ssb_selection")
+        else
+            schedule_selection_sync(state, prev)
+            set_status(state, string.format("该积木已在选区中；当前已选 %d 块（Alt+左键可移除）", #actors),
+                "info", "局部多选", "ssb_selection")
+        end
+        return
+    elseif mode == "remove" then
+        if not native.is_valid(actor) or not designer_native.is_block_actor(actor) then return end
+        local ok_addr, addr = pcall(function() return actor:GetAddress() end)
+        local existing_idx = ok_addr and addr and find_actor_index(actors, addr) or nil
+        if existing_idx then
+            table.remove(actors, existing_idx)
+            state.selection_actors = actors
+            schedule_selection_sync(state, prev)
+            set_status(state, string.format("已反选移除；当前已选 %d 块", #actors),
+                "info", "局部多选", "ssb_selection")
+        end
+        return
+    elseif mode == "toggle" then
+        if not native.is_valid(actor) or not designer_native.is_block_actor(actor) then return end
+        local ok_addr, addr = pcall(function() return actor:GetAddress() end)
+        local existing_idx = ok_addr and addr and find_actor_index(actors, addr) or nil
+        local action_label
+        if existing_idx then
+            table.remove(actors, existing_idx)
+            action_label = "已取消"
+        else
+            actors[#actors + 1] = actor
+            action_label = "已选中"
+        end
+        state.selection_actors = actors
+        schedule_selection_sync(state, prev)
+        set_status(state, string.format("%s积木；当前已选 %d 块（Ctrl+C 复制 / Ctrl+X 剪切）", action_label, #actors),
+            "info", "局部多选", "ssb_selection")
+        return
+    end
+
+    -- Plain left click (no Shift/Alt): single-select clicked block, or clear selection on empty space.
+    if native.is_valid(actor) and designer_native.is_block_actor(actor) then
+        state.selection_actors = { actor }
+        schedule_selection_sync(state, prev)
+        return
+    end
+    if #prev > 0 then
+        state.selection_actors = {}
+        schedule_selection_sync(state, prev)
+    end
+end
+
+local function handle_world_left_click(state, session)
+    if not state or state.detached or state.paste or not native.is_valid(state.designer) then return end
     if state.drawer_open and native.is_valid(state.drawer) then
         local ok_h, over_drawer = pcall(function() return state.drawer:IsHovered() end)
         if ok_h and over_drawer == true then return end
     end
-    local session = designer_native.find_session()
-    if not session or session.designer:GetAddress() ~= state.designer:GetAddress() then return end
-    local prev = prune_selection(state)
-    local actor = state.designer.ViewTarget
-    if native.is_valid(actor) and designer_native.is_block_actor(actor) then
-        state.selection_actors = { actor }
-        designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud, prev)
+    -- Do not interfere while native placement preview or DELETE tool (2) is active.
+    local ok_prev, prev_count = pcall(function() return #state.designer.PlacementPreviews end)
+    if ok_prev and type(prev_count) == "number" and prev_count > 0 then return end
+    local ok_tool, tool = pcall(function() return state.designer:GetDesignerTool() end)
+    if ok_tool and tool == 2 then return end
+
+    local shift_down, shift_ok = designer_native.is_modifier_down(session.controller, "shift")
+    local alt_down, alt_ok = designer_native.is_modifier_down(session.controller, "alt")
+    if shift_ok == false or alt_ok == false then
+        if not state.modifier_query_warned then
+            state.modifier_query_warned = true
+            log("modifier key query unavailable (shift_ok=" .. tostring(shift_ok)
+                .. ", alt_ok=" .. tostring(alt_ok) .. "); preserving current selection")
+        end
         return
     end
-    -- Plain click on empty space clears accumulated multi-selection (standard desktop software behavior).
-    if #prev > 0 then
-        state.selection_actors = {}
-        designer_native.sync_selection_actors(state.designer, {}, state.hud, prev)
+    state.modifier_query_warned = false
+    local actor = state.designer.ViewTarget
+    if shift_down then
+        apply_selection_change(state, "add", actor)
+    elseif alt_down then
+        apply_selection_change(state, "remove", actor)
+    else
+        apply_selection_change(state, "plain", actor)
     end
 end
 
@@ -173,9 +253,20 @@ end
 
 local function dispatch_hovered()
     local hit_ui = false
+    -- Snapshot entries before iterating so mutations or GC invalidation never trigger LUA_ERRRUN inside pairs().
+    local snapshot = {}
+    local stale = {}
     for address, action in pairs(runtime.actions) do
-        if action.state.detached or not native.is_valid(action.widget) then
-            runtime.actions[address] = nil
+        snapshot[#snapshot + 1] = { address = address, action = action }
+    end
+    for _, item in ipairs(snapshot) do
+        local address, action = item.address, item.action
+        local alive_ok, alive = pcall(function()
+            return type(action) == "table" and type(action.state) == "table"
+                and not action.state.detached and native.is_valid(action.widget)
+        end)
+        if not alive_ok or not alive then
+            stale[#stale + 1] = address
         else
             -- Never gate UE4SS UFunction calls on `type(...) == "function"` (UFunctions are callable userdata).
             local ok, hovered = pcall(function()
@@ -202,6 +293,9 @@ local function dispatch_hovered()
             end
         end
     end
+    for _, address in ipairs(stale) do
+        runtime.actions[address] = nil
+    end
     if not hit_ui then
         local attached = runtime.attached
         if attached and not attached.detached then
@@ -221,20 +315,15 @@ local function dispatch_hovered()
                 end
             end
             if attached.paste then
-                if attached.paste.last_preview_valid ~= false then
-                    attached.paste.last_left_click_at = os.clock()
-                end
+                -- Native /Script/MainSequence.Designer:Confirm pre-hook enforces overlap blocking and captures
+                -- exact pre-confirm preview transforms + native ReturnValue; avoid competing click heuristics here.
                 return
             end
-        end
-        -- Defer plain-click evaluation by 25ms so Shift+Left (which fires right after bare LMB in UE4SS)
-        -- can stamp runtime.last_shift_left first and prevent plain-click from wiping multi-selection!
-        if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
-            ExecuteWithDelay(25, function()
-                ExecuteInGameThread(handle_plain_left_click)
-            end)
-        else
-            handle_plain_left_click()
+            local session = designer_native.find_session()
+            if session and native.is_valid(attached.designer)
+                and session.designer:GetAddress() == attached.designer:GetAddress() then
+                handle_world_left_click(attached, session)
+            end
         end
     end
 end
@@ -266,8 +355,9 @@ local function ensure_keybind()
     local key_rbracket = Key.OEM_SIX or Key.OEM_6 or Key.RIGHT_BRACKET or 0xDD
     local mod_ctrl = ModifierKey and (ModifierKey.CONTROL or ModifierKey.CTRL) or nil
 
+    -- Note: Shift/Alt + Left click are handled inside the single LEFT_MOUSE_BUTTON callback via
+    -- PlayerController:IsInputKeyDown() so UE4SS 4.0.0 Win32Async never drops modified LMB bindings.
     local bindings = {
-        { key = Key.LEFT_MOUSE_BUTTON, modifiers = { ModifierKey.SHIFT }, action = "shift_left", required = true },
         { key = Key.H, action = "lock", required = true },
         { key = Key.MIDDLE_MOUSE_BUTTON, action = "lock", required = false },
         { key = Key.R, action = "rotate", required = true },
@@ -603,7 +693,7 @@ end
 local function build_save_form(state)
     local b = Builder.new(state, "save_form")
     local form = b:make(theme.CLASSES.VERTICAL_BOX, "container")
-    b:add(form, b:label("Shift+左键逐块增减选区，填好名称后保存", "hint", {
+    b:add(form, b:label("Shift+左键加选，Alt+左键反选积木；填好名称后保存", "hint", {
         size = 12, color = theme.PALETTE.text_secondary, wrap = DRAWER_WIDTH - 48,
     }), "hint", { 0, 0, 0, 8 })
 
@@ -973,10 +1063,16 @@ local function blocks_signature(blocks)
     return table.concat(values, "|")
 end
 
+local reload_preview_at_current_rotation
+
 local function end_paste(state, cancel_native)
     if not state.paste then return end
     local paste = state.paste
     state.paste = nil
+    if paste.confirm_hook then
+        local removed, remove_error = designer_native.remove_confirm_hook(paste.confirm_hook)
+        if not removed then log("confirm hook cleanup: " .. tostring(remove_error)) end
+    end
     if paste.preview_hook then
         local removed, remove_error = designer_native.remove_preview_hook(paste.preview_hook)
         if not removed then log("preview hook cleanup: " .. tostring(remove_error)) end
@@ -993,56 +1089,146 @@ local function read_local_parameter(parameter)
     return ok and value or nil
 end
 
+local function update_paste_overlap_flags(paste, pose)
+    local overlaps, _, unknown_count = docking.check_pose_overlap(paste.host_blocks, paste.section_doc, pose)
+    paste.pose_overlaps = overlaps == true
+    paste.pose_unknown_host = (unknown_count or 0) > 0
+    return paste.pose_overlaps, paste.pose_unknown_host
+end
+
+local function paste_block_reason(paste)
+    if not paste.host_snapshot_complete then
+        return "host_snapshot_incomplete"
+    end
+    local overlaps, unknown_host = update_paste_overlap_flags(paste, paste.controller.pose)
+    if unknown_host then
+        return "unknown_host_module"
+    end
+    if overlaps then
+        return "overlap_conflict"
+    end
+    return nil
+end
+
+local function paste_block_message(reason)
+    if reason == "host_snapshot_incomplete" then
+        return "无法完整读取当前空间站占位，已拦截放置以防重叠"
+    elseif reason == "unknown_host_module" then
+        return "空间站含未知模块类型，无法验证占位安全，已拦截放置"
+    end
+    return "目标位置与已有模块重叠，已拦截放置，请用方向键或 [/] 挪开"
+end
+
 -- Pure-math UpdatePreview resolver: ZERO UObject reflection, ZERO FText/SetText, ZERO nested ProcessEvent!
--- Eliminates the 60Hz re-entrant ProcessEvent crash (0xffffffffffffffff) in UE4SS 4.0.0 / UE 5.7.4.
+-- Binary-verified (UDesigner::UpdatePreview @ 0x144329c80): Designer Intersect and PlacementPreviews ALWAYS live
+-- in Designer-local origin (0, 0, 0), Yaw=0 (never solar-system Frame.Actor world coordinates).
+-- Snaps cleanly to 1600cm (16m) station grid on fixed height=0 + persistent Arrow/[] offsets and checks 3D AABB overlap.
 local function preview_resolver(state, _, intersect_val, _)
     local paste = state.paste
-    if not paste then return nil end
-    local frame = paste.frame_transform
-    if not frame then return nil end
+    if not paste or paste.reloading_rotation or paste.restoring_after_block then return nil end
     local intersect = read_local_parameter(intersect_val)
     if not intersect then return nil end
-    local native_cursor = docking.world_to_grid(frame.origin, frame.rotation, intersect)
     local cursor = {
-        gx = native_cursor.gx / 4,
-        gy = native_cursor.gy / 4,
+        gx = (intersect.X or 0) / 1600.0,
+        gy = (intersect.Y or 0) / 1600.0,
         floor = 0,
     }
     local pose = paste.controller:update_hover(nil, nil, cursor, nil, false)
-    local world = docking.grid_to_world(
-        frame.origin, frame.rotation, pose.dgx * 4, pose.dgy * 4, pose.dfloor * 2
-    )
-    return { x = world.X, y = world.Y, z = world.Z, suppress_snapping = true }
+    update_paste_overlap_flags(paste, pose)
+    return {
+        x = pose.dgx * 1600.0,
+        y = pose.dgy * 1600.0,
+        z = pose.dfloor * 800.0,
+        suppress_snapping = true,
+    }
 end
 
 local function sync_paste_status_text(state)
     if not state or not state.paste or not native.is_valid(state.paste_status) then return end
-    local text = state.paste.controller:status_text()
-    if state.last_paste_status_text ~= text then
+    local blocked = state.paste.pose_overlaps == true
+        or state.paste.pose_unknown_host == true
+        or state.paste.host_snapshot_complete == false
+    local text = state.paste.controller:status_text(blocked)
+    if state.last_paste_status_text ~= text or state.last_paste_overlap ~= blocked then
         state.last_paste_status_text = text
+        state.last_paste_overlap = blocked
         set_text(state.paste_status, text)
+        theme.set_text_color(state.paste_status,
+            blocked and theme.PALETTE.tones.error or theme.PALETTE.text_primary)
     end
 end
 
-local function begin_paste_session(state, before, preview, entry, section_doc, json_path)
+local function ensure_host_blocks_snapshot(state)
+    -- Always take a FRESH host snapshot right before starting a paste (never trust stale caches across native edits!).
+    local light = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = false })
+    if type(light) == "table" and #light > 0 then
+        return light, true
+    end
+    -- Attached Designer where Frame.BuildingBlocks is 0 (or empty standalone): take ONE safe snapshot BEFORE
+    -- StartPreviewingClipboard (while #PlacementPreviews == 0). Fail closed if unavailable.
+    local full = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = true })
+    if type(full) == "table" then
+        return full, true
+    end
+    return {}, false
+end
+
+local function schedule_restore_after_block(state, session_id)
+    local function do_restore()
+        if not state or state.detached or not state.paste or state.paste.session_id ~= session_id then
+            return
+        end
+        local reloaded, reload_err = reload_preview_at_current_rotation(state)
+        if not state.paste or state.paste.session_id ~= session_id then return end
+        state.paste.restoring_after_block = false
+        if not reloaded then
+            log("blocked confirm preview restore failed: " .. tostring(reload_err))
+            end_paste(state, false)
+            set_status(state, "重叠拦截已生效，但预览恢复失败，请重新按 Ctrl+V 或从蓝图库粘贴",
+                "warn", "重叠已拦截", "ssb_paste_overlap")
+            return
+        end
+        sync_paste_status_text(state)
+    end
+    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+        ExecuteWithDelay(20, function()
+            ExecuteInGameThread(do_restore)
+        end)
+    else
+        do_restore()
+    end
+end
+
+local function begin_paste_session(state, before, preview, entry, section_doc, json_path, host_blocks, host_snapshot_complete)
+    -- Invalidate any pending delayed selection sync so it cannot run while pasting.
+    state.selection_sync_gen = (state.selection_sync_gen or 0) + 1
+    runtime.paste_session_seq = (runtime.paste_session_seq or 0) + 1
+    local session_id = runtime.paste_session_seq
     local station_id_ok, station_id = pcall(function() return state.designer.Frame and state.designer.Frame.ID or nil end)
-    local frame_transform = designer_native.frame_actor_transform(state.designer)
-        or { origin = { X = 0, Y = 0, Z = 0 }, rotation = { Yaw = 0, Pitch = 0, Roll = 0 }, standalone = true }
     state.paste = {
+        session_id = session_id,
         entry = entry,
         section_doc = section_doc,
         json_path = json_path,
         before_blocks = before,
+        host_blocks = host_blocks or before or {},
+        host_snapshot_complete = host_snapshot_complete ~= false,
         before_stats = designer_native.designer_stats_signature(state.designer),
-        frame_transform = frame_transform,
         last_preview_blocks = designer_native.snapshot_preview_blocks(state.designer),
-        last_preview_valid = false,
+        last_preview_valid = true,
+        pose_overlaps = false,
+        pose_unknown_host = false,
+        reloading_rotation = false,
+        restoring_after_block = false,
         confirmed_via_key = false,
+        native_confirm_result = nil,
+        native_confirm_blocks = nil,
         controller = docking.new_controller(section_doc or { modules = {}, buildings = {} }, {
             includes_machines = entry.includes_machines,
         }),
         station_id = station_id_ok and station_id or nil,
     }
+    update_paste_overlap_flags(state.paste, state.paste.controller.pose)
     local hook, hook_error = designer_native.install_preview_hook(state.designer, function(designer, intersect, hit)
         return preview_resolver(state, designer, intersect, hit)
     end)
@@ -1053,7 +1239,46 @@ local function begin_paste_session(state, before, preview, entry, section_doc, j
         return
     end
     state.paste.preview_hook = hook
+    local confirm_hook, confirm_error = designer_native.install_confirm_hook(state.designer, {
+        should_block = function()
+            local paste = state.paste
+            if not paste or paste.session_id ~= session_id then return false end
+            if paste.reloading_rotation or paste.restoring_after_block then
+                return true, "preview_reloading"
+            end
+            local reason = paste_block_reason(paste)
+            if reason then
+                return true, reason
+            end
+            return false
+        end,
+        on_blocked = function(reason)
+            local paste = state.paste
+            if not paste or paste.session_id ~= session_id then return end
+            set_status(state, paste_block_message(reason), "error", "重叠冲突拦截", "ssb_paste_overlap")
+            sync_paste_status_text(state)
+            paste.restoring_after_block = true
+            schedule_restore_after_block(state, session_id)
+        end,
+        on_result = function(confirmed, pre_confirm_blocks)
+            local paste = state.paste
+            if not paste or paste.session_id ~= session_id then return end
+            paste.native_confirm_result = confirmed == true
+            if type(pre_confirm_blocks) == "table" and #pre_confirm_blocks > 0 then
+                paste.native_confirm_blocks = pre_confirm_blocks
+            end
+        end,
+    })
+    if not confirm_hook then
+        designer_native.remove_preview_hook(hook)
+        state.paste = nil
+        designer_native.cancel_preview(state.designer)
+        set_status(state, "无法挂载原生确认拦截钩子：" .. tostring(confirm_error), "error", "粘贴失败", "ssb_paste")
+        return
+    end
+    state.paste.confirm_hook = confirm_hook
     state.last_paste_status_text = nil
+    state.last_paste_overlap = nil
     close_drawer(state)
     visibility(state.paste_status_box or state.paste_status, true, theme.VISIBILITY.HitTestInvisible)
     sync_paste_status_text(state)
@@ -1066,7 +1291,7 @@ start_paste = function(state)
         set_status(state, "请先确认或取消当前局部蓝图预览", "warn", "粘贴进行中", "ssb_paste")
         return
     end
-    -- Lightweight snapshot only (allow_save_hook = false): NEVER invoke GetBlueprintForSaving during paste!
+    local host_blocks, host_complete = ensure_host_blocks_snapshot(state)
     local before = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = false }) or {}
     local preview, entry_or_error, section_doc, json_path = state.store_api.paste(
         state.store, state.designer, state.selected_id
@@ -1075,7 +1300,7 @@ start_paste = function(state)
         set_status(state, error_message(entry_or_error), "warn", "粘贴失败", "ssb_paste")
         return
     end
-    begin_paste_session(state, before, preview, entry_or_error, section_doc, json_path)
+    begin_paste_session(state, before, preview, entry_or_error, section_doc, json_path, host_blocks, host_complete)
 end
 
 local function paste_from_clipboard(state)
@@ -1093,7 +1318,7 @@ local function paste_from_clipboard(state)
     if ok_p and type(native_previews) == "number" and native_previews > 0 then
         designer_native.cancel_preview(state.designer)
     end
-    -- Lightweight snapshot only (allow_save_hook = false): NEVER invoke GetBlueprintForSaving during Ctrl+V!
+    local host_blocks, host_complete = ensure_host_blocks_snapshot(state)
     local before = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = false }) or {}
     local preview, entry_or_error, section_doc, json_path = state.store_api.paste_clipboard(
         state.store, state.designer
@@ -1102,7 +1327,7 @@ local function paste_from_clipboard(state)
         set_status(state, error_message(entry_or_error), "warn", "局部粘贴", "ssb_clipboard")
         return
     end
-    begin_paste_session(state, before, preview, entry_or_error, section_doc, json_path)
+    begin_paste_session(state, before, preview, entry_or_error, section_doc, json_path, host_blocks, host_complete)
 end
 
 local function copy_or_cut_selection(state, is_cut)
@@ -1111,7 +1336,9 @@ local function copy_or_cut_selection(state, is_cut)
         return
     end
     local designer = state.designer
-    -- Sync our authoritative plain multi-selection into native SelectedActors first.
+    -- Invalidate any pending delayed selection sync before reading selection.
+    state.selection_sync_gen = (state.selection_sync_gen or 0) + 1
+    -- Sync our authoritative seamless multi-selection into native SelectedActors first.
     local synced = prune_selection(state)
     if #synced > 0 then
         designer_native.sync_selection_actors(designer, synced, state.hud)
@@ -1119,7 +1346,7 @@ local function copy_or_cut_selection(state, is_cut)
         local ok_sel, sel_count = pcall(function() return #designer.SelectedActors end)
         if not ok_sel or sel_count == 0 then
             local actor = designer.ViewTarget
-            if native.is_valid(actor) then
+            if native.is_valid(actor) and designer_native.is_block_actor(actor) then
                 state.selection_actors = { actor }
                 designer_native.sync_selection_actors(designer, state.selection_actors, state.hud)
             end
@@ -1135,16 +1362,22 @@ local function copy_or_cut_selection(state, is_cut)
     end
     if is_cut then
         local removed, remove_err = designer_native.remove_selected_blocks(designer)
-        state.selection_actors = {}
         if not removed then
-            set_status(state, "已复制但移除原积木失败：" .. tostring(remove_err), "warn", "局部剪切部分完成", "ssb_clipboard")
+            set_status(state, "剪切移除原积木失败（已保留选区且未进入粘贴）：" .. tostring(remove_err),
+                "error", "局部剪切失败", "ssb_clipboard")
             return
         end
-        set_status(state, string.format("已剪切 %d 积木 / %d 机台（按 Ctrl+V 粘贴）",
+        state.selection_actors = {}
+        state.apply_changes_clicked = false
+        set_status(state, string.format("已剪切 %d 积木 / %d 机台，正在进入手持预览",
             entry.blocks, entry.machines), "success", "已剪切局部选区", "ssb_clipboard")
     else
-        set_status(state, string.format("已复制 %d 积木 / %d 机台（按 Ctrl+V 粘贴）",
+        set_status(state, string.format("已复制 %d 积木 / %d 机台，正在进入手持预览",
             entry.blocks, entry.machines), "success", "已复制局部选区", "ssb_clipboard")
+    end
+    -- Standard editor ergonomics: Ctrl+C / Ctrl+X immediately enters handheld ghost preview!
+    if not state.paste then
+        paste_from_clipboard(state)
     end
 end
 
@@ -1156,7 +1389,7 @@ function M.poll(state)
         return
     end
     local paste = state.paste
-    if not paste then return end
+    if not paste or paste.reloading_rotation or paste.restoring_after_block then return end
     sync_paste_status_text(state)
     local ok, preview_count = pcall(function() return #state.designer.PlacementPreviews end)
     if not ok then return end
@@ -1176,15 +1409,18 @@ function M.poll(state)
     local after = designer_native.snapshot_frame_blocks(state.designer, { allow_save_hook = false })
     if after then state.last_blocks = after end
     local added = after and count_new_blocks(paste.before_blocks, after) or 0
-    local after_stats = designer_native.designer_stats_signature(state.designer)
-    local stats_changed = paste.before_stats ~= nil and after_stats ~= nil and paste.before_stats ~= after_stats
-    local clicked_confirm = paste.last_left_click_at ~= nil and (os.clock() - paste.last_left_click_at) < 1.0
-    if added == 0 and not stats_changed and not paste.confirmed_via_key and not clicked_confirm
-        and (paste.empty_preview_polls or 0) < 1 then
+    if paste.native_confirm_result == nil and added == 0 and (paste.empty_preview_polls or 0) < 1 then
         paste.empty_preview_polls = 1
         return
     end
-    local was_confirmed = added > 0 or stats_changed or paste.confirmed_via_key == true or clicked_confirm
+    -- Strict confirmation check: native Confirm() hook ReturnValue is authoritative; never guess from click timestamps.
+    local was_confirmed
+    if paste.native_confirm_result ~= nil then
+        was_confirmed = paste.native_confirm_result == true
+    else
+        was_confirmed = added > 0
+    end
+    local confirm_blocks = paste.native_confirm_blocks
     local preview_blocks = paste.last_preview_blocks
     end_paste(state, false)
     if not was_confirmed then
@@ -1192,19 +1428,25 @@ function M.poll(state)
         return
     end
     state.paste_confirmed_count = (state.paste_confirmed_count or 0) + 1
+    state.apply_changes_clicked = false
 
-    -- Infer exact rigid transform from committed Frame delta (if updated) or captured PlacementPreviews snapshot!
+    -- Infer exact rigid transform from committed Frame delta -> pre-confirm live preview snapshot -> last preview snapshot.
+    -- NEVER fall back to unverified controller pose when queuing interior machines!
     local transform, infer_error
     if added > 0 then
         transform, infer_error = docking.infer_placed_transform(
             paste.before_blocks, after, paste.section_doc or { modules = {} }
+        )
+    elseif confirm_blocks and #confirm_blocks > 0 then
+        transform, infer_error = docking.infer_placed_transform(
+            {}, confirm_blocks, paste.section_doc or { modules = {} }
         )
     elseif preview_blocks and #preview_blocks > 0 then
         transform, infer_error = docking.infer_placed_transform(
             {}, preview_blocks, paste.section_doc or { modules = {} }
         )
     else
-        infer_error = "preview_blocks_unavailable"
+        infer_error = "missing_confirmed_preview_snapshot"
     end
 
     if paste.entry.includes_machines and paste.entry.machines > 0 then
@@ -1223,20 +1465,58 @@ function M.poll(state)
             transform = transform,
             station_id = paste.station_id,
             machine_count = paste.entry.machines,
-            creative_mode = false,
+            -- Leave creative_mode nil so Stage 2 auto-detects live player.bCreative (strictly false in Survival).
         })
         if not queued then
             set_status(state, "室内机台任务排队失败：" .. tostring(queue_error), "error", "机台排队失败", "ssb_paste")
             return
         end
-        set_status(state, string.format("壳体已确认；点「应用更改」退出后可搭建 %d 台室内机台",
+        set_status(state, string.format("壳体已确认；点「应用更改」退出后将自动搭建 %d 台室内机台",
             paste.entry.machines), "success", "壳体已确认", "ssb_paste")
     else
         set_status(state, "局部蓝图壳体已确认", "success", "壳体已确认", "ssb_paste")
     end
 end
 
-local function finalize_designer_exit(baseline_sig, designer_ref, apply_clicked)
+local function schedule_auto_machine_build(station_id, attempt)
+    attempt = attempt or 1
+    if machine_paste.ready_machine_count() <= 0 or runtime.machine_executing then
+        return
+    end
+    if type(ExecuteWithDelay) ~= "function" or type(ExecuteInGameThread) ~= "function" then
+        return
+    end
+    local delay_ms = attempt == 1 and 700 or 250
+    ExecuteWithDelay(delay_ms, function()
+        ExecuteInGameThread(function()
+            if machine_paste.ready_machine_count() <= 0 or runtime.machine_executing then
+                return
+            end
+            -- Ensure we are back in world mode (Designer exited) and target StationObject is live.
+            if designer_native.find_session() then
+                return
+            end
+            local station_ready = true
+            if type(station_id) == "number" and station_id > 0
+                and type(machine_paste.find_station_live) == "function" then
+                station_ready = machine_paste.find_station_live(station_id)
+            end
+            if station_ready then
+                M.confirm_pending_machines()
+            elseif attempt >= 20 then
+                -- Do NOT consume ready_jobs while StationObject is still absent; leave pending bar visible!
+                M.mount_pending_machine_bar(nil)
+                toast.show("等待空间站就绪",
+                    "空间站实体暂未就绪，已保留待建室内机台队列；返回世界后请点击底部「开始搭建」",
+                    "warn", 5.0, "ssb_machines")
+            else
+                schedule_auto_machine_build(station_id, attempt + 1)
+            end
+        end)
+    end)
+end
+
+local function finalize_designer_exit(baseline_sig, designer_ref, apply_clicked, station_id)
     -- NEVER call GetBlueprintForSaving on an exited Designer (dereferences NULL+0x968 in native C++!).
     -- Use allow_save_hook=false (reads Frame.BuildingBlocks when populated) OR explicit ApplyChangesButton detection.
     local after_blocks = nil
@@ -1251,8 +1531,11 @@ local function finalize_designer_exit(baseline_sig, designer_ref, apply_clicked)
             tostring(frame_changed), tostring(apply_clicked == true), count))
         if count > 0 then
             local ready = machine_paste.ready_machine_count()
-            toast.show("待建室内机台就绪", string.format("共 %d 台室内机台等待确认搭建", ready), "info", 4.5, "ssb_machines")
+            toast.show("待建室内机台就绪",
+                string.format("已应用更改，即将自动搭建 %d 台室内机台...", ready),
+                "info", 4.5, "ssb_machines")
             M.mount_pending_machine_bar(nil)
+            schedule_auto_machine_build(station_id, 1)
         end
     else
         local count = machine_paste.discard_pending_jobs()
@@ -1267,13 +1550,19 @@ function M.on_designer_exit(state)
     local baseline_sig = blocks_signature(state.entry_baseline_blocks)
     local designer_ref = state.designer
     local apply_clicked = state.apply_changes_clicked == true
+    local station_id = nil
+    pcall(function()
+        if native.is_valid(designer_ref) and native.is_valid(designer_ref.Frame) then
+            station_id = designer_ref.Frame.ID
+        end
+    end)
     -- Delay 400ms on GameThread so Main Sequence finishes applying the Designer changelist into Frame.BuildingBlocks
-    -- and settles back onto WBP_CharacterHUD_C for Stage 2 machine bar mounting.
+    -- and settles back into world mode before auto-starting Stage 2 interior machine construction.
     if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
         ExecuteWithDelay(400, function()
             ExecuteInGameThread(function()
                 local ok, err = xpcall(function()
-                    finalize_designer_exit(baseline_sig, designer_ref, apply_clicked)
+                    finalize_designer_exit(baseline_sig, designer_ref, apply_clicked, station_id)
                 end, debug.traceback)
                 if not ok then
                     log("finalize_designer_exit failed: " .. tostring(err))
@@ -1281,7 +1570,7 @@ function M.on_designer_exit(state)
             end)
         end)
     else
-        finalize_designer_exit(baseline_sig, designer_ref, apply_clicked)
+        finalize_designer_exit(baseline_sig, designer_ref, apply_clicked, station_id)
     end
 end
 
@@ -1399,16 +1688,22 @@ function M.confirm_pending_machines()
         local job = jobs[index]
         if not job then
             runtime.machine_executing = false
-            local built, configured, errors = 0, 0, 0
+            local built, configured, overlap, missing, errors = 0, 0, 0, 0, 0
             for _, report in ipairs(runtime.machine_reports) do
                 built = built + (report.built or 0)
                 configured = configured + (report.configured or 0)
+                overlap = overlap + (report.skipped_overlap or 0)
+                missing = missing + (report.skipped_survival_or_missing or 0)
                 errors = errors + (report.config_errors or 0)
             end
-            local summary = string.format("建造 %d 台，配置 %d 项，错误 %d 项", built, configured, errors)
-            log(string.format("machine jobs complete: built=%d configured=%d config_errors=%d",
-                built, configured, errors))
-            toast.show("室内机台搭建完成", summary, errors > 0 and "warn" or "success", 4.5, "ssb_machines")
+            local summary = string.format("建造 %d 台，配置 %d 项，重叠跳过 %d，缺料跳过 %d，错误 %d",
+                built, configured, overlap, missing, errors)
+            log(string.format("machine jobs complete: built=%d configured=%d overlap=%d missing=%d config_errors=%d",
+                built, configured, overlap, missing, errors))
+            toast.show("室内机台搭建完成", summary, (errors > 0 or missing > 0) and "warn" or "success", 5.0, "ssb_machines")
+            if machine_paste.ready_machine_count() > 0 then
+                M.mount_pending_machine_bar(nil)
+            end
             return
         end
         index = index + 1
@@ -1420,6 +1715,11 @@ function M.confirm_pending_machines()
             run_next()
         end)
         if not started then
+            if type(machine_paste.requeue_ready_job) == "function"
+                and (tostring(start_error):find("station_not_unique", 1, true)
+                    or tostring(start_error):find("player_controller_not_unique", 1, true)) then
+                machine_paste.requeue_ready_job(job)
+            end
             runtime.machine_reports[#runtime.machine_reports + 1] = {
                 built = 0, configured = 0, config_errors = 1, start_error = start_error,
             }
@@ -1447,6 +1747,81 @@ local function camera_yaw(session)
     return ok and rotation.Yaw or nil
 end
 
+local function any_text_input_focused(state)
+    if not state or not state.drawer_open then return false end
+    for _, field in ipairs({
+        state.name_input,
+        state.save_folder_input,
+        state.rename_input,
+        state.move_input,
+        state.new_folder_input,
+        state.folder_input,
+    }) do
+        if native.is_valid(field) then
+            local ok, focused = pcall(function() return field:HasKeyboardFocus() end)
+            if ok and focused == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+reload_preview_at_current_rotation = function(state)
+    local paste = state.paste
+    if not paste or type(state.store_api.prepare_rotated_preview) ~= "function" then
+        return false, "rotation_reload_unavailable"
+    end
+    if type(paste.json_path) ~= "string" or paste.json_path == "" then
+        return false, "missing_canonical_json"
+    end
+    paste.reloading_rotation = true
+    local preview, err = state.store_api.prepare_rotated_preview(
+        state.store, state.designer, paste.json_path, paste.controller.drot
+    )
+    paste.reloading_rotation = false
+    if not preview then
+        return false, err
+    end
+    paste.last_preview_blocks = designer_native.snapshot_preview_blocks(state.designer)
+    update_paste_overlap_flags(paste, paste.controller.pose)
+    return true
+end
+
+local function schedule_rotation_reload(state, session_id, rollback_drot)
+    local function do_reload()
+        if not state or state.detached or not state.paste or state.paste.session_id ~= session_id then
+            return
+        end
+        -- Do NOT resurrect a preview that was already confirmed or cancelled during the 20ms window!
+        local ok_p, prev_count = pcall(function() return #state.designer.PlacementPreviews end)
+        if not ok_p or type(prev_count) ~= "number" or prev_count <= 0 then
+            return
+        end
+        local reloaded, reload_err = reload_preview_at_current_rotation(state)
+        if not state.paste or state.paste.session_id ~= session_id then return end
+        if not reloaded then
+            log("rotated preview reload failed: " .. tostring(reload_err))
+            if type(rollback_drot) == "number" then
+                state.paste.controller.drot = rollback_drot
+                state.paste.controller.pose.drot = rollback_drot
+            end
+            update_paste_overlap_flags(state.paste, state.paste.controller.pose)
+            set_status(state, error_message(reload_err), "warn", "旋转预览失败", "ssb_paste")
+        end
+        sync_paste_status_text(state)
+    end
+    -- Defer 20ms so any native single-block UDesigner::Rotate/Mirror on the same keypress finishes first,
+    -- then our codec-rotated .sav reload cleanly sets the exact target rotation (zero double-rotate race!).
+    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+        ExecuteWithDelay(20, function()
+            ExecuteInGameThread(do_reload)
+        end)
+    else
+        do_reload()
+    end
+end
+
 runtime.on_key = function(action)
     local session = designer_native.find_session()
     if not session then return end
@@ -1455,32 +1830,15 @@ runtime.on_key = function(action)
         or state.designer:GetAddress() ~= session.designer:GetAddress() then
         return
     end
+    if any_text_input_focused(state) then
+        return
+    end
     local designer = session.designer
     if action == "shift_left" then
-        runtime.last_shift_left = os.clock()
-        if state.paste then return end
-        local actor = designer.ViewTarget
-        if not native.is_valid(actor) or not designer_native.is_block_actor(actor) then return end
-        -- True plain desktop multi-select: toggle in authoritative state.selection_actors (never blocked by ID lookup!)
-        -- and defer native sync + SetMultiSelected(true/false) by 15ms so native single-select never wipes selection.
-        local prev = {}
-        local actors = prune_selection(state)
-        for i, a in ipairs(actors) do prev[i] = a end
-        local ok_addr, addr = pcall(function() return actor:GetAddress() end)
-        local existing_idx = ok_addr and addr and find_actor_index(actors, addr) or nil
-        local added_action
-        if existing_idx then
-            table.remove(actors, existing_idx)
-            added_action = "removed"
-        else
-            actors[#actors + 1] = actor
-            added_action = "added"
-        end
-        state.selection_actors = actors
-        schedule_selection_sync(state, prev)
-        set_status(state, string.format("%s积木；当前已选 %d 块（Ctrl+C 复制 / Ctrl+X 剪切）",
-            added_action == "added" and "已选中" or "已取消", #actors),
-            "info", "局部多选", "ssb_selection")
+        apply_selection_change(state, "add", designer.ViewTarget)
+        return
+    elseif action == "alt_left" then
+        apply_selection_change(state, "remove", designer.ViewTarget)
         return
     elseif action == "copy" then
         copy_or_cut_selection(state, false)
@@ -1501,13 +1859,23 @@ runtime.on_key = function(action)
         toast.show("局部预览锁定", locked and "已锁定基准点，可自由转视角；方向键平移 / [/]调层 / R旋转 / Enter确认" or "已解除锁定，鼠标跟随0高度锚点（方向键与[/]仍可直接微调）",
             locked and "info" or "warn", 2.5, "ssb_paste_lock")
     elseif action == "rotate" then
+        local prev_drot = controller.drot
         controller:rotate_cw()
+        schedule_rotation_reload(state, paste.session_id, prev_drot)
     elseif action == "mirror" then
         if not controller:can_mirror() then
+            -- Re-load un-mirrored rotated preview so native Mirror() cannot silently flip single-block machine handedness.
+            schedule_rotation_reload(state, paste.session_id, nil)
             set_status(state, "包含室内机台时禁止镜像，以保护端口方向", "warn", "已禁止镜像", "ssb_paste")
             return
         end
     elseif action == "confirm" then
+        local reason = paste_block_reason(paste)
+        if reason then
+            set_status(state, paste_block_message(reason), "error", "重叠冲突拦截", "ssb_paste_overlap")
+            sync_paste_status_text(state)
+            return
+        end
         local confirmed, confirm_error = designer_native.confirm_preview(designer)
         if confirmed then
             paste.confirmed_via_key = true
@@ -1528,7 +1896,11 @@ runtime.on_key = function(action)
             end
         end
         local _, nudge_error = controller:nudge(right, forward, floor, yaw)
-        if nudge_error then set_status(state, "微调失败：" .. tostring(nudge_error), "warn", "微调失败", "ssb_paste") end
+        if nudge_error then
+            set_status(state, "微调失败：" .. tostring(nudge_error), "warn", "微调失败", "ssb_paste")
+        else
+            update_paste_overlap_flags(paste, controller.pose)
+        end
     end
     sync_paste_status_text(state)
 end
@@ -1640,14 +2012,15 @@ local function attach_internal(hud, designer, store_api, store)
     if not drawer_slot then return fail_attach(state, drawer_mount_error) end
 
     state.save_button = topbar_button(state, "保存局部蓝图", function()
-        local selected, select_error = designer_native.activate_select_tool(state.designer, state.hud)
-        if not selected then
-            set_status(state, "无法进入原生多选模式：" .. tostring(select_error), "error", "多选模式失败", "ssb_selection")
+        if state.drawer_open and state.drawer_mode == "save" then
+            close_drawer(state)
             return
         end
+        local count = #prune_selection(state)
         set_text(state.save_folder_input, state.current_folder)
         open_drawer(state, "save")
-        set_status(state, "已进入多选模式：Shift+左键多选积木，在右侧保存或 Ctrl+C/X", "info", "保存局部蓝图", "ssb_selection")
+        set_status(state, string.format("当前已选 %d 块；Shift+左键加选，Alt+左键反选，Ctrl+C/X 即刻手持预览", count),
+            "info", "保存局部蓝图", "ssb_selection")
     end)
     if not state.save_button then return fail_attach(state, "save_entry_button_failed") end
 

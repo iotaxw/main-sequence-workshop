@@ -139,6 +139,13 @@ function M.build_config_actions(step, options)
     if step.recipe_id ~= nil then
         actions[#actions + 1] = { kind = "set_recipe", recipe_id = step.recipe_id }
     end
+    if type(step.disabled_ports) == "table" and #step.disabled_ports > 0 then
+        local disabled, disabled_error = sorted_numbers(step.disabled_ports)
+        if not disabled then return nil, disabled_error end
+        for _, port in ipairs(disabled) do
+            actions[#actions + 1] = { kind = "toggle_port", port_index = port }
+        end
+    end
     local splitter = step.splitter
     if splitter then
         if splitter.priority_out ~= nil then
@@ -245,6 +252,12 @@ function M.take_ready_jobs()
     local jobs = ready_jobs
     ready_jobs = {}
     return jobs
+end
+
+function M.requeue_ready_job(job)
+    if type(job) ~= "table" then return nil, "invalid_machine_job" end
+    ready_jobs[#ready_jobs + 1] = job
+    return job
 end
 
 function M.ready_machine_count()
@@ -566,7 +579,10 @@ local function dispatch_config_action(controller, machine_id, action, cache, pla
             if not class then error("MachinePortInput_class_not_found") end
             command = StaticConstructObject(class, controller, 0, 0)
             if not native.is_valid(command) then error("MachinePortInput_construct_failed") end
-            command.PortIndex = action.port_index
+            -- Binary-verified (Build 26885430 @ 0x144256ef3): TogglePortEnabled sets BOTH PortIndex (+0x40)
+            -- AND InputCommand::Type (+0x28 = 0x11). Writing .PortIndex alone leaves Type=0 (guaranteed no-op) —
+            -- never fall back silently; let failure surface in config_errors!
+            command:TogglePortEnabled(action.port_index)
         elseif action.kind == "set_logistic_filter" then
             local item = resolve_item(action.item_id, cache)
             if item ~= true and not item then error("item_not_found:" .. tostring(action.item_id)) end
@@ -617,6 +633,29 @@ local function report_progress(callback, value)
     end
 end
 
+local function detect_live_creative_mode()
+    if type(FindAllOf) ~= "function" then return false end
+    local ok, players = pcall(FindAllOf, "BP_PlayerObject_C")
+    if not ok or type(players) ~= "table" then return false end
+    for _, player in ipairs(players) do
+        if is_live(player) then
+            local ok_loc, is_local = pcall(function() return player.bLocal end)
+            if ok_loc and is_local == true then
+                local ok_cr, is_cr = pcall(function() return player.bCreative end)
+                if ok_cr and type(is_cr) == "boolean" then
+                    return is_cr
+                end
+            end
+        end
+    end
+    return false
+end
+
+function M.find_station_live(station_id)
+    local station = find_station(station_id)
+    return station ~= nil
+end
+
 function M.execute_job(job, on_progress, on_complete)
     if active_job then return nil, "machine_job_already_active" end
     if type(job) ~= "table" or type(job.json_path) ~= "string" or type(job.transform) ~= "table" then
@@ -665,8 +704,13 @@ function M.execute_job(job, on_progress, on_complete)
     local cache = {}
     local dispatch_errors = {}
     local next_index = 1
+    local skipped_in_batch = {}
+    local configured_steps = {}
+    local used_machine_ids = {}
+    local MAX_RESCAN_ATTEMPTS = 3
 
-    local function finish()
+    local function finish(attempt)
+        attempt = attempt or 1
         local latest, scan_error = scan_machines(station)
         if not latest then
             report.skipped_survival_or_missing = report.accepted - report.built
@@ -676,40 +720,55 @@ function M.execute_job(job, on_progress, on_complete)
             report_progress(on_complete, report)
             return
         end
-        local used = {}
-        for _, step in ipairs(filtered.accepted) do
-            local matched
-            for index, record in ipairs(latest) do
-                if not used[index] and not pre_existing_ids[record.id] and machine_matches(step, record) then
-                    matched = index
-                    break
-                end
-            end
-            if matched then
-                used[matched] = true
-                local record = latest[matched]
-                report.built = report.built + 1
-                local actions, actions_error = M.build_config_actions(step, {
-                    creative_mode = false,
-                })
-                if not actions then
-                    report.config_errors = report.config_errors + 1
-                    dispatch_errors[#dispatch_errors + 1] = actions_error
-                else
-                    local action_failed = false
-                    for _, action in ipairs(actions) do
-                        local dispatched, action_error = dispatch_config_action(
-                            controller, record.id, action, cache, job.player_id or 0
-                        )
-                        if not dispatched then
-                            action_failed = true
-                            report.config_errors = report.config_errors + 1
-                            dispatch_errors[#dispatch_errors + 1] = tostring(action_error)
-                        end
+        for step_index, step in ipairs(filtered.accepted) do
+            if not skipped_in_batch[step_index] and not configured_steps[step_index] then
+                local matched
+                for index, record in ipairs(latest) do
+                    if not used_machine_ids[record.id] and not pre_existing_ids[record.id] and machine_matches(step, record) then
+                        matched = index
+                        break
                     end
-                    if not action_failed then report.configured = report.configured + 1 end
+                end
+                if matched then
+                    local record = latest[matched]
+                    used_machine_ids[record.id] = true
+                    configured_steps[step_index] = true
+                    report.built = report.built + 1
+                    local effective_creative = job.creative_mode
+                    if effective_creative == nil then
+                        effective_creative = detect_live_creative_mode()
+                    end
+                    local actions, actions_error = M.build_config_actions(step, {
+                        creative_mode = effective_creative == true,
+                    })
+                    if not actions then
+                        report.config_errors = report.config_errors + 1
+                        dispatch_errors[#dispatch_errors + 1] = actions_error
+                    else
+                        local action_failed = false
+                        for _, action in ipairs(actions) do
+                            local dispatched, action_error = dispatch_config_action(
+                                controller, record.id, action, cache, job.player_id or 0
+                            )
+                            if not dispatched then
+                                action_failed = true
+                                report.config_errors = report.config_errors + 1
+                                dispatch_errors[#dispatch_errors + 1] = tostring(action_error)
+                            end
+                        end
+                        if not action_failed then report.configured = report.configured + 1 end
+                    end
                 end
             end
+        end
+        if report.built < report.accepted and attempt < MAX_RESCAN_ATTEMPTS
+            and type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+            ExecuteWithDelay(200, function()
+                ExecuteInGameThread(function()
+                    finish(attempt + 1)
+                end)
+            end)
+            return
         end
         report.skipped_survival_or_missing = report.accepted - report.built
         report.dispatch_errors = dispatch_errors
@@ -726,19 +785,56 @@ function M.execute_job(job, on_progress, on_complete)
                 report_progress(on_complete, report)
                 return
             end
+            -- Re-check live station occupancy before each batch so concurrent player builds cannot overlap.
+            local live_occupied = {}
+            local live_machines = scan_machines(station)
+            if type(live_machines) == "table" then
+                for _, machine in ipairs(live_machines) do
+                    if buildable_for(machine, catalog) then
+                        local m_cells = M.step_occupied_cells(machine, catalog)
+                        if m_cells then
+                            for _, cell in ipairs(m_cells) do
+                                live_occupied[cell_key(cell)] = true
+                            end
+                        end
+                    end
+                end
+            end
             local last = math.min(next_index + 7, #filtered.accepted)
             for index = next_index, last do
                 local step = filtered.accepted[index]
-                local command, command_error = build_command(step, station, job.station_id, cache)
-                if command then
-                    local ok, err = pcall(function()
-                        controller:AddBuildCommand(command)
-                    end)
-                    if not ok then
-                        dispatch_errors[#dispatch_errors + 1] = tostring(err)
+                local step_cells = M.step_occupied_cells(step, catalog)
+                local batch_overlap = false
+                if step_cells then
+                    for _, cell in ipairs(step_cells) do
+                        if live_occupied[cell_key(cell)] then
+                            batch_overlap = true
+                            break
+                        end
                     end
+                end
+                if batch_overlap then
+                    skipped_in_batch[index] = true
+                    report.skipped_overlap = report.skipped_overlap + 1
+                    report.accepted = report.accepted - 1
                 else
-                    dispatch_errors[#dispatch_errors + 1] = tostring(command_error)
+                    local command, command_error = build_command(step, station, job.station_id, cache)
+                    if command then
+                        local ok, err = pcall(function()
+                            controller:AddBuildCommand(command)
+                        end)
+                        if ok then
+                            if step_cells then
+                                for _, cell in ipairs(step_cells) do
+                                    live_occupied[cell_key(cell)] = true
+                                end
+                            end
+                        else
+                            dispatch_errors[#dispatch_errors + 1] = tostring(err)
+                        end
+                    else
+                        dispatch_errors[#dispatch_errors + 1] = tostring(command_error)
+                    end
                 end
             end
             next_index = last + 1
@@ -749,7 +845,7 @@ function M.execute_job(job, on_progress, on_complete)
                 ExecuteWithDelay(50, dispatch_next_batch)
             else
                 ExecuteWithDelay(200, function()
-                    ExecuteInGameThread(finish)
+                    ExecuteInGameThread(function() finish(1) end)
                 end)
             end
         end)
@@ -757,7 +853,7 @@ function M.execute_job(job, on_progress, on_complete)
 
     if #filtered.accepted == 0 then
         ExecuteWithDelay(200, function()
-            ExecuteInGameThread(finish)
+            ExecuteInGameThread(function() finish(1) end)
         end)
     else
         ExecuteWithDelay(50, dispatch_next_batch)

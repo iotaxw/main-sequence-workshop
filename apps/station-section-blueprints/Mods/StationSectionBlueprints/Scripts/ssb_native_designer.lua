@@ -442,8 +442,55 @@ local function is_active_designer_session(designer)
     return ok_a and ok_b and target_addr ~= nil and target_addr == active_addr
 end
 
+local function get_singleton_hooks()
+    local reg = _G.__SSB_SingletonHooks
+    if not reg then
+        reg = {}
+        _G.__SSB_SingletonHooks = reg
+    end
+    return reg
+end
+
+local function ensure_save_hook_singleton()
+    if type(RegisterHook) ~= "function" then
+        return nil, "blueprint_hook_registration_failed"
+    end
+    local hook_path = "/Script/MainSequence.Designer:GetBlueprintForSaving"
+    local getter = native.find_type(hook_path)
+    if not getter or native.full_name(getter) ~= "Function " .. hook_path then
+        return nil, "blueprint_getter_unavailable"
+    end
+    local reg = get_singleton_hooks()
+    local slot = reg.save
+    -- Register ONCE per RegisterHook identity (never repeatedly RegisterHook/UnregisterHook in UE4SS 4.0.0,
+    -- which corrupts Lua callback registry refs and causes "Ref was not function" / 0x18 crashes).
+    if slot and slot.register_fn == RegisterHook then
+        return slot
+    end
+    slot = {
+        register_fn = RegisterHook,
+        path = hook_path,
+        active = false,
+        handler = nil,
+    }
+    local function post_dispatch(self, return_param, include_machines)
+        if not slot.active or type(slot.handler) ~= "function" then
+            return
+        end
+        slot.handler(self, return_param, include_machines)
+    end
+    local reg_ok, pre_id, post_id = pcall(RegisterHook, hook_path, function() end, post_dispatch)
+    if not reg_ok or type(pre_id) ~= "number" or type(post_id) ~= "number" then
+        return nil, "blueprint_hook_registration_failed"
+    end
+    slot.pre_id = pre_id
+    slot.post_id = post_id
+    reg.save = slot
+    return slot
+end
+
 local function capture_blocks_via_safe_hook(designer)
-    if type(RegisterHook) ~= "function" or type(UnregisterHook) ~= "function" then
+    if type(RegisterHook) ~= "function" then
         return nil
     end
     if not is_active_designer_session(designer) then
@@ -456,23 +503,22 @@ local function capture_blocks_via_safe_hook(designer)
             return nil
         end
     end
-    local hook_path = "/Script/MainSequence.Designer:GetBlueprintForSaving"
-    local getter = native.find_type(hook_path)
-    if not getter or native.full_name(getter) ~= "Function " .. hook_path then
+    local slot = ensure_save_hook_singleton()
+    if not slot then
         return nil
     end
     local captured = nil
     local triggered = false
-    local function post_capture(self, return_param, _)
+    slot.handler = function(self, return_param, _)
         if triggered then return end
+        local bp_ok, bp = pcall(function() return return_param:Get() end)
         local ok_t, target = pcall(function() return self:Get() end)
         if not ok_t or not is_live(target) or target:GetAddress() ~= designer:GetAddress() then
             return
         end
         triggered = true
         pcall(function()
-            local bp = return_param:Get()
-            if bp == nil then return end
+            if not bp_ok or bp == nil then return end
             local raw_entries = read_array_items(bp.Blocks, 65536)
             local list = {}
             if raw_entries then
@@ -482,15 +528,16 @@ local function capture_blocks_via_safe_hook(designer)
                 end
             end
             captured = list
-            empty_temporary_blueprint_return(bp)
         end)
+        -- Unconditional finally cleanup: ALWAYS empty temporary return arrays even on error paths!
+        if bp_ok and bp ~= nil then
+            empty_temporary_blueprint_return(bp)
+        end
     end
-    local reg_ok, pre_id, post_id = pcall(RegisterHook, hook_path, function() end, post_capture)
-    if not reg_ok or type(pre_id) ~= "number" or type(post_id) ~= "number" then
-        return nil
-    end
+    slot.active = true
     pcall(function() designer:GetBlueprintForSaving(false) end)
-    pcall(UnregisterHook, hook_path, pre_id, post_id)
+    slot.active = false
+    slot.handler = nil
     return captured
 end
 
@@ -556,9 +603,14 @@ function M.snapshot_frame_blocks(designer, options)
         if type(hook_blocks) == "table" then
             return hook_blocks
         end
+        -- On an attached station where Frame.BuildingBlocks was empty and live RegisterHook is available,
+        -- failing capture_blocks_via_safe_hook means we CANNOT prove the station is empty — fail closed!
+        if ok_frame and is_live(frame) and type(RegisterHook) == "function" then
+            return nil, "host_snapshot_hook_failed"
+        end
     end
 
-    -- Empty canvas fallback
+    -- Empty canvas fallback (standalone empty UnattachedBlueprint, or lightweight allow_save_hook=false query)
     if (ok_frame and is_live(frame)) or (ok_unattached and unattached_blocks ~= nil) then
         return {}
     end
@@ -679,27 +731,36 @@ function M.block_id_for_actor(designer, actor, cached_blocks)
     end
 
     -- Tier 4: Compute grid coordinates directly from K2_GetActorLocation() (immune to opaque GridTransform struct!)
+    -- Try Designer-local (0,0,0) origin first (verified from UDesigner::UpdatePreview), then Frame.Actor transform.
     local ok_loc, loc = pcall(function() return actor:K2_GetActorLocation() end)
-    local frame_tf = M.frame_actor_transform(designer)
-    if ok_loc and loc ~= nil and frame_tf then
+    if ok_loc and loc ~= nil then
         local ok_xyz, wx, wy, wz = pcall(function() return loc.X, loc.Y, loc.Z end)
         if ok_xyz and type(wx) == "number" and type(wy) == "number" and type(wz) == "number" then
-            local g = world_to_grid_local(frame_tf.origin, frame_tf.rotation, { X = wx, Y = wy, Z = wz })
-            local best_id, best_dist = nil, 0.75
-            for _, entry in ipairs(blocks) do
-                local cls_ok = want_norm_cls == "" or normalize_block_class(entry.class_name) == want_norm_cls
-                if cls_ok then
-                    local dx = entry.gx - g.gx
-                    local dy = entry.gy - g.gy
-                    local dh = entry.height - g.height
-                    local dist = math.sqrt(dx * dx + dy * dy + dh * dh)
-                    if dist < best_dist then
-                        best_dist = dist
-                        best_id = entry.id
+            local transforms = {
+                { origin = { X = 0, Y = 0, Z = 0 }, rotation = { Yaw = 0, Pitch = 0, Roll = 0 } },
+            }
+            local frame_tf = M.frame_actor_transform(designer)
+            if frame_tf and not frame_tf.standalone then
+                transforms[#transforms + 1] = frame_tf
+            end
+            for _, tf in ipairs(transforms) do
+                local g = world_to_grid_local(tf.origin, tf.rotation, { X = wx, Y = wy, Z = wz })
+                local best_id, best_dist = nil, 0.75
+                for _, entry in ipairs(blocks) do
+                    local cls_ok = want_norm_cls == "" or normalize_block_class(entry.class_name) == want_norm_cls
+                    if cls_ok then
+                        local dx = entry.gx - g.gx
+                        local dy = entry.gy - g.gy
+                        local dh = entry.height - g.height
+                        local dist = math.sqrt(dx * dx + dy * dy + dh * dh)
+                        if dist < best_dist then
+                            best_dist = dist
+                            best_id = entry.id
+                        end
                     end
                 end
+                if best_id then return best_id end
             end
-            if best_id then return best_id end
         end
     end
 
@@ -712,9 +773,16 @@ function M.snapshot_preview_blocks(designer)
     if not ok_arr or previews == nil then return nil end
     local items = read_array_items(previews, 4096)
     if not items or #items == 0 then return {} end
-    local frame_tf = nil
     local result = {}
     for index, preview in ipairs(items) do
+        local preview_actor = nil
+        local ok_pa, pa = pcall(function() return preview.Actor end)
+        if ok_pa and is_live(pa) then
+            preview_actor = pa
+        elseif is_live(preview) then
+            preview_actor = preview
+        end
+
         local cls_name = nil
         local ok_cls, cls = pcall(function() return preview.Class end)
         if ok_cls and native.is_valid(cls) then
@@ -726,40 +794,50 @@ function M.snapshot_preview_blocks(designer)
                 cls_name = native.short_name(bcls)
             end
         end
-        if not cls_name and is_live(preview) then
-            cls_name = native.class_name(preview)
+        if not cls_name and preview_actor then
+            cls_name = native.class_name(preview_actor)
         end
 
         local gx, gy, h, rot = nil, nil, nil, nil
-        local ok_gt, gt = pcall(function() return preview.GridTransform end)
-        if ok_gt and gt ~= nil then
-            local ok_t, tx, ty, th, trot = pcall(function()
-                return gt.GridLocation.X, gt.GridLocation.Y, gt.Height, gt.GridRotation
+        -- Prefer Designer-local Actor world transform when available (always reflects live CursorGridTransform offset!),
+        -- otherwise fall back to preview.GridTransform + designer.CursorGridTransform.
+        if preview_actor then
+            local ok_loc, loc, arot = pcall(function()
+                return preview_actor:K2_GetActorLocation(), preview_actor:K2_GetActorRotation()
             end)
-            if ok_t and type(tx) == "number" and type(ty) == "number" and type(th) == "number" and type(trot) == "number" then
-                gx, gy, h, rot = tx, ty, th, trot % 4
+            if ok_loc and loc ~= nil and arot ~= nil then
+                local ok_xyz, wx, wy, wz, wyaw = pcall(function()
+                    return loc.X, loc.Y, loc.Z, arot.Yaw
+                end)
+                if ok_xyz and type(wx) == "number" and type(wy) == "number" and type(wz) == "number" and type(wyaw) == "number" then
+                    gx = math.floor(wx / 400.0 + 0.5)
+                    gy = math.floor(wy / 400.0 + 0.5)
+                    h = math.floor(wz / 400.0 + 0.5)
+                    rot = math.floor(((wyaw % 360) + 45) / 90) % 4
+                end
             end
         end
 
-        -- Fallback for UE4SS 4.0.0 Actor previews (where GridTransform struct may be opaque): derive grid coords from world transform.
-        if gx == nil and is_live(preview) then
-            frame_tf = frame_tf or M.frame_actor_transform(designer)
-            if frame_tf then
-                local ok_loc, loc, arot = pcall(function()
-                    return preview:K2_GetActorLocation(), preview:K2_GetActorRotation()
+        if gx == nil then
+            local ok_gt, gt = pcall(function() return preview.GridTransform end)
+            if ok_gt and gt ~= nil then
+                local ok_t, tx, ty, th, trot = pcall(function()
+                    return gt.GridLocation.X, gt.GridLocation.Y, gt.Height, gt.GridRotation
                 end)
-                if ok_loc and loc ~= nil and arot ~= nil then
-                    local ok_xyz, wx, wy, wz, wyaw = pcall(function()
-                        return loc.X, loc.Y, loc.Z, arot.Yaw
-                    end)
-                    if ok_xyz and type(wx) == "number" and type(wy) == "number" and type(wz) == "number" and type(wyaw) == "number" then
-                        local g = world_to_grid_local(frame_tf.origin, frame_tf.rotation, { X = wx, Y = wy, Z = wz })
-                        gx = math.floor(g.gx + 0.5)
-                        gy = math.floor(g.gy + 0.5)
-                        h = math.floor(g.height + 0.5)
-                        local rel_yaw = (wyaw - (frame_tf.rotation and frame_tf.rotation.Yaw or 0)) % 360
-                        rot = math.floor((rel_yaw + 45) / 90) % 4
+                if ok_t and type(tx) == "number" and type(ty) == "number" and type(th) == "number" and type(trot) == "number" then
+                    local cx, cy, ch = 0, 0, 0
+                    if #items > 1 then
+                        local ok_c, cgt = pcall(function() return designer.CursorGridTransform end)
+                        if ok_c and cgt ~= nil then
+                            local ok_cc, cgx, cgy, cgh = pcall(function()
+                                return cgt.GridLocation.X, cgt.GridLocation.Y, cgt.Height
+                            end)
+                            if ok_cc and type(cgx) == "number" and type(cgy) == "number" and type(cgh) == "number" then
+                                cx, cy, ch = cgx, cgy, cgh
+                            end
+                        end
                     end
+                    gx, gy, h, rot = tx + cx, ty + cy, th + ch, trot % 4
                 end
             end
         end
@@ -806,7 +884,8 @@ end
 
 -- Synchronizes an authoritative Lua selection list back into native Designer.SelectedActors AND
 -- updates each BuildingBlock's native SetMultiSelected(true/false) highlight so every selected block lights up.
-function M.sync_selection_actors(designer, actors, hud, deselected_actors)
+-- Does NOT force SetDesignerTool(SELECT), allowing seamless Shift/Alt multi-select in normal DEFAULT mode.
+function M.sync_selection_actors(designer, actors, _, deselected_actors)
     if not is_live(designer) then return nil, "invalid_designer" end
     local live_actors = {}
     local seen = {}
@@ -828,9 +907,6 @@ function M.sync_selection_actors(designer, actors, hud, deselected_actors)
             end
         end
     end
-    if #live_actors > 0 then
-        M.activate_select_tool(designer, hud)
-    end
     pcall(function() designer:ResetSelection() end)
     local applied = 0
     for _, actor in ipairs(live_actors) do
@@ -839,6 +915,35 @@ function M.sync_selection_actors(designer, actors, hud, deselected_actors)
         if ok then applied = applied + 1 end
     end
     return live_actors, applied
+end
+
+local MODIFIER_KEY_NAMES = {
+    shift = { "LeftShift", "RightShift" },
+    alt = { "LeftAlt", "RightAlt" },
+    ctrl = { "LeftControl", "RightControl" },
+}
+
+-- Queries UE5 PlayerController:IsInputKeyDown(FKey) directly so Shift/Alt+Left click works reliably
+-- under UE4SS 4.0.0 Win32Async (where RegisterKeyBind on LEFT_MOUSE_BUTTON with modifiers conflicts with bare LMB).
+-- Returns: is_down (boolean), query_succeeded (boolean). Callers must NOT treat a failed query as plain click!
+function M.is_modifier_down(controller, kind)
+    if not is_live(controller) then return false, false end
+    local key_names = MODIFIER_KEY_NAMES[kind]
+    if not key_names then return false, false end
+    local any_ok = false
+    for _, name in ipairs(key_names) do
+        local ok, down = pcall(function()
+            local fname = type(FName) == "function" and FName(name) or name
+            return controller:IsInputKeyDown({ KeyName = fname })
+        end)
+        if ok then
+            any_ok = true
+            if down == true then
+                return true, true
+            end
+        end
+    end
+    return false, any_ok
 end
 
 function M.selected_block_ids(designer)
@@ -851,13 +956,17 @@ function M.selected_block_ids(designer)
         return nil, "selection_limit_exceeded"
     end
     local cached_blocks = nil
+    local snapshot_attempted = false
     local ids, seen = {}, {}
     for index = 1, count do
         local actor = selected[index]
-        local id, id_error = M.block_id_for_actor(designer, actor, cached_blocks)
-        if not id and not cached_blocks then
+        local id, id_error = M.block_id_for_actor(designer, actor, cached_blocks or {})
+        if not id and not snapshot_attempted then
+            snapshot_attempted = true
             cached_blocks = M.snapshot_frame_blocks(designer)
-            id, id_error = M.block_id_for_actor(designer, actor, cached_blocks)
+            if cached_blocks and #cached_blocks > 0 then
+                id, id_error = M.block_id_for_actor(designer, actor, cached_blocks)
+            end
         end
         if not id then
             return nil, id_error
@@ -1002,9 +1111,11 @@ function M.remove_selected_blocks(designer)
     if not actors or #actors == 0 then
         return nil, "empty_selection"
     end
+    local expected = 0
     local removed = 0
     for _, actor in ipairs(actors) do
         if is_live(actor) then
+            expected = expected + 1
             local ok = pcall(function()
                 designer:RemoveBlock(actor)
             end)
@@ -1012,6 +1123,12 @@ function M.remove_selected_blocks(designer)
                 removed = removed + 1
             end
         end
+    end
+    if expected == 0 or removed == 0 then
+        return nil, "remove_selected_failed:0/" .. tostring(expected)
+    end
+    if removed < expected then
+        return nil, "remove_selected_partial:" .. tostring(removed) .. "/" .. tostring(expected)
     end
     pcall(function() designer:ResetSelection() end)
     return removed
@@ -1033,22 +1150,22 @@ local function capture_blueprint(designer, include_machines, consume)
         return nil, "placement_already_active"
     end
 
-    local hook_path = "/Script/MainSequence.Designer:GetBlueprintForSaving"
-    local getter = native.find_type(hook_path)
-    if not getter or native.full_name(getter) ~= "Function " .. hook_path then
-        return nil, "blueprint_getter_unavailable"
+    local slot, slot_err = ensure_save_hook_singleton()
+    if not slot then
+        return nil, slot_err
     end
 
     local triggered = false
     local capture_error
     local captured_counts
     local captured_value
-    local function capture(self, return_param, include_machines)
+    slot.handler = function(self, return_param, include_machines)
         if triggered then
             capture_error = "duplicate_blueprint_capture"
             return
         end
         triggered = true
+        local bp_ok, blueprint = pcall(function() return return_param:Get() end)
         local ok, err = xpcall(function()
             if include_machines:Get() ~= expected then
                 error("unexpected_machine_flag", 0)
@@ -1060,8 +1177,7 @@ local function capture_blueprint(designer, include_machines, consume)
             if target:HasAnyFlags(EObjectFlags.RF_ClassDefaultObject | EObjectFlags.RF_ArchetypeObject) then
                 error("default_capture_target_rejected", 0)
             end
-            local blueprint = return_param:Get()
-            if type(blueprint) ~= "userdata" then
+            if not bp_ok or type(blueprint) ~= "userdata" then
                 error("native_blueprint_not_struct", 0)
             end
             local counts = { #blueprint.Blocks, #blueprint.Connectors, #blueprint.Machines }
@@ -1070,26 +1186,24 @@ local function capture_blueprint(designer, include_machines, consume)
             end
             captured_value = consume(target, blueprint)
             captured_counts = counts
-            empty_temporary_blueprint_return(blueprint)
         end, function(value)
             return type(value) == "string" and value or "native_blueprint_capture_failed"
         end)
+        -- Unconditional finally cleanup: ALWAYS empty temporary return arrays even on error paths!
+        if bp_ok and blueprint ~= nil then
+            empty_temporary_blueprint_return(blueprint)
+        end
         if not ok then
             capture_error = err
         end
     end
 
-    local registered, pre_id, post_id = pcall(RegisterHook, hook_path, function() end, capture)
-    if not registered or type(pre_id) ~= "number" or type(post_id) ~= "number" then
-        return nil, "blueprint_hook_registration_failed"
-    end
+    slot.active = true
     local called, call_error = pcall(function()
         designer:GetBlueprintForSaving(expected)
     end)
-    local unhooked, unhook_error = pcall(UnregisterHook, hook_path, pre_id, post_id)
-    if not unhooked then
-        return nil, "blueprint_hook_cleanup_failed:" .. tostring(unhook_error)
-    end
+    slot.active = false
+    slot.handler = nil
     if not called then
         return nil, "blueprint_getter_failed:" .. tostring(call_error)
     end
@@ -1362,48 +1476,186 @@ local function restore_preview_snapping(handle)
     handle.snapping_changed = false
 end
 
-function M.remove_preview_hook(handle)
+function M.reload_clipboard_preview(designer, blueprint, expected_count)
+    if not is_live(designer) then
+        return nil, "invalid_designer"
+    end
+    local station, station_error = ensure_station(designer)
+    if not station then
+        return nil, station_error
+    end
+    local bp_blocks = #blueprint.Blocks
+    if bp_blocks == 0 then
+        return nil, "empty_blueprint"
+    end
+    pcall(function() designer:Cancel() end)
+    designer:SetClipboard(blueprint)
+    if #designer.Clipboard.Blocks ~= bp_blocks then
+        return nil, "clipboard_reload_failed"
+    end
+    designer:StartPreviewingClipboard()
+    local previews = #designer.PlacementPreviews
+    local want = expected_count or bp_blocks
+    if previews ~= want then
+        pcall(function() designer:Cancel() end)
+        return nil, "preview_count_mismatch:" .. tostring(previews) .. "/" .. tostring(want)
+    end
+    return {
+        previews = previews,
+        valid = designer.bValidPlacement,
+        connected = designer.bPlacementConnected,
+    }
+end
+
+local function ensure_confirm_hook_singleton()
+    if type(RegisterHook) ~= "function" then
+        return nil, "confirm_hook_registration_failed"
+    end
+    local path = "/Script/MainSequence.Designer:Confirm"
+    local getter = native.find_type(path)
+    if not getter or native.full_name(getter) ~= "Function " .. path then
+        return nil, "confirm_function_unavailable"
+    end
+    local reg = get_singleton_hooks()
+    local slot = reg.confirm
+    if slot and slot.register_fn == RegisterHook then
+        return slot
+    end
+    slot = {
+        register_fn = RegisterHook,
+        path = path,
+        active_handle = nil,
+    }
+    local function pre_confirm(self)
+        local handle = slot.active_handle
+        if not handle or not handle.active then return end
+        local designer = handle.designer
+        local target_ok, matches = pcall(function()
+            return self:Get():GetAddress() == designer:GetAddress()
+        end)
+        if not target_ok or not matches then return end
+        if not is_live(designer) then
+            handle.active = false
+            return
+        end
+        handle.blocked_this_call = false
+        handle.pre_confirm_blocks = nil
+        -- Check overlap / snapshot safety BEFORE native C++ UDesigner::Confirm executes!
+        if type(handle.should_block) == "function" then
+            local ok_blk, blocked, reason = pcall(handle.should_block, designer)
+            if not ok_blk or blocked == true then
+                handle.blocked_this_call = true
+                -- Binary-verified (UDesigner::Confirm @ 0x144325e96): Cancel() empties PlacementPreviews,
+                -- causing C++ Confirm to jump straight to return false with ZERO blocks placed!
+                pcall(function() designer:Cancel() end)
+                if type(handle.on_blocked) == "function" then
+                    pcall(handle.on_blocked, reason or "overlap_blocked")
+                end
+                return
+            end
+        end
+        -- Snapshot exact live preview transforms RIGHT BEFORE native Confirm clears PlacementPreviews!
+        handle.pre_confirm_blocks = M.snapshot_preview_blocks(designer)
+    end
+    local function post_confirm(self, return_param)
+        local handle = slot.active_handle
+        if not handle or not handle.active then return end
+        local designer = handle.designer
+        local target_ok, matches = pcall(function()
+            return self:Get():GetAddress() == designer:GetAddress()
+        end)
+        if not target_ok or not matches then return end
+        if handle.blocked_this_call then
+            handle.blocked_this_call = false
+            return
+        end
+        local ok_ret, ret = pcall(function()
+            return return_param and return_param:Get()
+        end)
+        local confirmed = ok_ret and ret == true
+        local snapshot = handle.pre_confirm_blocks
+        handle.pre_confirm_blocks = nil
+        if type(handle.on_result) == "function" then
+            pcall(handle.on_result, confirmed, snapshot)
+        end
+    end
+    local registered, pre_id, post_id = pcall(RegisterHook, path, pre_confirm, post_confirm)
+    if not registered or type(pre_id) ~= "number" or type(post_id) ~= "number" then
+        return nil, "confirm_hook_registration_failed"
+    end
+    slot.pre_id = pre_id
+    slot.post_id = post_id
+    reg.confirm = slot
+    return slot
+end
+
+function M.remove_confirm_hook(handle)
     if type(handle) ~= "table" or handle.removed then
         return true
     end
     handle.active = false
     handle.removed = true
-    restore_preview_snapping(handle)
-    local ok, err = pcall(UnregisterHook, handle.path, handle.pre_id, handle.post_id)
-    if not ok then
-        return nil, "preview_hook_cleanup_failed:" .. tostring(err)
+    local reg = get_singleton_hooks()
+    if reg.confirm and reg.confirm.active_handle == handle then
+        reg.confirm.active_handle = nil
     end
-    return not handle.last_error, handle.last_error
+    return true
 end
 
-function M.install_preview_hook(designer, resolver)
+function M.install_confirm_hook(designer, callbacks)
     if not is_live(designer) then
         return nil, "invalid_designer"
     end
-    if type(resolver) ~= "function" then
-        return nil, "invalid_preview_resolver"
+    callbacks = callbacks or {}
+    local slot, slot_err = ensure_confirm_hook_singleton()
+    if not slot then
+        return nil, slot_err
+    end
+    if slot.active_handle and not slot.active_handle.removed then
+        M.remove_confirm_hook(slot.active_handle)
+    end
+    local handle = {
+        designer = designer,
+        path = slot.path,
+        active = true,
+        removed = false,
+        should_block = callbacks.should_block,
+        on_blocked = callbacks.on_blocked,
+        on_result = callbacks.on_result,
+        blocked_this_call = false,
+        pre_confirm_blocks = nil,
+        pre_id = slot.pre_id,
+        post_id = slot.post_id,
+    }
+    slot.active_handle = handle
+    return handle
+end
+
+local function ensure_preview_hook_singleton()
+    if type(RegisterHook) ~= "function" then
+        return nil, "preview_hook_registration_failed"
     end
     local path = "/Script/MainSequence.Designer:UpdatePreview"
     local getter = native.find_type(path)
     if not getter or native.full_name(getter) ~= "Function " .. path then
         return nil, "preview_function_unavailable"
     end
-    local snapping_ok, original_snapping = pcall(function()
-        return designer.bSnapping
-    end)
-    if not snapping_ok or type(original_snapping) ~= "boolean" then
-        return nil, "preview_snapping_unavailable"
+    local reg = get_singleton_hooks()
+    local slot = reg.preview
+    -- Register ONCE per RegisterHook identity (never repeatedly RegisterHook/UnregisterHook on UpdatePreview,
+    -- which corrupts UE4SS 4.0.0 Lua callback refs and causes AV at 0x18).
+    if slot and slot.register_fn == RegisterHook then
+        return slot
     end
-    local handle = {
-        designer = designer,
+    slot = {
+        register_fn = RegisterHook,
         path = path,
-        active = true,
-        removed = false,
-        original_snapping = original_snapping,
-        snapping_changed = false,
+        active_handle = nil,
     }
-    local function pre_hook(self, intersect_val, hit_val)
-        if not handle.active then return end
+    local function pre_dispatch(self, intersect_val, hit_val)
+        local handle = slot.active_handle
+        if not handle or not handle.active then return end
+        local designer = handle.designer
         local target_ok, matches = pcall(function()
             return self:Get():GetAddress() == designer:GetAddress()
         end)
@@ -1413,15 +1665,14 @@ function M.install_preview_hook(designer, resolver)
             return
         end
         local ok, result = xpcall(function()
-            return resolver(designer, intersect_val, hit_val)
+            return handle.resolver(designer, intersect_val, hit_val)
         end, debug.traceback)
         if not ok or type(result) ~= "table" then
             handle.last_error = "preview_resolver_failed:" .. tostring(result)
             restore_preview_snapping(handle)
             return
         end
-        if result.suppress_snapping == true and original_snapping then
-            -- Call SetSnapping(false) AT MOST ONCE to avoid re-entrant ProcessEvent calls 60x/sec inside UpdatePreview!
+        if result.suppress_snapping == true and handle.original_snapping then
             if not handle.snapping_changed then
                 local snapped, snap_error = pcall(function()
                     designer:SetSnapping(false)
@@ -1446,12 +1697,62 @@ function M.install_preview_hook(designer, resolver)
             restore_preview_snapping(handle)
         end
     end
-    local registered, pre_id, post_id = pcall(RegisterHook, path, pre_hook, function() end)
+    local registered, pre_id, post_id = pcall(RegisterHook, path, pre_dispatch, function() end)
     if not registered or type(pre_id) ~= "number" or type(post_id) ~= "number" then
         return nil, "preview_hook_registration_failed"
     end
-    handle.pre_id = pre_id
-    handle.post_id = post_id
+    slot.pre_id = pre_id
+    slot.post_id = post_id
+    reg.preview = slot
+    return slot
+end
+
+function M.remove_preview_hook(handle)
+    if type(handle) ~= "table" or handle.removed then
+        return true
+    end
+    handle.active = false
+    handle.removed = true
+    restore_preview_snapping(handle)
+    local reg = get_singleton_hooks()
+    if reg.preview and reg.preview.active_handle == handle then
+        reg.preview.active_handle = nil
+    end
+    return not handle.last_error, handle.last_error
+end
+
+function M.install_preview_hook(designer, resolver)
+    if not is_live(designer) then
+        return nil, "invalid_designer"
+    end
+    if type(resolver) ~= "function" then
+        return nil, "invalid_preview_resolver"
+    end
+    local slot, slot_err = ensure_preview_hook_singleton()
+    if not slot then
+        return nil, slot_err
+    end
+    local snapping_ok, original_snapping = pcall(function()
+        return designer.bSnapping
+    end)
+    if not snapping_ok or type(original_snapping) ~= "boolean" then
+        return nil, "preview_snapping_unavailable"
+    end
+    if slot.active_handle and not slot.active_handle.removed then
+        M.remove_preview_hook(slot.active_handle)
+    end
+    local handle = {
+        designer = designer,
+        path = slot.path,
+        resolver = resolver,
+        active = true,
+        removed = false,
+        original_snapping = original_snapping,
+        snapping_changed = false,
+        pre_id = slot.pre_id,
+        post_id = slot.post_id,
+    }
+    slot.active_handle = handle
     return handle
 end
 
@@ -1469,7 +1770,19 @@ local function preview_action(designer, method)
 end
 
 function M.confirm_preview(designer)
-    return preview_action(designer, "Confirm")
+    if not is_live(designer) then
+        return nil, "invalid_designer"
+    end
+    local ok, result = pcall(function()
+        return designer:Confirm()
+    end)
+    if not ok then
+        return nil, "Confirm_failed:" .. tostring(result)
+    end
+    if result == false then
+        return false, "confirm_rejected"
+    end
+    return true
 end
 
 function M.cancel_preview(designer)

@@ -102,6 +102,7 @@ pub struct NativeMachineBuildStep {
     pub palette_id: Option<i32>,
     pub underground_length: Option<i32>,
     pub recipe_id: Option<String>,
+    pub disabled_ports: Option<Vec<i32>>,
     pub config_kind: MachineConfigKind,
     pub raw_config_hex: String,
     pub splitter: Option<NativeSplitterBuildConfig>,
@@ -821,6 +822,9 @@ fn regular_build_step(building: &PlacedBuilding) -> Result<NativeMachineBuildSte
         palette_id: building.palette_id,
         underground_length: None,
         recipe_id: building.recipe_id.clone(),
+        disabled_ports: (config_kind == MachineConfigKind::Assembler)
+            .then(|| building.disabled_ports.clone())
+            .flatten(),
         config_kind,
         raw_config_hex: hex_encode(&raw_config),
         splitter,
@@ -856,6 +860,7 @@ fn underground_build_step(
         palette_id: input.palette_id.or(output.palette_id),
         underground_length: Some(length),
         recipe_id: input.recipe_id.clone(),
+        disabled_ports: None,
         config_kind: MachineConfigKind::Underground,
         raw_config_hex: hex_encode(&encode_underground_length(length)),
         splitter: None,

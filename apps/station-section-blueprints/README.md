@@ -37,16 +37,20 @@ pwsh -NoProfile -File apps/station-section-blueprints/scripts/start-debug.ps1 -S
 
 ## 核心操作与快捷键
 
-- **免切模式直接多选与 `Ctrl+C` / `Ctrl+X` / `Ctrl+V`**：在原生规划界面内随时按住 `Shift + 左键` 点击模块即可直接多选/取消（无需先手动切换选择工具）；按 **`Ctrl+C`** 复制选中局部（自动带室内机台），按 **`Ctrl+X`** 剪切选中局部（仅在复制成功后移除原积木），按 **`Ctrl+V`** 立即启动局部预览粘贴；也可点顶栏「保存局部蓝图」命名存入局部蓝图库（双写 Canonical JSON v2 与原生 `.sav`，自动剔除跨边界建筑并报告数量）。
-- **固定 `height=0` 锚点 + 全程微调（锁定前后一致）**：无论是 `Ctrl+V` 还是从「局部蓝图库」粘贴，鼠标始终稳稳抓在蓝图 `0` 高度的固定基准点上，在 16m 网格平滑跟随；**无论按 `H` 锁定前还是锁定后**，都可随时用 **方向键（`↑`/`↓`/`←`/`→`）** 沿相机朝向微调 ±16m、用 **`[` / `]`**（或 `PageDown`/`PageUp`）升降 ±1 层（±8m）、用 **`R`** 绕锚点原地顺时针旋转 90°（含室内机台时禁用镜像 `F` 保护端口手性）。
+- **无缝多选与 `Ctrl+C` / `Ctrl+X` / `Ctrl+V`**：在原生规划界面内无需切专用模式，随时 **`Shift + 左键`** 幂等加选、**`Alt + 左键`** 反选移除、普通左键单选或点空白清空；按 **`Ctrl+C`** 复制选中局部（自动带室内机台）并**立即进入手持蓝图虚影预览**，按 **`Ctrl+X`** 在确认全部移除原积木后立即进入手持预览，按 **`Ctrl+V`** 再次从剪贴板取出预览；也可点顶栏「保存局部蓝图」命名存入局部蓝图库（双写 Canonical JSON v2 与原生 `.sav`，自动剔除跨边界建筑并报告数量）。
+- **固定 `height=0` 锚点 + 独立微调 + 真多块 90° 旋转**：蓝图虚影固定在 Designer 本地 `height=0` 基准平面随鼠标 16m 网格平滑平移，完全与 `WASD` 移动镜头解耦；**锁定前后**都可随时用 **方向键（`↑`/`↓`/`←`/`→`）** 沿相机朝向微调 ±16m、用 **`[` / `]`**（或 `PageDown`/`PageUp`）升降 ±1 层（±8m）、用 **`R`** 通过 `ms-blueprint-codec` 重载真 90° 旋转虚影（彻底绕过原版 `UDesigner::Rotate` 仅支持单块的限制；含室内机台时禁用镜像 `F` 保护端口手性）。
+- **原生 `Confirm` 前置硬拦截防重叠**：挂载单例 `Designer:Confirm` 钩子，无论是左键还是 `Enter` 确认，只要与宿主空间站模块发生 3D AABB 重叠（或宿主占位未完整读取 / 含未知模块），都在原生 C++ 落盘前自动取消并恢复虚影，零重叠落盘。
 - **`H` 锁定自由观察 3D 视角**：按 `H` 或鼠标中键冻结鼠标基准点，即可自由旋转/平移 3D 视角检查多层阳台与接口对齐，同时继续用方向键、`[`/`]`、`R` 微调，按 `Enter` 或左键确认、再按 `H` 解锁。
-- **两阶段室内机台搭建**：壳体确认并应用改动退出规划界面后，世界 HUD 弹出炭灰琥珀金风格「待建室内机台」确认条，点击「开始搭建」后先执行 1m 占用栅格防重叠拦截，再通过原生 `AddBuildCommand` 与强类型 `AddInputCommand` 分批建造并还原配方、地下带长度、分流器优先级与过滤槽（完全服从原生生存材料与科技校验，零作弊）。
+- **退出自动两阶段室内机台搭建**：壳体确认并点击「应用更改」退出规划界面后，自动等待空间站实体就绪并分批通过原生 `AddBuildCommand` 与强类型 `AddInputCommand` 还原室内机台及配方、禁用端口、地下带长度、分流器优先级与过滤槽、容器物流过滤与真实数量、传送器标签、非零调色板（完全服从原生生存材料与科技校验，零作弊；若实体暂未就绪则保留底部「开始搭建」确认条）。
 
 ## 当前实测状态
 
-- **Build `26639889` 全链路实机通过**：36/36 Lua 行为单测 + 15/15 Rust 编解码测试；原生设计器严格会话、`Shift+左键` 增删复选、含机器双协议保存与删除、`UpdatePreview` 钩子接管与 `bSnapping` 恢复、UI 挂载与 15 项快捷键注册；空背包生存材料门禁拦截、1m 防重叠拦截、以及精炼厂配方（`REC_HydrogenFuel`）、二级地下带长度（`Length=6`）与二级分流器优先级/过滤槽（`PriorityOutputIndex=2`, `ITEM_HydrogenFuel`）逐机回读。
-- **Build `26885430` + UE4SS `4.0.0`**：已实测定位并修复两处兼容性崩溃：① `find_session` 全量 `ForEachUObject` 启动崩溃（改为定向 `FindAllOf`）；② 点击「局部蓝图库」触发 `EXCEPTION_ACCESS_VIOLATION (0x9f80)`（移除原生 `OpenButton.OnPressed:Broadcast()` 广播及跨 `WidgetTree` 劫持，改为复用 `WBP_Text_C` / `WBP_Button_Text_C` 的同树原生风格悬浮抽屉 + 右上角带 TTL 进度条提示系统）；Build `26885430` 完整交互与新增内容兼容性待后续按需复测。
-- **待继续复测边界**：`MachinePortInput` 端口开关、`SetPaletteInput` 非零调色板、`LogisticFilterInput`、`SetTextInputCommand`、`CreativeContainerInput` 的逐项真机回读，以及多人联机同步边界。
+- **自动化验证**：49/49 Lua 行为单测 + 18/18 `luac -p` 语法检查 + 16/16 Rust 编解码测试全部通过。
+- **Build `26885430` + UE4SS `4.0.0` 加固**：
+  - 修复无缝多选（单 `LMB` 回调 + `IsInputKeyDown` 查询，查询异常不误清选区）、`Ctrl+C`/`Ctrl+X` 即刻手持虚影、多块 `R` 旋转重载与失败自动回滚；
+  - 挂载单例 `UpdatePreview` / `Confirm` / `GetBlueprintForSaving` 钩子（避免 UE4SS 4.0.0 重复注/解钩子导致 `0x18` 崩溃），并在错误路径强制清空临时 `GreyscaleValues` / `Blocks`；
+  - 二进制核验并修复 `MachinePortInput:TogglePortEnabled`、容器物流过滤真实 `Amount`、以及 `Assembler` 顶层 `disabled_ports` 保留；
+  - 完整真机交互与全类建筑配置回读（见 `test-blueprints/README.md`）持续按地毯式清单核验中。
 
 ## 安装、单元测试与打包
 

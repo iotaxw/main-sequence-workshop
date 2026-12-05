@@ -215,6 +215,41 @@ function M.transform_section(input_json_path, transform, output_plan_path)
     return plan, summary
 end
 
+function M.transform_section_to_sav(input_json_path, transform, output_sav_path)
+    if not valid_path(input_json_path) or not valid_path(output_sav_path) then
+        return nil, "invalid_path"
+    end
+    if input_json_path == output_sav_path then
+        return nil, "input_output_must_differ"
+    end
+    if type(transform) ~= "table" then
+        return nil, "invalid_transform"
+    end
+    local values = {}
+    for _, field in ipairs({ "dgx", "dgy", "dfloor", "drot" }) do
+        local value = transform[field]
+        if type(value) ~= "number" or value % 1 ~= 0 or value < -2147483648 or value > 2147483647 then
+            return nil, "invalid_transform_" .. field
+        end
+        values[field] = value
+    end
+    if values.drot < 0 or values.drot > 3 then
+        return nil, "invalid_transform_drot"
+    end
+    local summary, summary_error = run_codec({
+        "transform-section", "--input", input_json_path,
+        "--dx", string.format("%.0f", values.dgx),
+        "--dy", string.format("%.0f", values.dgy),
+        "--dfloor", string.format("%.0f", values.dfloor),
+        "--drot", string.format("%.0f", values.drot),
+        "--output-sav", output_sav_path,
+    }, "transform_section_sav")
+    if not summary then
+        return nil, summary_error
+    end
+    return summary
+end
+
 local function verify_handle(handle, selected, expected_count, expected_machines)
     if type(handle) ~= "table" or type(handle.blueprint) ~= "userdata" then
         return nil, "local_load_failed"

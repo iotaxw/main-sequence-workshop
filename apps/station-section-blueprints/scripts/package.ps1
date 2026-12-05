@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.0-dev',
+    [string]$Version = '0.2.0',
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '../dist')
 )
 
@@ -31,7 +31,7 @@ New-Item -ItemType Directory -Path $binariesTarget -Force | Out-Null
 Copy-Item -LiteralPath $payload -Destination $binariesTarget
 
 Get-ChildItem -LiteralPath $source -Recurse -File -Filter '*.lua' | Where-Object {
-    $_.Name -notin @('ssb_dev_runner.lua', 'ssb_designer_probe.lua', 'ssb_probe.lua', 'ssb_debug_sandbox.lua')
+    $_.Name -notin @('ssb_dev_runner.lua', 'ssb_designer_probe.lua', 'ssb_probe.lua', 'ssb_debug_sandbox.lua', 'ssb_blueprint.lua')
 } | ForEach-Object {
     $relative = [IO.Path]::GetRelativePath($source, $_.FullName)
     $destination = Join-Path $scriptsTarget $relative
