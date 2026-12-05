@@ -46,6 +46,7 @@ import {
   updateModuleConfigCmd,
 } from './core/commands';
 import {
+  clampFocusFloor,
   findBuildingAtCell,
   findModuleAtWorldPoint,
   getBuildingSizeCells,
@@ -1581,10 +1582,10 @@ export const App: React.FC = () => {
           exitCleanView();
         } else if (lower === 'e') {
           e.preventDefault();
-          setFocusFloor((f) => Math.min(8, f + 1));
+          setFocusFloor((f) => clampFocusFloor(f + 1));
         } else if (lower === 'q') {
           e.preventDefault();
-          setFocusFloor((f) => Math.max(-2, f - 1));
+          setFocusFloor((f) => clampFocusFloor(f - 1));
         } else if (lower === 'v') {
           e.preventDefault();
           setOtherLayerMode(cycleOtherLayerMode);
@@ -1671,12 +1672,12 @@ export const App: React.FC = () => {
       }
       if (lower === 'e') {
         e.preventDefault();
-        setFocusFloor((f) => Math.min(8, f + 1));
+        setFocusFloor((f) => clampFocusFloor(f + 1));
         return;
       }
       if (lower === 'q') {
         e.preventDefault();
-        setFocusFloor((f) => Math.max(-2, f - 1));
+        setFocusFloor((f) => clampFocusFloor(f - 1));
         return;
       }
       if (lower === 'v') {
@@ -2960,7 +2961,7 @@ export const App: React.FC = () => {
         if (Math.abs(wheelFloorAccumRef.current) >= threshold) {
           const step = wheelFloorAccumRef.current < 0 ? 1 : -1;
           wheelFloorAccumRef.current = 0;
-          setFocusFloor((f) => Math.max(-2, Math.min(8, f + step)));
+          setFocusFloor((f) => clampFocusFloor(f + step));
         }
         return;
       }

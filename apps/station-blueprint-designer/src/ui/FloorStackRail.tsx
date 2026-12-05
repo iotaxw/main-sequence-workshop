@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { getModuleDef } from '../core/catalog';
+import { clampFocusFloor, MAX_FOCUS_FLOOR, MIN_FOCUS_FLOOR } from '../core/geometry';
 import { formatFloorTag, useI18n } from '../core/i18n';
 import type { BlueprintDocument, OtherLayerMode } from '../core/types';
 
@@ -49,15 +50,20 @@ export const FloorStackRail: React.FC<FloorStackRailProps> = ({
   }, [doc.modules, doc.buildings]);
 
   const floors = useMemo(() => {
-    const low = Math.max(-2, Math.min(minFloor, focusFloor, 0));
-    const high = Math.min(8, Math.max(maxFloor, focusFloor, 1));
+    const low = Math.min(minFloor, focusFloor, 0);
+    const high = Math.max(maxFloor, focusFloor, 1);
     const list: number[] = [];
     for (let f = high; f >= low; f--) list.push(f);
     return list;
   }, [minFloor, maxFloor, focusFloor]);
 
-  const canStepUp = focusFloor < 8;
-  const canStepDown = focusFloor > -2;
+  const activePillRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    activePillRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusFloor]);
+
+  const canStepUp = focusFloor < MAX_FOCUS_FLOOR;
+  const canStepDown = focusFloor > MIN_FOCUS_FLOOR;
 
   const isShip = doc.category === 'ship';
   const eyeTitle =
@@ -101,7 +107,7 @@ export const FloorStackRail: React.FC<FloorStackRailProps> = ({
         type="button"
         className="floor-rail-step"
         disabled={!canStepUp}
-        onClick={() => onSelectFloor(Math.min(8, focusFloor + 1))}
+        onClick={() => onSelectFloor(clampFocusFloor(focusFloor + 1))}
         title={t('升一层 (E)', 'Floor up (E)')}
       >
         ▲
@@ -126,6 +132,7 @@ export const FloorStackRail: React.FC<FloorStackRailProps> = ({
           return (
             <button
               key={f}
+              ref={isCurrent ? activePillRef : undefined}
               type="button"
               className={`floor-rail-pill ${isCurrent ? 'active' : ''} ${hasContent ? 'populated' : ''} ${
                 isHiddenFloor ? 'dimmed' : isGhostedFloor ? 'ghosted' : ''
@@ -144,7 +151,7 @@ export const FloorStackRail: React.FC<FloorStackRailProps> = ({
         type="button"
         className="floor-rail-step"
         disabled={!canStepDown}
-        onClick={() => onSelectFloor(Math.max(-2, focusFloor - 1))}
+        onClick={() => onSelectFloor(clampFocusFloor(focusFloor - 1))}
         title={t('降一层 (Q)', 'Floor down (Q)')}
       >
         ▼

@@ -74,10 +74,13 @@ import {
   validateStampBlueprintPlacement,
 } from './commands';
 import {
+  MAX_FOCUS_FLOOR,
+  MIN_FOCUS_FLOOR,
   SHIP_FLOOR_HEIGHT_M,
   SHIP_FLOOR_VISUAL_SPACING,
   SHIP_UNIT_M,
   areWorldConnectorsMated,
+  clampFocusFloor,
   collectOpenGhostConnectors,
   computeUndergroundLinks,
   findMatchedDockConnectors,
@@ -4166,5 +4169,22 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
       boxSelectEntities(stDoc, stBox, { viewMode: 'station', focusFloor: 1, otherLayerMode: 'full', layerMode: 'visible' })
         .moduleIds.length
     ).toBe(3);
+
+    // Deep negative & high floors (B3/B5/L12) are unconstrained by legacy [-2, 8] clamps
+    expect(clampFocusFloor(-3)).toBe(-3);
+    expect(clampFocusFloor(-10)).toBe(-10);
+    expect(clampFocusFloor(12)).toBe(12);
+    expect(clampFocusFloor(MIN_FOCUS_FLOOR - 20)).toBe(MIN_FOCUS_FLOOR);
+    expect(clampFocusFloor(MAX_FOCUS_FLOOR + 20)).toBe(MAX_FOCUS_FLOOR);
+
+    let deepDoc = createEmptyBlueprint('深地下空间站', 'station');
+    deepDoc = placeModuleCmd(deepDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: -5, rotation: 0 }).doc;
+    deepDoc = placeBuildingCmd(deepDoc, { type: 'DAT_Refinery', x: 4, y: 4, floor: -5, rotation: 0 }).doc;
+    expect(deepDoc.modules.length).toBe(1);
+    expect(deepDoc.buildings.length).toBe(1);
+    expect(
+      boxSelectEntities(deepDoc, stBox, { viewMode: 'building', focusFloor: -5, otherLayerMode: 'solo', layerMode: 'visible' })
+        .buildingIds.length
+    ).toBe(1);
   });
 });

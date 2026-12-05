@@ -2714,7 +2714,7 @@ textarea {
 }
 
 .floor-rail-eye {
-  width: 34px;
+  width: 36px;
   height: 24px;
   display: inline-flex;
   align-items: center;
@@ -2749,7 +2749,7 @@ textarea {
 }
 
 .floor-rail-step {
-  width: 34px;
+  width: 36px;
   height: 18px;
   display: inline-flex;
   align-items: center;
@@ -2790,13 +2790,13 @@ textarea {
 
 .floor-rail-pill {
   position: relative;
-  width: 34px;
+  width: 36px;
   height: 24px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;

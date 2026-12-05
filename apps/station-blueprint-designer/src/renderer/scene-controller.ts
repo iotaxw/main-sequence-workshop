@@ -3834,14 +3834,25 @@ export class CadSceneController {
 
     let lowFloor = state.focusFloor;
     let highFloor = state.focusFloor;
-    if (state.selectionLayerMode === 'visible') {
-      if (state.otherLayerMode !== 'solo') {
-        lowFloor = Math.min(0, state.focusFloor);
-        highFloor = Math.max(state.focusFloor + 2, 2);
+    if (
+      state.selectionLayerMode === 'all' ||
+      (state.selectionLayerMode === 'visible' && state.otherLayerMode !== 'solo')
+    ) {
+      let docMin = Math.min(0, state.focusFloor);
+      let docMax = Math.max(state.focusFloor + 2, state.selectionLayerMode === 'all' ? 3 : 2);
+      for (let i = 0; i < state.doc.modules.length; i++) {
+        const m = state.doc.modules[i];
+        const span = getModuleDef(m.type)?.sizeUnits[2] ?? 1;
+        if (m.floor < docMin) docMin = m.floor;
+        if (m.floor + span - 1 > docMax) docMax = m.floor + span - 1;
       }
-    } else if (state.selectionLayerMode === 'all') {
-      lowFloor = Math.min(0, state.focusFloor);
-      highFloor = Math.max(state.focusFloor + 2, 3);
+      for (let i = 0; i < state.doc.buildings.length; i++) {
+        const f = state.doc.buildings[i].floor;
+        if (f < docMin) docMin = f;
+        if (f > docMax) docMax = f;
+      }
+      lowFloor = docMin;
+      highFloor = docMax;
     }
 
     const y0 = lowFloor * this.activeFloorSpacing - 0.05;

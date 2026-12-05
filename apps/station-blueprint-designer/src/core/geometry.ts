@@ -20,6 +20,13 @@ export const SHIP_UNIT_M = 8; // 1 ship grid unit = 8 meters (exact half of stat
 export const SHIP_FLOOR_HEIGHT_M = 4; // 1 ship deck = 4 meters (exact half of station floor)
 export const SHIP_FLOOR_VISUAL_SPACING = 4.0; // Exact native 4.0m deck height so hull & top/bottom attachments dock flush
 export const BUILDING_CHUNK_SIZE_M = 64; // 64m spatial chunk size for incremental rendering & box queries
+/** Generous interactive floor clamp (native GridTransform.Height is signed i32 with no B2/L8 limit) */
+export const MIN_FOCUS_FLOOR = -64;
+export const MAX_FOCUS_FLOOR = 64;
+
+export function clampFocusFloor(floor: number): number {
+  return Math.max(MIN_FOCUS_FLOOR, Math.min(MAX_FOCUS_FLOOR, Math.trunc(floor)));
+}
 
 export interface FrameGridSpec {
   category: BlueprintCategory;
