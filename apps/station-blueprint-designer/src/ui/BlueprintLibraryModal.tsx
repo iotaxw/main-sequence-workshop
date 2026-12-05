@@ -60,6 +60,57 @@ function collectFolders(nodes: LibraryNode[]): LibraryFolderEntry[] {
   return nodes.filter((n): n is LibraryFolderEntry => n.kind === 'folder');
 }
 
+function findDirectChildren(
+  nodes: LibraryNode[],
+  folderPath: string
+): { folders: LibraryFolderEntry[]; files: LibraryFileEntry[] } {
+  let targetList: LibraryNode[] = nodes;
+  if (folderPath) {
+    const findNode = (list: LibraryNode[]): LibraryNode[] | null => {
+      for (const n of list) {
+        if (n.kind === 'folder') {
+          if (n.path === folderPath) return n.children;
+          if (folderPath.startsWith(`${n.path}/`)) {
+            const sub = findNode(n.children);
+            if (sub) return sub;
+          }
+        }
+      }
+      return null;
+    };
+    targetList = findNode(nodes) ?? [];
+  }
+  const folders: LibraryFolderEntry[] = [];
+  const files: LibraryFileEntry[] = [];
+  for (const n of targetList) {
+    if (n.kind === 'folder') folders.push(n);
+    else files.push(n);
+  }
+  return { folders, files };
+}
+
+function filterTreeByQuery(nodes: LibraryNode[], q: string): LibraryNode[] {
+  const out: LibraryNode[] = [];
+  for (const n of nodes) {
+    if (n.kind === 'file') {
+      if (
+        n.name.toLowerCase().includes(q) ||
+        n.blueprintName.toLowerCase().includes(q) ||
+        n.path.toLowerCase().includes(q)
+      ) {
+        out.push(n);
+      }
+    } else {
+      const folderMatch = n.name.toLowerCase().includes(q) || n.path.toLowerCase().includes(q);
+      const filteredChildren = folderMatch ? n.children : filterTreeByQuery(n.children, q);
+      if (folderMatch || filteredChildren.length > 0) {
+        out.push({ ...n, children: filteredChildren });
+      }
+    }
+  }
+  return out;
+}
+
 export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
   open,
   mobile = false,
@@ -88,6 +139,7 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
 }) => {
   const { isEn, t } = useI18n();
   const [selectedFolder, setSelectedFolder] = useState<string>('');
+  const [mobileView, setMobileView] = useState<'tree' | 'grid'>('tree');
   const [search, setSearch] = useState('');
   const [dragPath, setDragPath] = useState<string | null>(null);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
@@ -114,21 +166,47 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
   }, [open, mobile]);
 
   const totalCount = useMemo(() => countLibraryFiles(tree), [tree]);
+  const queryNorm = search.trim().toLowerCase();
+
+  // Mobile drill-down grid uses direct children when not searching (eliminates flat 192-card dump & flat pill strip!)
+  const directChildren = useMemo(
+    () => findDirectChildren(tree, selectedFolder),
+    [tree, selectedFolder]
+  );
 
   const visibleFiles = useMemo(() => {
+    if (mobile && mobileView === 'grid' && !queryNorm) {
+      return directChildren.files;
+    }
     const base = collectFilesInFolder(tree, selectedFolder);
-    const q = search.trim().toLowerCase();
-    if (!q) return base;
+    if (!queryNorm) return base;
     return base.filter(
       (f) =>
-        f.name.toLowerCase().includes(q) ||
-        f.blueprintName.toLowerCase().includes(q) ||
-        f.path.toLowerCase().includes(q)
+        f.name.toLowerCase().includes(queryNorm) ||
+        f.blueprintName.toLowerCase().includes(queryNorm) ||
+        f.path.toLowerCase().includes(queryNorm)
     );
-  }, [tree, selectedFolder, search]);
+  }, [tree, selectedFolder, queryNorm, mobile, mobileView, directChildren.files]);
+
+  const filteredTree = useMemo(
+    () => (queryNorm ? filterTreeByQuery(tree, queryNorm) : tree),
+    [tree, queryNorm]
+  );
+
+  const breadcrumbs = useMemo(() => {
+    if (!selectedFolder) return [];
+    const segs = selectedFolder.split('/').filter(Boolean);
+    return segs.map((name, idx) => ({
+      name,
+      path: segs.slice(0, idx + 1).join('/'),
+    }));
+  }, [selectedFolder]);
+
+  // Only preload thumbnail docs when grid cards are actually displayed (saves bandwidth & battery on mobile tree!)
+  const needsThumbnails = open && (!mobile || mobileView === 'grid');
 
   useEffect(() => {
-    if (!open) return;
+    if (!needsThumbnails) return;
     let cancelled = false;
     const keyOf = (f: LibraryFileEntry) => `${f.path}@${f.contentHash ?? f.updatedAt}`;
     const queue = visibleFiles.filter((f) => !docCache[keyOf(f)]);
@@ -169,15 +247,30 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, visibleFiles, driver, docCache]);
+  }, [needsThumbnails, visibleFiles, driver, docCache]);
 
   if (!open) return null;
 
-  const renderFolderTree = (folders: LibraryFolderEntry[], depth: number): React.ReactNode =>
+  const formatFileMeta = (file: LibraryFileEntry, loadedDoc: BlueprintDocument | null): string => {
+    const isShipCard = (loadedDoc?.category ?? file.category) === 'ship';
+    const modCount = loadedDoc ? loadedDoc.modules.length : file.moduleCount;
+    const bldCount = loadedDoc ? loadedDoc.buildings.length : file.buildingCount;
+    if (isShipCard) {
+      return isEn
+        ? `Ship · ${modCount}M${file.totalWeightT ? ` · ${file.totalWeightT}t` : ''}`
+        : `飞船 · ${modCount}模${file.totalWeightT ? ` · ${file.totalWeightT}t` : ''}`;
+    }
+    if (modCount > 0 || bldCount > 0) {
+      return isEn ? `${modCount}M · ${bldCount}B` : `${modCount}模 · ${bldCount}建`;
+    }
+    return '—';
+  };
+
+  const renderDesktopFolderTree = (folders: LibraryFolderEntry[], depth: number): React.ReactNode =>
     folders.map((folder) => {
       const subFolders = collectFolders(folder.children);
       const hasSubFolders = subFolders.length > 0;
-      const isExpanded = mobile || Boolean(expandedFolders[folder.path]);
+      const isExpanded = Boolean(expandedFolders[folder.path]);
       const isSelected = selectedFolder === folder.path;
       const isDrop = dropFolder === folder.path;
       const count = countLibraryFiles(folder.children);
@@ -199,23 +292,22 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
               setDragPath(null);
             }}
           >
-            {!mobile &&
-              (hasSubFolders ? (
-                <button
-                  type="button"
-                  className="bpm-folder-caret"
-                  aria-label={isExpanded ? t('折叠文件夹', 'Collapse folder') : t('展开文件夹', 'Expand folder')}
-                  aria-expanded={isExpanded}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleFolderExpanded(folder.path);
-                  }}
-                >
-                  {isExpanded ? '▾' : '▸'}
-                </button>
-              ) : (
-                <span className="bpm-folder-caret spacer" aria-hidden="true" />
-              ))}
+            {hasSubFolders ? (
+              <button
+                type="button"
+                className="bpm-folder-caret"
+                aria-label={isExpanded ? t('折叠文件夹', 'Collapse folder') : t('展开文件夹', 'Expand folder')}
+                aria-expanded={isExpanded}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFolderExpanded(folder.path);
+                }}
+              >
+                {isExpanded ? '▾' : '▸'}
+              </button>
+            ) : (
+              <span className="bpm-folder-caret spacer" aria-hidden="true" />
+            )}
             <span className="bpm-folder-name" title={folder.path}>
               {folder.name}
             </span>
@@ -244,10 +336,146 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
               </button>
             </span>
           </div>
-          {hasSubFolders && isExpanded && renderFolderTree(subFolders, depth + 1)}
+          {hasSubFolders && isExpanded && renderDesktopFolderTree(subFolders, depth + 1)}
         </div>
       );
     });
+
+  // Mobile tree view mirrors desktop LibrarySidebar's clean collapsible hierarchy with touch-friendly rows
+  const renderMobileTreeNodes = (nodes: LibraryNode[], depth: number): React.ReactNode =>
+    nodes.map((node) => {
+      if (node.kind === 'folder') {
+        const folder = node as LibraryFolderEntry;
+        const isExpanded = Boolean(queryNorm) || Boolean(expandedFolders[folder.path]);
+        const count = countLibraryFiles(folder.children);
+        return (
+          <div key={`mtree-dir:${folder.path}`} className="bpm-mtree-group">
+            <div
+              className="bpm-mtree-row bpm-mtree-folder"
+              style={{ paddingLeft: 12 + depth * 16 }}
+              onClick={() => onToggleFolderExpanded(folder.path)}
+              aria-expanded={isExpanded}
+            >
+              <span className="bpm-mtree-caret">{isExpanded ? '▾' : '▸'}</span>
+              <span className="bpm-mtree-name">{folder.name}</span>
+              <span className="bpm-folder-count">{count}</span>
+              <button
+                type="button"
+                className="bpm-mtree-grid-jump"
+                title={t('以缩略图打开此目录', 'Open folder in thumbnail view')}
+                aria-label={t('以缩略图打开此目录', 'Open folder in thumbnail view')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedFolder(folder.path);
+                  setMobileView('grid');
+                }}
+              >
+                ⊞
+              </button>
+            </div>
+            {isExpanded && (
+              <div className="bpm-mtree-children">
+                {renderMobileTreeNodes(folder.children, depth + 1)}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      const file = node as LibraryFileEntry;
+      const isEditing = activeSourcePath === file.path;
+      const isShipFile = file.category === 'ship';
+      const displayName = file.blueprintName || file.name;
+      return (
+        <div
+          key={`mtree-file:${file.path}`}
+          className={`bpm-mtree-row bpm-mtree-file ${isEditing ? 'editing' : ''}`}
+          style={{ paddingLeft: 26 + depth * 16 }}
+          onClick={() => {
+            onOpenFromLibrary(file);
+            onClose();
+          }}
+        >
+          <div className="bpm-mtree-file-main">
+            <div className="bpm-mtree-file-title">
+              {displayName}
+              {isEditing && <span className="bpm-mtree-active-tag">{t('当前', 'Active')}</span>}
+            </div>
+            <div className="bpm-mtree-file-sub">{formatFileMeta(file, null)}</div>
+          </div>
+          <div className="bpm-mtree-file-actions" onClick={(e) => e.stopPropagation()}>
+            {!isShipFile && (
+              <button
+                type="button"
+                className="bpm-card-btn"
+                onClick={() => onExportSavFromLibrary(file)}
+              >
+                .sav
+              </button>
+            )}
+            <button
+              type="button"
+              className="bpm-card-btn"
+              onClick={() => onExportFromLibrary(file)}
+            >
+              JSON
+            </button>
+            <button
+              type="button"
+              className="bpm-card-btn danger"
+              aria-label={t('删除', 'Delete')}
+              onClick={() => onDeleteEntry(file.path, false)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      );
+    });
+
+  const parentFolderPath =
+    breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 2].path : '';
+
+  const renderBreadcrumbs = () => (
+    <nav className="bpm-breadcrumb" aria-label={t('当前路径', 'Current path')}>
+      {selectedFolder && (
+        <button
+          type="button"
+          className="bpm-crumb-back"
+          onClick={() => setSelectedFolder(parentFolderPath)}
+          title={t('返回上一级', 'Up one level')}
+          aria-label={t('返回上一级', 'Up one level')}
+        >
+          ←
+        </button>
+      )}
+      <button
+        type="button"
+        className={`bpm-crumb-btn ${selectedFolder === '' ? 'active' : ''}`}
+        onClick={() => setSelectedFolder('')}
+      >
+        {t('全部', 'All')}
+      </button>
+      {breadcrumbs.map((bc, idx) => {
+        const isLast = idx === breadcrumbs.length - 1;
+        return (
+          <React.Fragment key={bc.path}>
+            <span className="bpm-crumb-sep" aria-hidden="true">
+              ›
+            </span>
+            <button
+              type="button"
+              className={`bpm-crumb-btn ${isLast ? 'active' : ''}`}
+              onClick={() => setSelectedFolder(bc.path)}
+              title={bc.path}
+            >
+              {bc.name}
+            </button>
+          </React.Fragment>
+        );
+      })}
+    </nav>
+  );
 
   return (
     <div className="cad-modal-overlay bpm-overlay" onClick={onClose}>
@@ -349,165 +577,230 @@ export const BlueprintLibraryModal: React.FC<BlueprintLibraryModalProps> = ({
         </div>
 
         <div className="bpm-body">
-          <aside className="bpm-folders">
-            <div
-              className={`bpm-folder-row ${selectedFolder === '' ? 'active' : ''} ${dropFolder === '' ? 'drop-target' : ''}`}
-              onClick={() => setSelectedFolder('')}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDropFolder('');
-              }}
-              onDragLeave={() => setDropFolder((cur) => (cur === '' ? null : cur))}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDropFolder(null);
-                if (dragPath) onMoveFile(dragPath, '');
-                setDragPath(null);
-              }}
-            >
-              <span className="bpm-folder-name">{t('全部蓝图', 'All Blueprints')}</span>
-              <span className="bpm-folder-count">{totalCount}</span>
-            </div>
-            <div className="bpm-folder-scroll">{renderFolderTree(collectFolders(tree), 0)}</div>
-          </aside>
+          {!mobile && (
+            <aside className="bpm-folders">
+              <div
+                className={`bpm-folder-row ${selectedFolder === '' ? 'active' : ''} ${dropFolder === '' ? 'drop-target' : ''}`}
+                onClick={() => setSelectedFolder('')}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDropFolder('');
+                }}
+                onDragLeave={() => setDropFolder((cur) => (cur === '' ? null : cur))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDropFolder(null);
+                  if (dragPath) onMoveFile(dragPath, '');
+                  setDragPath(null);
+                }}
+              >
+                <span className="bpm-folder-name">{t('全部蓝图', 'All Blueprints')}</span>
+                <span className="bpm-folder-count">{totalCount}</span>
+              </div>
+              <div className="bpm-folder-scroll">{renderDesktopFolderTree(collectFolders(tree), 0)}</div>
+            </aside>
+          )}
 
           <section className="bpm-content">
             <div className="bpm-toolbar">
-              <input
-                ref={searchInputRef}
-                type="text"
-                className="cad-input bpm-search"
-                placeholder={t('搜索蓝图...', 'Search blueprints...')}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <span className="bpm-meta-hint">
-                {mobile
-                  ? t('轻点打开 · 空间站只读 · 飞船可编辑', 'Tap to open · Station read-only · Ship editable')
-                  : t('单击盖章 · 双击打开', 'Click to stamp · Dbl-click to open')}{' '}
-                · {selectedFolder ? `/${selectedFolder}` : t('全部', 'All')} ·{' '}
-                {isEn ? `${visibleFiles.length}` : `${visibleFiles.length} 份`}
-              </span>
-            </div>
-
-            <div className="bpm-grid">
-              {visibleFiles.length === 0 ? (
-                <div className="bpm-empty">{t('暂无蓝图', 'No blueprints')}</div>
-              ) : (
-                visibleFiles.map((file) => {
-                  const cacheKey = `${file.path}@${file.contentHash ?? file.updatedAt}`;
-                  const loadedDoc = docCache[cacheKey] ?? null;
-                  const isEditing = activeSourcePath === file.path;
-                  const isStamping = stampingPath === file.path;
-                  const isShipCard = (loadedDoc?.category ?? file.category) === 'ship';
-                  const modCount = loadedDoc ? loadedDoc.modules.length : file.moduleCount;
-                  const bldCount = loadedDoc ? loadedDoc.buildings.length : file.buildingCount;
-                  const displayName = file.blueprintName || file.name;
-                  return (
-                    <div
-                      key={file.path}
-                      className={`bpm-card ${isEditing ? 'editing' : ''} ${isStamping ? 'stamping' : ''}`}
-                      draggable={!mobile}
-                      onDragStart={mobile ? undefined : () => setDragPath(file.path)}
-                      onDragEnd={
-                        mobile
-                          ? undefined
-                          : () => {
-                              setDragPath(null);
-                              setDropFolder(null);
-                            }
-                      }
-                      onClick={() => {
-                        if (mobile) {
-                          onOpenFromLibrary(file);
-                          onClose();
-                        } else {
-                          onStampFromLibrary(file);
-                          onClose();
-                        }
-                      }}
-                      onDoubleClick={
-                        mobile
-                          ? undefined
-                          : (e) => {
-                              e.stopPropagation();
-                              onOpenFromLibrary(file);
-                              onClose();
-                            }
-                      }
+              <div className="bpm-toolbar-row">
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  className="cad-input bpm-search"
+                  placeholder={t('搜索蓝图或文件夹...', 'Search blueprints or folders...')}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {mobile && (
+                  <div className="bpm-view-seg" role="tablist" aria-label={t('浏览视图', 'Browse view')}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mobileView === 'tree'}
+                      className={`bpm-view-btn ${mobileView === 'tree' ? 'active' : ''}`}
+                      onClick={() => setMobileView('tree')}
                     >
-                      <div className="bpm-card-thumb">
-                        <BlueprintThumbnail
-                          doc={loadedDoc}
-                          cacheKey={cacheKey}
-                          theme={theme}
-                          loading={Boolean(loadingPaths[cacheKey])}
-                        />
-                        {(isEditing || isStamping) && (
-                          <span className={`bpm-card-badge ${isStamping ? 'stamping' : 'editing'}`}>
-                            {isStamping ? t('盖章中', 'Stamping') : t('当前', 'Active')}
-                          </span>
-                        )}
-                      </div>
-                      <div className="bpm-card-footer">
-                        <div className="bpm-card-title" title={displayName}>
-                          {displayName}
-                        </div>
-                        <div className="bpm-card-meta">
-                          <div className="bpm-card-sub">
-                            {isShipCard
-                              ? isEn
-                                ? `Ship · ${modCount}M${file.totalWeightT ? ` · ${file.totalWeightT}t` : ''}`
-                                : `飞船 · ${modCount}模${file.totalWeightT ? ` · ${file.totalWeightT}t` : ''}`
-                              : modCount > 0 || bldCount > 0
-                                ? isEn
-                                  ? `${modCount}M · ${bldCount}B`
-                                  : `${modCount}模 · ${bldCount}建`
-                                : '—'}
-                          </div>
-                          <div className="bpm-card-actions" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              className="bpm-card-btn primary"
-                              onClick={() => {
-                                onOpenFromLibrary(file);
-                                onClose();
-                              }}
-                            >
-                              {t('打开', 'Open')}
-                            </button>
-                            {!isShipCard && (
-                              <button
-                                type="button"
-                                className="bpm-card-btn"
-                                onClick={() => onExportSavFromLibrary(file)}
-                              >
-                                .sav
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="bpm-card-btn"
-                              onClick={() => onExportFromLibrary(file)}
-                            >
-                              JSON
-                            </button>
-                            <button
-                              type="button"
-                              className="bpm-card-btn danger"
-                              aria-label={t('删除', 'Delete')}
-                              onClick={() => onDeleteEntry(file.path, false)}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
+                      {t('目录树', 'Tree')}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={mobileView === 'grid'}
+                      className={`bpm-view-btn ${mobileView === 'grid' ? 'active' : ''}`}
+                      onClick={() => setMobileView('grid')}
+                    >
+                      {t('图库', 'Grid')}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {mobile ? (
+                mobileView === 'grid' ? (
+                  renderBreadcrumbs()
+                ) : (
+                  <span className="bpm-meta-hint">
+                    {t('轻点目录展开 · 轻点蓝图打开 · 空间站只读 · 飞船可编辑', 'Tap folder to expand · Tap blueprint to open')} ·{' '}
+                    {isEn ? `${totalCount}` : `${totalCount} 份`}
+                  </span>
+                )
+              ) : (
+                <div className="bpm-desktop-meta">
+                  {renderBreadcrumbs()}
+                  <span className="bpm-meta-hint">
+                    {t('单击盖章 · 双击打开', 'Click to stamp · Dbl-click to open')} ·{' '}
+                    {isEn ? `${visibleFiles.length}` : `${visibleFiles.length} 份`}
+                  </span>
+                </div>
               )}
             </div>
+
+            {mobile && mobileView === 'tree' ? (
+              <div className="bpm-mtree-scroll">
+                {filteredTree.length === 0 ? (
+                  <div className="bpm-empty">{t('暂无匹配蓝图', 'No matching blueprints')}</div>
+                ) : (
+                  renderMobileTreeNodes(filteredTree, 0)
+                )}
+              </div>
+            ) : (
+              <div className="bpm-grid-scroll">
+                {mobile && !queryNorm && directChildren.folders.length > 0 && (
+                  <div className="bpm-subfolders">
+                    {directChildren.folders.map((folder) => {
+                      const count = countLibraryFiles(folder.children);
+                      return (
+                        <button
+                          key={`sub:${folder.path}`}
+                          type="button"
+                          className="bpm-subfolder-row"
+                          onClick={() => setSelectedFolder(folder.path)}
+                        >
+                          <span className="bpm-subfolder-glyph" aria-hidden="true">
+                            ▸
+                          </span>
+                          <span className="bpm-subfolder-name">{folder.name}</span>
+                          <span className="bpm-folder-count">{count}</span>
+                          <span className="bpm-subfolder-arrow" aria-hidden="true">
+                            ›
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {visibleFiles.length === 0 ? (
+                  !(mobile && !queryNorm && directChildren.folders.length > 0) && (
+                    <div className="bpm-empty">{t('暂无蓝图', 'No blueprints')}</div>
+                  )
+                ) : (
+                  <div className="bpm-grid">
+                    {visibleFiles.map((file) => {
+                      const cacheKey = `${file.path}@${file.contentHash ?? file.updatedAt}`;
+                      const loadedDoc = docCache[cacheKey] ?? null;
+                      const isEditing = activeSourcePath === file.path;
+                      const isStamping = stampingPath === file.path;
+                      const isShipCard = (loadedDoc?.category ?? file.category) === 'ship';
+                      const displayName = file.blueprintName || file.name;
+                      return (
+                        <div
+                          key={file.path}
+                          className={`bpm-card ${isEditing ? 'editing' : ''} ${isStamping ? 'stamping' : ''}`}
+                          draggable={!mobile}
+                          onDragStart={mobile ? undefined : () => setDragPath(file.path)}
+                          onDragEnd={
+                            mobile
+                              ? undefined
+                              : () => {
+                                  setDragPath(null);
+                                  setDropFolder(null);
+                                }
+                          }
+                          onClick={() => {
+                            if (mobile) {
+                              onOpenFromLibrary(file);
+                              onClose();
+                            } else {
+                              onStampFromLibrary(file);
+                              onClose();
+                            }
+                          }}
+                          onDoubleClick={
+                            mobile
+                              ? undefined
+                              : (e) => {
+                                  e.stopPropagation();
+                                  onOpenFromLibrary(file);
+                                  onClose();
+                                }
+                          }
+                        >
+                          <div className="bpm-card-thumb">
+                            <BlueprintThumbnail
+                              doc={loadedDoc}
+                              cacheKey={cacheKey}
+                              theme={theme}
+                              loading={Boolean(loadingPaths[cacheKey])}
+                            />
+                            {(isEditing || isStamping) && (
+                              <span className={`bpm-card-badge ${isStamping ? 'stamping' : 'editing'}`}>
+                                {isStamping ? t('盖章中', 'Stamping') : t('当前', 'Active')}
+                              </span>
+                            )}
+                          </div>
+                          <div className="bpm-card-footer">
+                            <div className="bpm-card-title" title={displayName}>
+                              {displayName}
+                            </div>
+                            <div className="bpm-card-meta">
+                              <div className="bpm-card-sub">{formatFileMeta(file, loadedDoc)}</div>
+                              <div className="bpm-card-actions" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  className="bpm-card-btn primary"
+                                  onClick={() => {
+                                    onOpenFromLibrary(file);
+                                    onClose();
+                                  }}
+                                >
+                                  {t('打开', 'Open')}
+                                </button>
+                                {!isShipCard && (
+                                  <button
+                                    type="button"
+                                    className="bpm-card-btn"
+                                    onClick={() => onExportSavFromLibrary(file)}
+                                  >
+                                    .sav
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="bpm-card-btn"
+                                  onClick={() => onExportFromLibrary(file)}
+                                >
+                                  JSON
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bpm-card-btn danger"
+                                  aria-label={t('删除', 'Delete')}
+                                  onClick={() => onDeleteEntry(file.path, false)}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
         </div>
       </div>

@@ -93,7 +93,7 @@ import type {
   ViewMode,
 } from './core/types';
 import { cycleOtherLayerMode, DEFAULT_OTHER_LAYER_MODE } from './core/visual-optics';
-import { PITCH_SNAP_PRESETS, SHIP_PITCH_PRESETS } from './renderer/camera-rig';
+import { PITCH_SNAP_PRESETS } from './renderer/camera-rig';
 import { type BoxSelectMode, CadSceneController } from './renderer/scene-controller';
 import { CAD_THEMES, type CadThemeId, loadSavedTheme, saveTheme } from './renderer/theme';
 import { BlueprintLibraryModal } from './ui/BlueprintLibraryModal';
@@ -3692,7 +3692,7 @@ export const App: React.FC = () => {
                         </button>
                       </div>
                       <div className="pitch-pills prefs-pitch">
-                        {(isShip ? SHIP_PITCH_PRESETS : PITCH_SNAP_PRESETS).map((p) => (
+                        {PITCH_SNAP_PRESETS.map((p) => (
                           <button
                             key={p.id}
                             type="button"
@@ -3882,7 +3882,7 @@ export const App: React.FC = () => {
                       </button>
                     </div>
                     <div className="pitch-pills prefs-pitch">
-                      {(isShip ? SHIP_PITCH_PRESETS : PITCH_SNAP_PRESETS).map((p) => (
+                      {PITCH_SNAP_PRESETS.map((p) => (
                         <button
                           key={p.id}
                           type="button"

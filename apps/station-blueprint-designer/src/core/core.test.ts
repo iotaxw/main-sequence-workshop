@@ -3314,10 +3314,10 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     expect(rig.targetPitch).toBeCloseTo((-45 * Math.PI) / 180, 4);
     rig.snapAngles();
     expect(rig.targetPitch).toBeCloseTo((-42 * Math.PI) / 180, 4);
-    // Switching back to station mode restores yaw = 0 and positive pitch >= 14°
+    // Switching back to station mode restores yaw = 0 while preserving unified [-89°, +89°] pitch freedom
     rig.setFrameSpacing(10, false, 0);
     expect(rig.currentYawRad).toBeCloseTo(0, 4);
-    expect(rig.targetPitch).toBeGreaterThanOrEqual((14 * Math.PI) / 180);
+    expect(rig.targetPitch).toBeCloseTo((-42 * Math.PI) / 180, 4);
 
     // Multi-touch pinch zoom: ratio > 1 zooms in (reduces targetDistance), ratio < 1 zooms out
     const distBefore = rig.targetDistance;
@@ -4176,6 +4176,20 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     expect(clampFocusFloor(12)).toBe(12);
     expect(clampFocusFloor(MIN_FOCUS_FLOOR - 20)).toBe(MIN_FOCUS_FLOOR);
     expect(clampFocusFloor(MAX_FOCUS_FLOOR + 20)).toBe(MAX_FOCUS_FLOOR);
+
+    // Unified [-89°, +89°] pitch range & expanded 3600m zoom-out limit across station & ship modes
+    expect(MAX_DISTANCE).toBeGreaterThanOrEqual(3600);
+    const stRig = new CadCameraRig(390 / 844); // Portrait mobile viewport
+    stRig.setPitchPreset((-45 * Math.PI) / 180);
+    expect(stRig.targetPitch).toBeCloseTo((-45 * Math.PI) / 180, 4);
+    stRig.snapAngles();
+    expect(stRig.targetPitch).toBeCloseTo((-42 * Math.PI) / 180, 4);
+    stRig.setPitchPreset((-89 * Math.PI) / 180);
+    expect(stRig.targetPitch).toBeCloseTo((-89 * Math.PI) / 180, 4);
+    // Portrait phone fitting a 700x700m mega-station frames cleanly without prematurely clamping at legacy 1200m
+    stRig.fitBounds(-350, -350, 350, 350);
+    expect(stRig.targetDistance).toBeGreaterThan(1500);
+    expect(stRig.targetDistance).toBeLessThanOrEqual(MAX_DISTANCE);
 
     let deepDoc = createEmptyBlueprint('深地下空间站', 'station');
     deepDoc = placeModuleCmd(deepDoc, { type: 'BPO_Station_02A', gx: 0, gy: 0, floor: -5, rotation: 0 }).doc;

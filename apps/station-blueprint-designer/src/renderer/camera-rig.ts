@@ -3,22 +3,19 @@ import { FLOOR_VISUAL_SPACING, type MirrorAxis } from '../core/geometry';
 import type { ViewMode } from '../core/types';
 
 export const YAW_SNAP_ANGLES = [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]; // 0°, 90°, 180°, 270°
+/** Unified pitch presets shared across both Station & Ship modes (2x3 symmetric grid) */
 export const PITCH_SNAP_PRESETS = [
   { id: 'top', label: '正俯 89°', labelEn: 'Top 89°', rad: (89 * Math.PI) / 180 },
   { id: 'work', label: '工作 64°', labelEn: 'Work 64°', rad: (64 * Math.PI) / 180 },
-  { id: 'iso', label: '轴测 42°', labelEn: 'Iso 42°', rad: (42 * Math.PI) / 180 },
-  { id: 'low', label: '低角 22°', labelEn: 'Low 22°', rad: (22 * Math.PI) / 180 },
-] as const;
-
-export const SHIP_PITCH_PRESETS = [
-  { id: 'top', label: '正俯 89°', labelEn: 'Top 89°', rad: (89 * Math.PI) / 180 },
   { id: 'iso', label: '俯测 42°', labelEn: 'Iso 42°', rad: (42 * Math.PI) / 180 },
   { id: 'level', label: '平视 0°', labelEn: 'Level 0°', rad: 0 },
   { id: 'under-iso', label: '仰测 -42°', labelEn: 'Under -42°', rad: (-42 * Math.PI) / 180 },
   { id: 'bottom', label: '正仰 -89°', labelEn: 'Bot -89°', rad: (-89 * Math.PI) / 180 },
 ] as const;
 
-const SHIP_PITCH_SNAP_RADS = [
+export const SHIP_PITCH_PRESETS = PITCH_SNAP_PRESETS;
+
+const PITCH_SNAP_RADS = [
   (89 * Math.PI) / 180,
   (64 * Math.PI) / 180,
   (42 * Math.PI) / 180,
@@ -31,7 +28,7 @@ const SHIP_PITCH_SNAP_RADS = [
 ];
 
 export const MIN_DISTANCE = 9;
-export const MAX_DISTANCE = 1200;
+export const MAX_DISTANCE = 3600;
 export const ZOOM_ENTER_BUILDING = 95; // Zooming in below 95m (~2x2 modules visible) enters Building View
 export const ZOOM_EXIT_TO_STATION = 140; // Zooming out above 140m (~3x3 modules visible) returns to Station Overview (45m hysteresis!)
 
@@ -103,7 +100,7 @@ export class CadCameraRig {
       onTelemetryChange?: (info: { yawDeg: number; pitchDeg: number; distance: number }) => void;
     } = {}
   ) {
-    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.8, 6000);
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.8, 12000);
     this.tanHalfFov = Math.tan(((this.camera.fov * Math.PI) / 180) * 0.5);
     this.onAutoViewModeChange = callbacks.onAutoViewModeChange;
     this.onTelemetryChange = callbacks.onTelemetryChange;
@@ -154,9 +151,6 @@ export class CadCameraRig {
     if (lockStation && this.viewMode !== 'station') {
       this.viewMode = 'station';
     }
-    if (!lockStation && this.targetPitch < (14 * Math.PI) / 180) {
-      this.targetPitch = PITCH_SNAP_PRESETS[1].rad;
-    }
     if (modeChanged && defaultYaw !== undefined) {
       this.setYaw(defaultYaw, true);
     }
@@ -184,11 +178,11 @@ export class CadCameraRig {
   }
 
   private getMinPitchRad(): number {
-    return this.lockStationView ? (-89.0 * Math.PI) / 180 : (14 * Math.PI) / 180;
+    return (-89.0 * Math.PI) / 180;
   }
 
   private getMaxPitchRad(): number {
-    return this.lockStationView ? (89.0 * Math.PI) / 180 : (89.2 * Math.PI) / 180;
+    return (89.0 * Math.PI) / 180;
   }
 
   setPitchPreset(rad: number): void {
@@ -214,10 +208,9 @@ export class CadCameraRig {
   }
 
   private findNearestPitch(rad: number): number {
-    const candidates = this.lockStationView ? SHIP_PITCH_SNAP_RADS : PITCH_SNAP_PRESETS.map((p) => p.rad);
     let best: number = PITCH_SNAP_PRESETS[1].rad;
     let bestDist = Infinity;
-    for (const c of candidates) {
+    for (const c of PITCH_SNAP_RADS) {
       const d = Math.abs(rad - c);
       if (d < bestDist) {
         bestDist = d;
@@ -295,8 +288,8 @@ export class CadCameraRig {
       this.targetZ += (anchorWorld.z - this.targetZ) * ratio * 0.72;
     }
 
-    // Zooming in very close gently looks down toward the working floor (Station mode only — Ship mode allows under-hull inspection!)
-    if (!this.lockStationView && nextDist < 22 && this.targetPitch < (52 * Math.PI) / 180 && !this.snapEnabled) {
+    // Zooming in very close gently looks down toward the working floor ONLY when already in positive top-down hemisphere (never fights under-hull pitch <= 0!)
+    if (!this.lockStationView && nextDist < 22 && this.targetPitch > 0 && this.targetPitch < (52 * Math.PI) / 180 && !this.snapEnabled) {
       this.targetPitch = THREE.MathUtils.lerp(this.targetPitch, (64 * Math.PI) / 180, 0.08);
     }
 
@@ -329,7 +322,7 @@ export class CadCameraRig {
     const spanZ = Math.max(24, maxZ - minZ);
     const fovRad = (this.camera.fov * Math.PI) / 180;
     const tanHalf = Math.tan(fovRad / 2);
-    const aspect = Math.max(0.5, this.camera.aspect);
+    const aspect = Math.max(0.35, this.camera.aspect);
     // Exact perspective framing for arbitrary macro stations (e.g. 560x528m Star Pyramid!)
     const distForZ = (spanZ * 0.62) / tanHalf;
     const distForX = (spanX * 0.62) / (tanHalf * aspect);
