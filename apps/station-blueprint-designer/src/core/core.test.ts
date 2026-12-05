@@ -74,12 +74,16 @@ import {
   validateStampBlueprintPlacement,
 } from './commands';
 import {
+  FLOOR_VISUAL_SPACING,
   MAX_FOCUS_FLOOR,
   MIN_FOCUS_FLOOR,
+  MULTI_FLOOR_CAGE_TOP_CLEARANCE_M,
   SHIP_FLOOR_HEIGHT_M,
   SHIP_FLOOR_VISUAL_SPACING,
   SHIP_UNIT_M,
+  STATION_UNIT_M,
   areWorldConnectorsMated,
+  buildMultiFloorCageSegments,
   clampFocusFloor,
   collectOpenGhostConnectors,
   computeUndergroundLinks,
@@ -91,6 +95,7 @@ import {
   getModuleFloorShift,
   getModuleOriginOffsetM,
   getModuleSpatialIndex,
+  getModuleWireframeHeight,
   getModuleWorldConnectors,
   getModuleWorldDockPorts,
   getWorldConnectorKey,
@@ -129,9 +134,11 @@ import { simulateBlueprint } from './simulation';
 import { BeltInstancedFloorLayer, packBeltChunkKey, packBeltStyle } from '../renderer/belt-instanced-layer';
 import { CadCameraRig, MAX_DISTANCE } from '../renderer/camera-rig';
 import { CrispLineBatcher, createCrispLineSegments, getDefaultLineRenderOrder } from '../renderer/crisp-lines';
+import { buildStationModuleArt } from '../renderer/line-art';
 import { CadPerfMetrics } from '../renderer/perf-metrics';
 import { createRoundedGridOverlay } from '../renderer/rounded-grid-shader';
 import { buildShipModuleArt } from '../renderer/ship-line-art';
+import { StampGhostTemplate } from '../renderer/stamp-ghost';
 import { CAD_THEMES } from '../renderer/theme';
 
 function computeLegacyUndergroundLinksForTest(doc: ReturnType<typeof createEmptyBlueprint>) {
@@ -4200,5 +4207,96 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
       boxSelectEntities(deepDoc, stBox, { viewMode: 'building', focusFloor: -5, otherLayerMode: 'solo', layerMode: 'visible' })
         .buildingIds.length
     ).toBe(1);
+  });
+
+  it('gives all multi-floor station modules full hu*floorSpacing wireframe cages, accurate stamp ghosts, and flush ceiling belly armour', () => {
+    // 1. Single source of truth for multi-floor wireframe cage height (NO off-by-one (hu - 1) * spacing!)
+    expect(getModuleWireframeHeight(1, FLOOR_VISUAL_SPACING)).toBe(0);
+    expect(getModuleWireframeHeight(2, FLOOR_VISUAL_SPACING)).toBeCloseTo(
+      2 * FLOOR_VISUAL_SPACING - MULTI_FLOOR_CAGE_TOP_CLEARANCE_M,
+      4
+    );
+    expect(getModuleWireframeHeight(2, FLOOR_VISUAL_SPACING, 0.038) + 0.038).toBeCloseTo(
+      2 * FLOOR_VISUAL_SPACING - MULTI_FLOOR_CAGE_TOP_CLEARANCE_M,
+      4
+    );
+    expect(getModuleWireframeHeight(3, FLOOR_VISUAL_SPACING)).toBeCloseTo(
+      3 * FLOOR_VISUAL_SPACING - MULTI_FLOOR_CAGE_TOP_CLEARANCE_M,
+      4
+    );
+
+    const cage = buildMultiFloorCageSegments(-16, -16, 16, 16, 0, 19.7);
+    expect(cage.length).toBe(8 * 6); // 4 vertical pillars + 4 top perimeter edges
+    let maxCageY = -Infinity;
+    for (let i = 1; i < cage.length; i += 3) {
+      if (cage[i] > maxCageY) maxCageY = cage[i];
+    }
+    expect(maxCageY).toBeCloseTo(19.7, 4);
+
+    // 2. Systematic audit across all 27 station modules: every hu>1 factory-floor module builds a full-height StampGhostTemplate cage
+    const multiFloorPlatforms = CATALOG.stationModules.filter((m) => m.hasFactoryFloor && m.sizeUnits[2] > 1);
+    expect(multiFloorPlatforms.map((m) => m.id).sort()).toEqual([
+      'BPO_ElevatorBlock_02A',
+      'BPO_StationCorridor_02',
+      'BPO_Station_02',
+      'BPO_Station_03',
+    ]);
+
+    for (const def of multiFloorPlatforms) {
+      let bp = createEmptyBlueprint(def.id, 'station');
+      bp = placeModuleCmd(bp, { type: def.id, gx: 0, gy: 0, floor: 0, rotation: 0 }).doc;
+      const tpl = new StampGhostTemplate(bp, CAD_THEMES['platinum-gold'], STATION_UNIT_M, FLOOR_VISUAL_SPACING);
+      tpl.syncExtrusion(1.0);
+      tpl.root.updateMatrixWorld(true);
+
+      let maxWorldY = -Infinity;
+      tpl.root.traverse((obj) => {
+        const geo = (obj as THREE.Mesh).geometry;
+        if (!geo) return;
+        const startAttr = geo.getAttribute('instanceStart') as THREE.BufferAttribute | undefined;
+        const endAttr = geo.getAttribute('instanceEnd') as THREE.BufferAttribute | undefined;
+        const v = new THREE.Vector3();
+        if (startAttr && endAttr) {
+          for (let i = 0; i < startAttr.count; i++) {
+            v.fromBufferAttribute(startAttr, i).applyMatrix4(obj.matrixWorld);
+            if (v.y > maxWorldY) maxWorldY = v.y;
+            v.fromBufferAttribute(endAttr, i).applyMatrix4(obj.matrixWorld);
+            if (v.y > maxWorldY) maxWorldY = v.y;
+          }
+        }
+      });
+
+      // Full 2-floor cage reaches ~19.7 (or 20.1 for Elevator 2x2's top Vertical2x2 connector), NEVER half-height 10!
+      expect(maxWorldY, `${def.id} stamp ghost max world Y`).toBeGreaterThanOrEqual(
+        def.sizeUnits[2] * FLOOR_VISUAL_SPACING - MULTI_FLOOR_CAGE_TOP_CLEARANCE_M - 0.05
+      );
+      tpl.dispose();
+    }
+
+    // 3. Ceiling-hung belly armour (BPO_StationArmour_01B) clings flush to FLOOR_VISUAL_SPACING (NOT legacy 8m height!)
+    const bellyDef = getModuleDef('BPO_StationArmour_01B')!;
+    const bellyArt = buildStationModuleArt(
+      { id: 'arm_b', type: bellyDef.id, gx: 0, gy: 0, floor: -1, rotation: 0 },
+      bellyDef,
+      -FLOOR_VISUAL_SPACING,
+      1.0,
+      false,
+      CAD_THEMES['platinum-gold']
+    );
+    expect(bellyArt.roofHeight).toBeCloseTo(FLOOR_VISUAL_SPACING - 0.32, 2);
+    expect(bellyArt.roofHeight).toBeGreaterThan(9.5);
+
+    // 4. All non-factory-floor station modules build valid non-empty 3D line-art
+    for (const def of CATALOG.stationModules.filter((m) => !m.hasFactoryFloor)) {
+      const art = buildStationModuleArt(
+        { id: `st_${def.id}`, type: def.id, gx: 0, gy: 0, floor: 0, rotation: 0 },
+        def,
+        0,
+        1.0,
+        false,
+        CAD_THEMES['platinum-gold']
+      );
+      expect(art.extrudeGroup.children.length, `${def.id} children`).toBeGreaterThan(0);
+    }
   });
 });

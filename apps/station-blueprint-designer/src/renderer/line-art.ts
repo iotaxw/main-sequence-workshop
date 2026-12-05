@@ -8,6 +8,7 @@ import {
 } from './../core/belt-topology';
 import { getBuildableDef } from './../core/catalog';
 import {
+  FLOOR_VISUAL_SPACING,
   getBuildingCenterM,
   getBuildingSizeCells,
   getBuildingWorldPorts,
@@ -428,11 +429,11 @@ function addStationArmourCap(
   }
 
   // Bottom/belly vertically flipped mirror armour cap (SM2_StationArmour_01B):
-  // Clings flush near the TOP of its grid cell (ceiling-mounted against the station deck above) and tapers DOWNWARD!
-  const topY = 7.8;
-  const skirtBottomY = 6.95;
-  const bellyBottomY = 5.35;
-  const bossBottomY = 4.95;
+  // Clings flush against the underside of the station deck slab above (`FLOOR_VISUAL_SPACING - 0.30`) and tapers DOWNWARD!
+  const topY = FLOOR_VISUAL_SPACING - 0.32;
+  const skirtBottomY = topY - 0.85;
+  const bellyBottomY = skirtBottomY - 1.6;
+  const bossBottomY = bellyBottomY - 0.4;
 
   // Upper mounting apron hugging the top of the cell
   addChamferPrism(target, outerW, outerD, skirtBottomY, topY, outerChamfer, fillBase, primaryPts, detailPts);

@@ -16,6 +16,8 @@ import type {
 export const STATION_UNIT_M = 16; // 1 station grid unit = 16 meters (= 16 building cells)
 export const FLOOR_HEIGHT_M = 8; // 1 station floor = 8 meters (real game step)
 export const FLOOR_VISUAL_SPACING = 10; // Clean visual spacing in 3D CAD view
+/** Vertical clearance below an upper floor slab's underside (`baseY - 0.30..baseY - 0.02`) */
+export const MULTI_FLOOR_CAGE_TOP_CLEARANCE_M = 0.3;
 export const SHIP_UNIT_M = 8; // 1 ship grid unit = 8 meters (exact half of station unit)
 export const SHIP_FLOOR_HEIGHT_M = 4; // 1 ship deck = 4 meters (exact half of station floor)
 export const SHIP_FLOOR_VISUAL_SPACING = 4.0; // Exact native 4.0m deck height so hull & top/bottom attachments dock flush
@@ -354,6 +356,45 @@ export function getModuleBoundsM(mod: PlacedModule, def: StationModuleDef): [num
     mod.gy * unitM,
     (mod.gx + wu) * unitM,
     (mod.gy + du) * unitM,
+  ];
+}
+
+/**
+ * Single source of truth for the vertical height (in visual CAD units) of a multi-floor
+ * (`sizeUnits[2] > 1`) station module's enclosing wireframe cage relative to its local anchor `baseYOffset`.
+ * A module occupying `[floor, floor + hu)` spans `hu * floorSpacing` (NOT `(hu - 1) * floorSpacing`),
+ * stopping flush against the underside of any module slab stacked directly above at `floor + hu`.
+ */
+export function getModuleWireframeHeight(
+  floorSpan: number,
+  floorSpacing: number,
+  baseYOffset = 0
+): number {
+  if (floorSpan <= 1) return 0;
+  return Math.max(0.5, floorSpan * floorSpacing - MULTI_FLOOR_CAGE_TOP_CLEARANCE_M - baseYOffset);
+}
+
+/**
+ * Emit the 8 line segments (4 vertical corner pillars + 4 top perimeter edges) of a
+ * multi-floor wireframe volume cage spanning `[y0, y1]` over XZ box `[x0, x1] x [z0, z1]`.
+ */
+export function buildMultiFloorCageSegments(
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  y0: number,
+  y1: number
+): number[] {
+  return [
+    x0, y0, z0, x0, y1, z0,
+    x1, y0, z0, x1, y1, z0,
+    x1, y0, z1, x1, y1, z1,
+    x0, y0, z1, x0, y1, z1,
+    x0, y1, z0, x1, y1, z0,
+    x1, y1, z0, x1, y1, z1,
+    x1, y1, z1, x0, y1, z1,
+    x0, y1, z1, x0, y1, z0,
   ];
 }
 

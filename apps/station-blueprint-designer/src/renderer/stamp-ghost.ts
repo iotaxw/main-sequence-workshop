@@ -4,11 +4,13 @@ import { getBuildableDef, getModuleDef } from '../core/catalog';
 import { evaluateStampPlacementStatus } from '../core/commands';
 import {
   buildingChunkCoord,
+  buildMultiFloorCageSegments,
   computeUndergroundLinks,
   getBuildingSizeCells,
   getModuleBoundsM,
   getModuleCenterM,
   getModuleSizeUnits,
+  getModuleWireframeHeight,
   getModuleWorldConnectors,
   packBuildingChunkKey,
 } from '../core/geometry';
@@ -649,8 +651,18 @@ export class StampGhostTemplate {
       } else {
         addRectFlat(chunk, i, x0, z0, x1, z1, 0.08, 0.88, 0.92, 1.3);
         if (hu > 1) {
-          const upperChunk = getChunk(m.floor + 1, cxM, czM);
-          addRectFlat(upperChunk, i, x0, z0, x1, z1, 0.08, 0.88, 0.92, 1.3);
+          const topRelY = getModuleWireframeHeight(hu, floorSpacing, 0.038);
+          const cagePts = buildMultiFloorCageSegments(x0, z0, x1, z1, 0, topRelY);
+          addLineSegs(chunk, 'extruded', 'status', i, cagePts, {
+            widthPx: 1.2,
+            validOpacity: 0.62,
+            invalidOpacity: 0.78,
+          });
+          for (const surf of def.floors) {
+            if (surf.floorOffset <= 0) continue;
+            const upperChunk = getChunk(m.floor + surf.floorOffset, cxM, czM);
+            addRectFlat(upperChunk, i, x0, z0, x1, z1, 0.08, 0.55, 0.72, 1.05);
+          }
         }
       }
 

@@ -13,6 +13,7 @@ import { getBlueprintBoundsM } from '../core/commands';
 import {
   areWorldConnectorsMated,
   buildingChunkCoord,
+  buildMultiFloorCageSegments,
   collectOpenGhostConnectors,
   computeUndergroundLinks,
   findBuildingAtCell,
@@ -29,6 +30,7 @@ import {
   getModuleCenterM,
   getModuleSizeUnits,
   getModuleSpatialIndex,
+  getModuleWireframeHeight,
   getModuleWorldConnectors,
   getUndergroundMaxSpan,
   getWorldConnectorKey,
@@ -515,6 +517,7 @@ class FloorRenderBucket {
   private minZ = Infinity;
   private maxX = -Infinity;
   private maxZ = -Infinity;
+  private minYRel = 0;
   private maxYRel = 0;
 
   private appliedOpacity = -1;
@@ -548,6 +551,7 @@ class FloorRenderBucket {
     if (x > this.maxX) this.maxX = x;
     if (z < this.minZ) this.minZ = z;
     if (z > this.maxZ) this.maxZ = z;
+    if (yRel < this.minYRel) this.minYRel = yRel;
     if (yRel > this.maxYRel) this.maxYRel = yRel;
   }
 
@@ -883,7 +887,11 @@ class FloorRenderBucket {
 
     this.isEmpty = !Number.isFinite(this.minX) || (this.materials.length === 0 && this.labelEntries.length === 0);
     if (!this.isEmpty) {
-      this.worldBounds.min.set(this.minX - 2, this.baseY - 1, this.minZ - 2);
+      this.worldBounds.min.set(
+        this.minX - 2,
+        this.baseY + Math.min(-1, this.minYRel - 2),
+        this.minZ - 2
+      );
       this.worldBounds.max.set(
         this.maxX + 2,
         this.baseY + Math.max(this.floorSpacing, this.maxYRel + 2),
@@ -2378,22 +2386,13 @@ export class CadSceneController {
         surfBucket.ingestObject(borderWrap, null, borderSubMode);
       }
 
-      // Double-height corner wireframe guides
+      // Multi-floor enclosing corner wireframe cage (full hu * floorSpacing height; pitch-responsive per Axiom 1)
       if (bucket && hu > 1) {
-        const topRelY = (hu - 1) * this.activeFloorSpacing;
+        const topRelY = getModuleWireframeHeight(hu, this.activeFloorSpacing, 0.038);
         const hw = wM / 2 - 0.25;
         const hd = dM / 2 - 0.25;
-        const pts = [
-          cx - hw, 0, cy - hd, cx - hw, topRelY, cy - hd,
-          cx + hw, 0, cy - hd, cx + hw, topRelY, cy - hd,
-          cx + hw, 0, cy + hd, cx + hw, topRelY, cy + hd,
-          cx - hw, 0, cy + hd, cx - hw, topRelY, cy + hd,
-          cx - hw, topRelY, cy - hd, cx + hw, topRelY, cy - hd,
-          cx + hw, topRelY, cy - hd, cx + hw, topRelY, cy + hd,
-          cx + hw, topRelY, cy + hd, cx - hw, topRelY, cy + hd,
-          cx - hw, topRelY, cy + hd, cx - hw, topRelY, cy - hd,
-        ];
-        bucket.addLineSegments(pts, 'flat', 'always', {
+        const pts = buildMultiFloorCageSegments(cx - hw, cy - hd, cx + hw, cy + hd, 0, topRelY);
+        bucket.addLineSegments(pts, 'extruded', 'always', {
           color: palette.heightFrame,
           alphaScale: 0.55,
           widthPx: 1.0,
@@ -2494,10 +2493,17 @@ export class CadSceneController {
         if (!mod) continue;
         const def = getModuleDef(mod.type);
         if (!def) continue;
-        const op = resolveFloorOptics(mod.floor, state.focusFloor, state.otherLayerMode).opacity;
-        if (op <= 0.01) continue;
+        const hu = def.sizeUnits[2];
+        const baseVisible = resolveFloorOptics(mod.floor, state.focusFloor, state.otherLayerMode).opacity > 0.01;
+        const upperFocusVisible =
+          !baseVisible &&
+          hu > 1 &&
+          state.focusFloor > mod.floor &&
+          state.focusFloor < mod.floor + hu;
+        if (!baseVisible && !upperFocusVisible) continue;
+        const highlightFloor = baseVisible ? mod.floor : state.focusFloor;
         const [x0, z0, x1, z1] = getModuleBoundsM(mod, def);
-        const y = mod.floor * this.activeFloorSpacing + 0.11;
+        const y = highlightFloor * this.activeFloorSpacing + 0.11;
         const yf = y - 0.012;
         const pad = 0.08;
         const fx0 = x0 + pad;
@@ -3592,7 +3598,35 @@ export class CadSceneController {
       } else {
         this.addFlatRectGhost(x0, z0, x1, z1, baseY + 0.08, col, 0.94);
         if (hu > 1) {
-          this.addFlatRectGhost(x0, z0, x1, z1, baseY + this.activeFloorSpacing + 0.08, col, 0.5);
+          const ghostExtrude = new THREE.Group();
+          ghostExtrude.position.set(0, baseY + 0.08, 0);
+          const topRelY = getModuleWireframeHeight(hu, this.activeFloorSpacing, 0.08);
+          const cagePts = buildMultiFloorCageSegments(x0, z0, x1, z1, 0, topRelY);
+          ghostExtrude.add(
+            createCrispLineSegments(cagePts, {
+              color: col,
+              opacity: 0.62,
+              widthPx: 1.25,
+            })
+          );
+          for (const surf of def.floors) {
+            if (surf.floorOffset <= 0) continue;
+            const midY = surf.floorOffset * this.activeFloorSpacing;
+            ghostExtrude.add(
+              createCrispLineSegments(
+                [
+                  x0, midY, z0, x1, midY, z0,
+                  x1, midY, z0, x1, midY, z1,
+                  x1, midY, z1, x0, midY, z1,
+                  x0, midY, z1, x0, midY, z0,
+                ],
+                { color: col, opacity: 0.45, widthPx: 1.0, lodTier: 'detail' }
+              )
+            );
+          }
+          ghostExtrude.scale.y = yScale;
+          this.ghostExtrudeTargets.push(ghostExtrude);
+          this.previewGroup.add(ghostExtrude);
         }
       }
 
