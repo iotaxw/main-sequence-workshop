@@ -4,6 +4,7 @@ import {
   getBuildingWorldPorts,
   getModuleCenterM,
   getModuleWorldDockPorts,
+  inferElevatorPortLocalOutDir,
   normalizeRotation,
   packCellKey,
   rotateVec2,
@@ -205,19 +206,7 @@ export function formatBeltTopologySummary(topo: BeltNodeTopology, lang: Lang = '
 
 /* ===================== Unified Module Port Primitives ===================== */
 
-/**
- * Single source of truth for elevator port local outward flow direction (Build 26639889 verified):
- * - 1×1 `BPO_ElevatorBlock_03`: 8 wall ports sit on doorway corridor side walls facing INWARD into the walkway.
- * - 2×2 `BPO_ElevatorBlock_02A`: 24 shaft ports sit on the central shaft perimeter (±8.5) facing OUTWARD into the ring floor.
- */
-export function inferElevatorPortLocalOutDir(modType: string, lx: number, ly: number): Rotation {
-  if (modType === 'BPO_ElevatorBlock_03') {
-    if (Math.abs(ly) > Math.abs(lx)) return lx > 0 ? 2 : 0;
-    return ly > 0 ? 3 : 1;
-  }
-  if (Math.abs(lx) >= Math.abs(ly)) return lx < 0 ? 2 : 0;
-  return ly < 0 ? 3 : 1;
-}
+export { inferElevatorPortLocalOutDir };
 
 const OBSERVATORY_LOCAL_PORTS: ReadonlyArray<readonly [number, number]> = [
   [-16.5, -0.5],

@@ -462,10 +462,10 @@ function addStationArmourCap(
 }
 
 /**
- * Flush elongated rectangular port marker hugging the building perimeter edge.
+ * Flush elongated rectangular port marker hugging the building or functional module perimeter edge.
  * Supports `compact` micro-scale for 1×1 Splitters & 1×2 Balancers so small logistics tiles stay delicate!
  */
-function buildFlushPortMarker(
+export function buildFlushPortMarker(
   wx: number,
   y: number,
   wz: number,

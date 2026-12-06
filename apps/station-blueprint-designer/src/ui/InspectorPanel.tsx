@@ -851,6 +851,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const def = getModuleDef(singleModule.type);
     const insideCount = findBuildingsInsideModule(doc, singleModule).length;
     const dockPortsWorld = def ? getModuleWorldDockPorts(singleModule, def) : [];
+    // Native Filters[0..N-1] run Y-descending (+Y -> -Y) because the built-in Dock machine has GridRotation=2.
+    // Reversing for UI display presents ports strictly left-to-right when facing the dock ports & dock module (-Y -> +Y),
+    // while continuing to read/write exact native `portIndex` values for lossless .sav round-trips.
+    const dockPortsDisplay = [...dockPortsWorld].reverse();
     const hasDockName =
       dockPortsWorld.length > 0 || singleModule.type.startsWith('BPO_ShipyardCore');
     const isMiningBay = singleModule.type.startsWith('BPO_MiningDroneBay');
@@ -919,8 +923,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           {dockPortsWorld.length > 0 && (
             <div className="inspector-section">
               <div className="section-head">
-                <span className="section-label">
-                  {t('装卸口', 'Dock Ports')} ({singleModule.dockPorts?.length ?? 0}/{dockPortsWorld.length})
+                <span
+                  className="section-label"
+                  title={t('面向港口与接口从左到右排列', 'Ordered left-to-right facing dock ports')}
+                >
+                  {t('装卸口 · 左→右', 'Dock Ports · L→R')} ({singleModule.dockPorts?.length ?? 0}/{dockPortsWorld.length})
                 </span>
                 {singleModule.dockPorts && singleModule.dockPorts.length > 0 && (
                   <button
@@ -933,20 +940,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 )}
               </div>
               <div className="port-filter-list">
-                {dockPortsWorld.map((wp) => {
+                {dockPortsDisplay.map((wp, displayIdx) => {
                   const curItem = wp.itemId ?? '';
                   const curMode = wp.mode ?? 'unload';
                   const opts =
                     curItem && !REACHABLE_CATALOG_ITEMS.some((i) => i.id === curItem)
                       ? CATALOG_ITEMS
                       : REACHABLE_CATALOG_ITEMS;
+                  const half = dockPortsDisplay.length / 2;
+                  const bankTag =
+                    displayIdx < half
+                      ? `${t('左', 'L')}${displayIdx + 1}`
+                      : `${t('右', 'R')}${displayIdx - half + 1}`;
                   return (
                     <div key={wp.portIndex} className="dock-port-row">
                       <span
                         className="dock-port-tag"
-                        title={`#${wp.portIndex} (${wp.portX},${wp.portY}) -> (${wp.adjX},${wp.adjY})`}
+                        title={`${bankTag} · ${t('原生槽', 'Native')} #${wp.portIndex} (${wp.portX},${wp.portY}) -> (${wp.adjX},${wp.adjY})`}
                       >
-                        #{wp.portIndex}
+                        {bankTag} #{wp.portIndex}
                       </span>
                       <button
                         type="button"

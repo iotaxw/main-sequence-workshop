@@ -405,8 +405,28 @@ export interface WorldConnector {
   y: number;
   floor: number;
   rotation: Rotation;
+  /** Outward perpendicular edge direction for side-by-side connectors (e.g. `LargeSide` on N/S walls). */
+  edgeOutDir?: Rotation;
   /** Vertical connector facing ('top' when local floorOffset > 0, 'bottom' when 0). */
   verticalFace?: 'top' | 'bottom';
+}
+
+export interface WorldModuleLogisticsPort {
+  moduleId: string;
+  kind: 'dock' | 'observatory' | 'mining' | 'elevator';
+  portIndex: number;
+  floor: number;
+  portX: number;
+  portY: number;
+  adjX: number;
+  adjY: number;
+  /** Exact world midpoint on the 1m wall boundary between `(portX, portY)` and `(adjX, adjY)` */
+  edgeX: number;
+  edgeY: number;
+  /** Outward cardinal side facing into the adjacent buildable floor cell */
+  side: CardinalSide;
+  /** Outward rotation facing into `(adjX, adjY)` */
+  outDir: Rotation;
 }
 
 /**
@@ -457,6 +477,23 @@ export interface WorldDockPort {
 
 const INDUSTRIAL_DOCK_LOCAL_Y = [5.5, 4.5, 3.5, 2.5, -2.5, -3.5, -4.5, -5.5] as const;
 const STANDARD_DOCK_LOCAL_Y = [0.5, -0.5] as const;
+const OBSERVATORY_PORT_LOCAL_Y = [-0.5, 0.5] as const;
+const MINING_BAY_PORT_LOCAL_Y = [0.5, -0.5] as const;
+const ROT_TO_SIDE: readonly CardinalSide[] = ['E', 'S', 'W', 'N'];
+
+/**
+ * Single source of truth for elevator port local outward flow direction (Build 26639889 verified):
+ * - 1×1 `BPO_ElevatorBlock_03`: 8 wall ports sit on doorway corridor side walls facing INWARD into the walkway.
+ * - 2×2 `BPO_ElevatorBlock_02A`: 24 shaft ports sit on the central shaft perimeter (±8.5) facing OUTWARD into the ring floor.
+ */
+export function inferElevatorPortLocalOutDir(modType: string, lx: number, ly: number): Rotation {
+  if (modType === 'BPO_ElevatorBlock_03') {
+    if (Math.abs(ly) > Math.abs(lx)) return lx > 0 ? 2 : 0;
+    return ly > 0 ? 3 : 1;
+  }
+  if (Math.abs(lx) >= Math.abs(ly)) return lx < 0 ? 2 : 0;
+  return ly < 0 ? 3 : 1;
+}
 
 /**
  * Build 26639889 binary-verified local dock port layout for freighter docks.
@@ -510,6 +547,92 @@ export function getModuleWorldDockPorts(mod: PlacedModule, def: StationModuleDef
   });
 }
 
+/**
+ * Unified 1m logistics belt-port geometry for ALL functional station modules with built-in conveyor ports
+ * (Build 26885430 verified):
+ * - BPO_Dock_2 (8 ports), BPO_Dock (2 ports)
+ * - BPO_DeepSpaceObservatory (2 ports on West XLarge face)
+ * - BPO_MiningDroneBayBlock / BPO_MiningDroneBayBlock_2 (2 ports on West face)
+ * - BPO_ElevatorBlock_03 (8 ports) / BPO_ElevatorBlock_02A (24 ports)
+ */
+export function getModuleWorldLogisticsPorts(
+  mod: PlacedModule,
+  def: StationModuleDef
+): WorldModuleLogisticsPort[] {
+  if (def.domain === 'ship') return [];
+  const out: WorldModuleLogisticsPort[] = [];
+  const pushPort = (
+    kind: WorldModuleLogisticsPort['kind'],
+    portIndex: number,
+    floor: number,
+    portX: number,
+    portY: number,
+    outDir: Rotation
+  ) => {
+    const [odx, ody] = rotationToDelta(outDir);
+    out.push({
+      moduleId: mod.id,
+      kind,
+      portIndex,
+      floor,
+      portX,
+      portY,
+      adjX: portX + odx,
+      adjY: portY + ody,
+      edgeX: portX + 0.5 + odx * 0.5,
+      edgeY: portY + 0.5 + ody * 0.5,
+      side: ROT_TO_SIDE[outDir],
+      outDir,
+    });
+  };
+
+  if (def.id === 'BPO_Dock_2' || def.id === 'BPO_Dock') {
+    const dps = getModuleWorldDockPorts(mod, def);
+    for (let i = 0; i < dps.length; i++) {
+      const dp = dps[i];
+      pushPort('dock', dp.portIndex, mod.floor, dp.portX, dp.portY, dp.outDir);
+    }
+    return out;
+  }
+
+  const [cx, cy] = getModuleCenterM(mod, def);
+
+  if (def.id === 'BPO_DeepSpaceObservatory') {
+    const outDir = normalizeRotation(2 + mod.rotation);
+    for (let i = 0; i < OBSERVATORY_PORT_LOCAL_Y.length; i++) {
+      const [rx, ry] = rotateVec2(-15.5, OBSERVATORY_PORT_LOCAL_Y[i], mod.rotation);
+      pushPort('observatory', i, mod.floor, Math.floor(cx + rx), Math.floor(cy + ry), outDir);
+    }
+    return out;
+  }
+
+  if (def.id === 'BPO_MiningDroneBayBlock' || def.id === 'BPO_MiningDroneBayBlock_2') {
+    const outDir = normalizeRotation(2 + mod.rotation);
+    for (let i = 0; i < MINING_BAY_PORT_LOCAL_Y.length; i++) {
+      const [rx, ry] = rotateVec2(-7.5, MINING_BAY_PORT_LOCAL_Y[i], mod.rotation);
+      pushPort('mining', i, mod.floor, Math.floor(cx + rx), Math.floor(cy + ry), outDir);
+    }
+    return out;
+  }
+
+  for (let fi = 0; fi < def.floors.length; fi++) {
+    const fl = def.floors[fi];
+    if (!fl.elevatorPorts || fl.elevatorPorts.length === 0) continue;
+    const portFloor = mod.floor + fl.floorOffset;
+    for (let pi = 0; pi < fl.elevatorPorts.length; pi++) {
+      const ep = fl.elevatorPorts[pi];
+      const localCenterX = Number.isInteger(ep.x) ? ep.x + 0.5 : ep.x;
+      const localCenterY = Number.isInteger(ep.y) ? ep.y + 0.5 : ep.y;
+      const localDir = inferElevatorPortLocalOutDir(def.id, localCenterX, localCenterY);
+      const outDir = normalizeRotation(localDir + mod.rotation);
+      const [rx, ry] = rotateVec2(localCenterX, localCenterY, mod.rotation);
+      pushPort('elevator', pi, portFloor, Math.floor(cx + rx), Math.floor(cy + ry), outDir);
+    }
+  }
+
+  return out;
+}
+
 /** Transform module connectors into world coordinates */
 export function getModuleWorldConnectors(
   mod: PlacedModule,
@@ -538,6 +661,12 @@ export function getModuleWorldConnectors(
               ? 'top'
               : 'bottom'
             : undefined;
+    // LargeSide connectors sit on the N/S flanks of shipyard blocks with native co-oriented rotation (0),
+    // so derive their outward edge normal from local Y sign for flush visual alignment & side-mating checks.
+    const edgeOutDir =
+      c.type === 'LargeSide' && Math.abs(ly) > 0.5
+        ? normalizeRotation((ly < 0 ? 3 : 1) + mod.rotation)
+        : undefined;
     return {
       moduleId: mod.id,
       type: c.type,
@@ -545,9 +674,17 @@ export function getModuleWorldConnectors(
       y: cy + ry,
       floor: mod.floor + offset.floor + c.floorOffset + zShift,
       rotation: normalizeRotation(c.rotation + mod.rotation),
+      ...(edgeOutDir !== undefined ? { edgeOutDir } : {}),
       ...(verticalFace ? { verticalFace } : {}),
     };
   });
+}
+
+/** Outward facing direction for rendering a horizontal connector mark flush against its hull edge. */
+export function getWorldConnectorVisualRotation(
+  c: Pick<WorldConnector, 'rotation' | 'edgeOutDir'>
+): Rotation {
+  return c.edgeOutDir ?? c.rotation;
 }
 
 /** Canonical spatial key for a world connector (0.5m resolution). */
@@ -555,7 +692,7 @@ export function getWorldConnectorKey(c: Pick<WorldConnector, 'x' | 'y' | 'floor'
   return `${Math.round(c.x * 2)},${Math.round(c.y * 2)},${c.floor}`;
 }
 
-/** Whether two world connectors at the same position/floor mate flush (type + opposite facing). */
+/** Whether two world connectors at the same position/floor mate flush (type + compatible orientation). */
 export function areWorldConnectorsMated(a: WorldConnector, b: WorldConnector): boolean {
   if ((a.type === 'ShipTop' && b.type === 'ShipBottom') || (a.type === 'ShipBottom' && b.type === 'ShipTop')) {
     return true;
@@ -565,6 +702,13 @@ export function areWorldConnectorsMated(a: WorldConnector, b: WorldConnector): b
     return a.verticalFace !== undefined && b.verticalFace !== undefined
       ? a.verticalFace !== b.verticalFace
       : true;
+  }
+  if (a.type === 'LargeSide') {
+    if (a.rotation !== b.rotation) return false;
+    if (a.edgeOutDir !== undefined && b.edgeOutDir !== undefined) {
+      return normalizeRotation(a.edgeOutDir + 2) === b.edgeOutDir;
+    }
+    return true;
   }
   return normalizeRotation(a.rotation + 2) === b.rotation;
 }

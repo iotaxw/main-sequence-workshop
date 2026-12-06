@@ -32,8 +32,10 @@ import {
   getModuleSpatialIndex,
   getModuleWireframeHeight,
   getModuleWorldConnectors,
+  getModuleWorldLogisticsPorts,
   getUndergroundMaxSpan,
   getWorldConnectorKey,
+  getWorldConnectorVisualRotation,
   packBuildingChunkKey,
   packCellKey,
   rotateVec2,
@@ -79,6 +81,7 @@ import {
 } from './crisp-lines';
 import { DoorwayOverlayLayer } from './doorway-overlay-shader';
 import {
+  buildFlushPortMarker,
   buildIndustrialDockGantryArt,
   buildMachineLineArt,
   buildShipModuleArt,
@@ -367,9 +370,62 @@ function addDirectionalChevron(
 }
 
 type StationConnectorMarkMode = 'open' | 'mated' | 'ghost' | 'hint-match' | 'hint-dim';
+type StationConnectorVariant = 'large' | 'xlarge' | 'side';
 
-function getStationConnectorMarkPositions(span: number, mode: StationConnectorMarkMode): number[] {
+function getStationConnectorVariant(type: string): StationConnectorVariant {
+  if (type === 'XLarge') return 'xlarge';
+  if (type === 'LargeSide') return 'side';
+  return 'large';
+}
+
+function getStationConnectorSpan(type: string): number {
+  if (type === 'XLarge') return 18;
+  if (type === 'LargeSide') return 6.0;
+  return 5.2;
+}
+
+function getStationConnectorColor(type: string, palette: CadThemePalette): number {
+  if (type === 'XLarge') return palette.connXLarge;
+  if (type === 'LargeSide') return palette.connLargeSide;
+  return palette.connLarge;
+}
+
+function getStationConnectorMarkPositions(
+  span: number,
+  mode: StationConnectorMarkMode,
+  variant: StationConnectorVariant = 'large'
+): number[] {
   const hs = span / 2;
+  if (variant === 'side') {
+    if (mode === 'mated') {
+      return [
+        -0.14, 0, -hs * 0.72, -0.14, 0, hs * 0.72,
+        0.14, 0, -hs * 0.72, 0.14, 0, hs * 0.72,
+      ];
+    }
+    if (mode === 'hint-match') {
+      return [
+        -0.36, 0, -hs, -0.36, 0, hs,
+        -0.06, 0, -hs, -0.06, 0, hs,
+        0.24, 0, -hs, 0.24, 0, hs,
+        -0.48, 0, -hs, 0.92, 0, -hs,
+        -0.48, 0, hs, 0.92, 0, hs,
+        0.24, 0, -0.82, 1.55, 0, 0,
+        1.55, 0, 0, 0.24, 0, 0.82,
+        2.3, 0, 0, 4.2, 0, 0,
+      ];
+    }
+    const arrowOut = mode === 'ghost' ? 0.98 : mode === 'hint-dim' ? 0.52 : 0.52;
+    return [
+      // Dual parallel flank rails + end cross-ties distinguish LargeSide drydock couplers from doorway Large brackets
+      -0.06, 0, -hs, -0.06, 0, hs,
+      -0.34, 0, -hs, -0.34, 0, hs,
+      -0.34, 0, -hs, -0.06, 0, -hs,
+      -0.34, 0, hs, -0.06, 0, hs,
+      -0.06, 0, -0.46, arrowOut, 0, 0,
+      arrowOut, 0, 0, -0.06, 0, 0.46,
+    ];
+  }
   if (mode === 'mated') return [0, 0, -hs * 0.72, 0, 0, hs * 0.72];
   if (mode === 'hint-match') {
     return [
@@ -407,10 +463,11 @@ function createStationConnectorMark(
   span: number,
   color: number,
   opacity: number,
-  mode: StationConnectorMarkMode
+  mode: StationConnectorMarkMode,
+  variant: StationConnectorVariant = 'large'
 ): THREE.Object3D {
   return createCrispLineSegments(
-    getStationConnectorMarkPositions(span, mode),
+    getStationConnectorMarkPositions(span, mode, variant),
     getStationConnectorMarkOptions(color, opacity, mode)
   );
 }
@@ -424,10 +481,11 @@ function addStationConnectorMark(
   x: number,
   y: number,
   z: number,
-  rotationY: number
+  rotationY: number,
+  variant: StationConnectorVariant = 'large'
 ): void {
   batch.addTransformed(
-    getStationConnectorMarkPositions(span, mode),
+    getStationConnectorMarkPositions(span, mode, variant),
     getStationConnectorMarkOptions(color, opacity, mode),
     x,
     y,
@@ -1096,7 +1154,7 @@ export class CadSceneController {
   private machineChunkBuckets = new Map<string, FloorRenderBucket>();
   private beltFloorLayers = new Map<number, BeltInstancedFloorLayer>();
   private cachedAllConnectors: WorldConnector[] = [];
-  private cachedConnCounts = new Map<string, number>();
+  private cachedMatedHorizKeys: ReadonlySet<string> = new Set();
   private cachedOpenConnsByKey = new Map<string, WorldConnector[]>();
 
   private uploadedTextures = new WeakSet<THREE.CanvasTexture>();
@@ -1622,7 +1680,7 @@ export class CadSceneController {
     if (tool.kind === 'place-module') {
       const gx = Math.floor(cursor.x / this.activeUnitM);
       const gy = Math.floor(cursor.y / this.activeUnitM);
-      return `mod:${tool.moduleType}:${tool.rotation}:${state.focusFloor}:${gx},${gy}`;
+      return `mod:${state.viewMode}:${tool.moduleType}:${tool.rotation}:${state.focusFloor}:${gx},${gy}`;
     }
     if (tool.kind === 'place-building') {
       const def = getBuildableDef(tool.buildingType);
@@ -1992,12 +2050,14 @@ export class CadSceneController {
       ? { dirtyBeltChunksByFloor: null, dirtyMachineChunks: null }
       : this.computeDirtyBuildingChunks(prevDoc, doc);
 
-    // 1. Pre-compute station connectors & mate counts ONLY when modules changed or full rebuild
+    const idx = getDocSpatialIndex(doc);
+
+    // 1. Pre-compute station connectors & open-socket lookup ONLY when modules changed or full rebuild
     const activeStationFloors = new Set<number>();
     if (fullRebuild || !prevDoc || prevDoc.modules !== doc.modules) {
       const allConns: WorldConnector[] = [];
-      const connCounts = new Map<string, number>();
       const openByKey = new Map<string, WorldConnector[]>();
+      const matedHoriz = idx.matedHorizontalConnectorKeys;
       for (let i = 0; i < doc.modules.length; i++) {
         const mod = doc.modules[i];
         const def = getModuleDef(mod.type);
@@ -2006,28 +2066,23 @@ export class CadSceneController {
         for (const c of getModuleWorldConnectors(mod, def)) {
           allConns.push(c);
           activeStationFloors.add(c.floor);
-          if (!c.type.startsWith('Vertical')) {
-            const key = connectorKey(c.x, c.y, c.floor);
-            connCounts.set(key, (connCounts.get(key) ?? 0) + 1);
-          }
         }
       }
       for (let i = 0; i < allConns.length; i++) {
         const c = allConns[i];
         const isVert = c.type.startsWith('Vertical');
         const key = getWorldConnectorKey(c);
-        if (!isVert && (connCounts.get(key) ?? 0) >= 2) continue;
+        if (!isVert && matedHoriz.has(`${c.moduleId}|${key}`)) continue;
         const list = openByKey.get(key);
         if (list) list.push(c);
         else openByKey.set(key, [c]);
       }
       this.cachedAllConnectors = allConns;
-      this.cachedConnCounts = connCounts;
+      this.cachedMatedHorizKeys = matedHoriz;
       this.cachedOpenConnsByKey = openByKey;
     }
 
-    const connCounts = this.cachedConnCounts;
-    const idx = getDocSpatialIndex(doc);
+    const matedHorizKeys = this.cachedMatedHorizKeys;
 
     if (fullRebuild) {
       this.clearWorldBuckets();
@@ -2078,7 +2133,7 @@ export class CadSceneController {
           }
         }
         if (!touchesDirty) continue;
-        this.ingestStationModule(mod, def, palette, connCounts, drawnMated, stationFloorsToBuild);
+        this.ingestStationModule(mod, def, palette, matedHorizKeys, drawnMated, stationFloorsToBuild);
       }
       for (const f of stationFloorsToBuild) {
         const bucket = this.stationFloorBuckets.get(f);
@@ -2234,7 +2289,7 @@ export class CadSceneController {
     mod: PlacedModule,
     def: StationModuleDef,
     palette: CadThemePalette,
-    connCounts: Map<string, number>,
+    matedHorizKeys: ReadonlySet<string>,
     drawnMated: Set<string>,
     allowedFloors?: Set<number>
   ): void {
@@ -2420,20 +2475,47 @@ export class CadSceneController {
         });
       } else {
         const key = connectorKey(c.x, c.y, c.floor);
-        const isMated = (connCounts.get(key) ?? 0) >= 2;
+        const isMated = matedHorizKeys.has(`${c.moduleId}|${key}`);
         if (isMated) {
-          if (drawnMated.has(key)) continue;
-          drawnMated.add(key);
+          const matedKey = `${c.type}|${key}`;
+          if (drawnMated.has(matedKey)) continue;
+          drawnMated.add(matedKey);
         }
-        const isXL = c.type === 'XLarge';
-        const span = isXL ? 18 : 5.2;
-        const col = isXL ? palette.connXLarge : palette.connLarge;
-        const mark = createStationConnectorMark(span, col, 1.0, isMated ? 'mated' : 'open');
+        const span = getStationConnectorSpan(c.type);
+        const col = getStationConnectorColor(c.type, palette);
+        const variant = getStationConnectorVariant(c.type);
+        const mark = createStationConnectorMark(span, col, 1.0, isMated ? 'mated' : 'open', variant);
         mark.position.set(c.x, cyWorld, c.y);
-        mark.rotation.y = -c.rotation * (Math.PI / 2);
+        mark.rotation.y = -getWorldConnectorVisualRotation(c) * (Math.PI / 2);
         const wrap = new THREE.Group();
         wrap.add(mark);
         cBucket.ingestObject(wrap, null, 'station');
+      }
+    }
+
+    // Functional module 1m logistics belt ports (Building View, unified with reactor/lab flush port markers)
+    const logisticsPorts = getModuleWorldLogisticsPorts(mod, def);
+    if (logisticsPorts.length > 0) {
+      for (let pi = 0; pi < logisticsPorts.length; pi++) {
+        const lp = logisticsPorts[pi];
+        if (allowedFloors && !allowedFloors.has(lp.floor)) continue;
+        const pBucket = this.getOrCreateStationFloorBucket(lp.floor);
+        const portY = lp.floor * this.activeFloorSpacing + 0.057;
+        pBucket.ingestObject(
+          buildFlushPortMarker(
+            lp.edgeX,
+            portY,
+            lp.edgeY,
+            lp.side,
+            true,
+            1.0,
+            palette,
+            false,
+            palette.portFixedInputLine
+          ),
+          null,
+          'building'
+        );
       }
     }
 
@@ -2787,7 +2869,7 @@ export class CadSceneController {
         const c = this.cachedAllConnectors[i];
         const isVertical = c.type.startsWith('Vertical');
         const key = getWorldConnectorKey(c);
-        if (!isVertical && (this.cachedConnCounts.get(key) ?? 0) >= 2) continue;
+        if (!isVertical && this.cachedMatedHorizKeys.has(`${c.moduleId}|${key}`)) continue;
 
         if (!isVertical && !relevantFloors.has(c.floor)) continue;
         if (isVertical && !relevantFloors.has(c.floor) && Math.abs(c.floor - state.focusFloor) > 1) continue;
@@ -2814,9 +2896,10 @@ export class CadSceneController {
           continue;
         }
 
-        const isXL = c.type === 'XLarge';
-        const span = isXL ? 18 : 5.2;
-        const col = compatible ? (isXL ? palette.connXLarge : palette.validGhost) : palette.connLarge;
+        const span = getStationConnectorSpan(c.type);
+        const variant = getStationConnectorVariant(c.type);
+        const baseCol = getStationConnectorColor(c.type, palette);
+        const col = compatible ? (c.type === 'Large' ? palette.validGhost : baseCol) : baseCol;
         addStationConnectorMark(
           baseLines,
           span,
@@ -2826,7 +2909,8 @@ export class CadSceneController {
           c.x,
           cyWorld,
           c.y,
-          -c.rotation * (Math.PI / 2)
+          -getWorldConnectorVisualRotation(c) * (Math.PI / 2),
+          variant
         );
       }
 
@@ -2872,10 +2956,11 @@ export class CadSceneController {
           );
         }
       } else {
-        const span = matched.type === 'XLarge' ? 18.6 : 5.8;
+        const span = getStationConnectorSpan(matched.type) + 0.6;
         const hs = span / 2;
-        const cosR = Math.cos(matched.rotation * (Math.PI / 2));
-        const sinR = Math.sin(matched.rotation * (Math.PI / 2));
+        const visRot = getWorldConnectorVisualRotation(matched);
+        const cosR = Math.cos(visRot * (Math.PI / 2));
+        const sinR = Math.sin(visRot * (Math.PI / 2));
         const tx = -sinR;
         const tz = cosR;
         const nx = cosR;
@@ -2928,9 +3013,14 @@ export class CadSceneController {
         ];
         target.add(pts, { color: ghostColor, opacity: 0.96, widthPx: 1.4 });
       } else {
-        const isXL = c.type === 'XLarge';
-        const span = isXL ? 18 : 5.2;
-        const col = isXL ? palette.connXLarge : ghostColor;
+        const span = getStationConnectorSpan(c.type);
+        const variant = getStationConnectorVariant(c.type);
+        const col =
+          c.type === 'XLarge'
+            ? palette.connXLarge
+            : c.type === 'LargeSide'
+              ? palette.connLargeSide
+              : ghostColor;
         addStationConnectorMark(
           target,
           span,
@@ -2940,7 +3030,8 @@ export class CadSceneController {
           c.x,
           cyWorld,
           c.y,
-          -c.rotation * (Math.PI / 2)
+          -getWorldConnectorVisualRotation(c) * (Math.PI / 2),
+          variant
         );
       }
     }
@@ -3631,6 +3722,17 @@ export class CadSceneController {
       }
 
       this.addGhostConnectors(this.previewLineBatch!, ghostMod, def, palette, col);
+      if (state.viewMode === 'building') {
+        const ghostPorts = getModuleWorldLogisticsPorts(ghostMod, def);
+        const portColor = issue ? palette.invalidGhost : palette.portFixedInputLine;
+        for (let pi = 0; pi < ghostPorts.length; pi++) {
+          const lp = ghostPorts[pi];
+          const py = lp.floor * this.activeFloorSpacing + 0.085;
+          this.previewGroup.add(
+            buildFlushPortMarker(lp.edgeX, py, lp.edgeY, lp.side, true, 0.92, palette, false, portColor)
+          );
+        }
+      }
       return;
     }
 

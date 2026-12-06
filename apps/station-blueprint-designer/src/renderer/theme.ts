@@ -55,6 +55,7 @@ export interface CadThemePalette {
   // Station connectors & technical overlays
   connLarge: number;
   connXLarge: number;
+  connLargeSide: number;
   connVertical: number;
   dockMatchHint: number;
   validGhost: number;
@@ -120,6 +121,7 @@ export const CAD_THEMES: Record<CadThemeId, CadThemePalette> = {
     portFixedInputLine: 0x48b8c8, // Subtle teal-cyan slot for fixed input-only ports (reactors & labs)
     connLarge: 0x6b88a8,
     connXLarge: 0x6ea3a8,
+    connLargeSide: 0xc29e74,
     connVertical: 0x9689bd,
     dockMatchHint: 0x67d49c,
     validGhost: 0xcfb286,
@@ -183,6 +185,7 @@ export const CAD_THEMES: Record<CadThemeId, CadThemePalette> = {
     portFixedInputLine: 0x167c8e, // Technical drafting teal-cyan for fixed input-only ports (reactors & labs)
     connLarge: 0x4a6685,
     connXLarge: 0x2b6d75,
+    connLargeSide: 0x8c6334,
     connVertical: 0x5d4f82,
     dockMatchHint: 0x1f8252,
     validGhost: 0x1c5aa6,

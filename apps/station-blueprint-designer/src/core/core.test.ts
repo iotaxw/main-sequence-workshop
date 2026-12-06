@@ -98,7 +98,9 @@ import {
   getModuleWireframeHeight,
   getModuleWorldConnectors,
   getModuleWorldDockPorts,
+  getModuleWorldLogisticsPorts,
   getWorldConnectorKey,
+  getWorldConnectorVisualRotation,
   isCellBuildable,
   isCellBuildableOnModule,
   validateBuildingPlacement,
@@ -4298,5 +4300,142 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
       );
       expect(art.extrudeGroup.children.length, `${def.id} children`).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('functional module 1m logistics ports, LargeSide mating, and facing-dock port order', () => {
+  it('computes exact 1m wall-boundary ports for all 5 functional module families', () => {
+    // 1. BPO_Dock_2 (3x1 industrial dock): 8 ports on X=15..16 seam facing W into buildable floor 1..14
+    const dock2Def = getModuleDef('BPO_Dock_2')!;
+    const dock2 = {
+      id: 'd2',
+      type: 'BPO_Dock_2',
+      gx: 0,
+      gy: 0,
+      floor: 0,
+      rotation: 0 as const,
+    };
+    const dock2Ports = getModuleWorldLogisticsPorts(dock2, dock2Def);
+    expect(dock2Ports).toHaveLength(8);
+    expect(dock2Ports.every((p) => p.kind === 'dock' && p.side === 'W' && p.edgeX === 15)).toBe(true);
+
+    // Rotation invariance: rot=1 rotates W -> N (outDir 3) and places edgeY along the northern floor seam
+    const dock2Rot1 = getModuleWorldLogisticsPorts({ ...dock2, rotation: 1 }, dock2Def);
+    expect(dock2Rot1).toHaveLength(8);
+    expect(dock2Rot1.every((p) => p.side === 'N' && p.outDir === 3 && p.edgeY === 15)).toBe(true);
+
+    // 2. BPO_Dock (1x1 standard dock): 2 ports on West X=0 seam
+    const dockDef = getModuleDef('BPO_Dock')!;
+    const dockPorts = getModuleWorldLogisticsPorts(
+      { id: 'd1', type: 'BPO_Dock', gx: 0, gy: 0, floor: 0, rotation: 0 },
+      dockDef
+    );
+    expect(dockPorts).toHaveLength(2);
+    expect(dockPorts.every((p) => p.kind === 'dock' && p.side === 'W' && p.edgeX === 0)).toBe(true);
+
+    // 3. BPO_DeepSpaceObservatory (2x2): 2 ports centered on West XLarge seam (edgeX=0, edgeY=15.5/16.5)
+    const obsDef = getModuleDef('BPO_DeepSpaceObservatory')!;
+    const obsPorts = getModuleWorldLogisticsPorts(
+      { id: 'obs', type: 'BPO_DeepSpaceObservatory', gx: 0, gy: 0, floor: 0, rotation: 0 },
+      obsDef
+    );
+    expect(obsPorts).toHaveLength(2);
+    expect(obsPorts.map((p) => [p.edgeX, p.edgeY, p.side])).toEqual([
+      [0, 15.5, 'W'],
+      [0, 16.5, 'W'],
+    ]);
+
+    // 4. BPO_MiningDroneBayBlock & BPO_MiningDroneBayBlock_2 (1x1): 2 ports on West seam
+    for (const id of ['BPO_MiningDroneBayBlock', 'BPO_MiningDroneBayBlock_2'] as const) {
+      const def = getModuleDef(id)!;
+      const ports = getModuleWorldLogisticsPorts(
+        { id: `mine_${id}`, type: id, gx: 0, gy: 0, floor: 0, rotation: 0 },
+        def
+      );
+      expect(ports, id).toHaveLength(2);
+      expect(ports.every((p) => p.kind === 'mining' && p.side === 'W' && p.edgeX === 0)).toBe(true);
+      expect(ports.map((p) => p.edgeY)).toEqual([8.5, 7.5]);
+    }
+
+    // 5. BPO_ElevatorBlock_03 (8 wall ports) & BPO_ElevatorBlock_02A (24 shaft ports)
+    const elev3 = getModuleWorldLogisticsPorts(
+      { id: 'e3', type: 'BPO_ElevatorBlock_03', gx: 0, gy: 0, floor: 0, rotation: 0 },
+      getModuleDef('BPO_ElevatorBlock_03')!
+    );
+    expect(elev3).toHaveLength(8);
+    expect(elev3.every((p) => p.kind === 'elevator')).toBe(true);
+
+    const elev2a = getModuleWorldLogisticsPorts(
+      { id: 'e2a', type: 'BPO_ElevatorBlock_02A', gx: 0, gy: 0, floor: 0, rotation: 0 },
+      getModuleDef('BPO_ElevatorBlock_02A')!
+    );
+    expect(elev2a).toHaveLength(24);
+    expect(elev2a.every((p) => p.kind === 'elevator')).toBe(true);
+  });
+
+  it('orients LargeSide flank connectors outward and only mates co-oriented shipyards', () => {
+    const coreDef = getModuleDef('BPO_ShipyardCore')!;
+    const sideDef = getModuleDef('BPO_ShipyardSide')!;
+
+    const core = { id: 'sy_core', type: 'BPO_ShipyardCore', gx: 0, gy: 0, floor: 0, rotation: 0 as const };
+    const sideSouthCo = { id: 'sy_side_ok', type: 'BPO_ShipyardSide', gx: 0, gy: 1, floor: 0, rotation: 0 as const };
+    const sideSouthFlipped = { id: 'sy_side_bad', type: 'BPO_ShipyardSide', gx: 0, gy: 1, floor: 0, rotation: 2 as const };
+
+    const coreConns = getModuleWorldConnectors(core, coreDef);
+    const coreSideConns = coreConns.filter((c) => c.type === 'LargeSide');
+    expect(coreSideConns).toHaveLength(2);
+    // North flank points N (3), South flank points S (1), while module facing stays 0
+    const northFlank = coreSideConns.find((c) => c.y === 0)!;
+    const southFlank = coreSideConns.find((c) => c.y === 16)!;
+    expect(northFlank.edgeOutDir).toBe(3);
+    expect(getWorldConnectorVisualRotation(northFlank)).toBe(3);
+    expect(southFlank.edgeOutDir).toBe(1);
+    expect(getWorldConnectorVisualRotation(southFlank)).toBe(1);
+
+    // Co-oriented ShipyardSide placed immediately south mates cleanly on the shared y=16 flank
+    const okSideConns = getModuleWorldConnectors(sideSouthCo, sideDef).filter((c) => c.type === 'LargeSide');
+    const okNorthFlank = okSideConns.find((c) => c.y === 16)!;
+    expect(areWorldConnectorsMated(southFlank, okNorthFlank)).toBe(true);
+    const idxOk = getModuleSpatialIndex([core, sideSouthCo]);
+    expect(idxOk.matedHorizontalConnectorKeys.has(`${core.id}|${getWorldConnectorKey(southFlank)}`)).toBe(true);
+    expect(idxOk.matedHorizontalConnectorKeys.has(`${sideSouthCo.id}|${getWorldConnectorKey(okNorthFlank)}`)).toBe(true);
+
+    // Backwards-rotated ShipyardSide shares the exact y=16 coordinate but MUST NOT mate
+    const badSideConns = getModuleWorldConnectors(sideSouthFlipped, sideDef).filter((c) => c.type === 'LargeSide');
+    const badNorthFlank = badSideConns.find((c) => c.y === 16)!;
+    expect(areWorldConnectorsMated(southFlank, badNorthFlank)).toBe(false);
+    const idxBad = getModuleSpatialIndex([core, sideSouthFlipped]);
+    expect(idxBad.matedHorizontalConnectorKeys.has(`${core.id}|${getWorldConnectorKey(southFlank)}`)).toBe(false);
+    expect(idxBad.matedHorizontalConnectorKeys.has(`${sideSouthFlipped.id}|${getWorldConnectorKey(badNorthFlank)}`)).toBe(false);
+
+    // Verify BPO_ShipyardCore_02 (2x2) + BPO_ShipyardSide also exposes perpendicular edgeOutDir & mates
+    const core2Def = getModuleDef('BPO_ShipyardCore_02')!;
+    const core2 = { id: 'sy_core2', type: 'BPO_ShipyardCore_02', gx: 0, gy: 0, floor: 0, rotation: 0 as const };
+    const core2Side = getModuleWorldConnectors(core2, core2Def).filter((c) => c.type === 'LargeSide');
+    expect(core2Side).toHaveLength(2);
+    expect(core2Side.map((c) => c.edgeOutDir).sort()).toEqual([1, 3]);
+  });
+
+  it('orders dock ports strictly left-to-right when reversed for facing-dock Inspector display', () => {
+    // Standing on the factory floor facing +X into the dock module: Left = -Y, Right = +Y
+    const dock2Def = getModuleDef('BPO_Dock_2')!;
+    const dock2World = getModuleWorldDockPorts(
+      { id: 'd2', type: 'BPO_Dock_2', gx: 0, gy: 0, floor: 0, rotation: 0 },
+      dock2Def
+    );
+    const displayOrder2 = [...dock2World].reverse();
+    expect(displayOrder2.map((p) => p.portIndex)).toEqual([7, 6, 5, 4, 3, 2, 1, 0]);
+    for (let i = 1; i < displayOrder2.length; i++) {
+      expect(displayOrder2[i].portY).toBeGreaterThan(displayOrder2[i - 1].portY);
+    }
+
+    const dockDef = getModuleDef('BPO_Dock')!;
+    const dockWorld = getModuleWorldDockPorts(
+      { id: 'd1', type: 'BPO_Dock', gx: 0, gy: 0, floor: 0, rotation: 0 },
+      dockDef
+    );
+    const displayOrder1 = [...dockWorld].reverse();
+    expect(displayOrder1.map((p) => p.portIndex)).toEqual([1, 0]);
+    expect(displayOrder1[1].portY).toBeGreaterThan(displayOrder1[0].portY);
   });
 });
