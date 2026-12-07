@@ -771,6 +771,8 @@ export const App: React.FC = () => {
   }, [activeTool, doc, focusFloor]);
 
   const spaceHeldRef = useRef(false);
+  const spaceUsedForPanRef = useRef(false);
+  const spaceShiftRef = useRef(false);
 
   const showToast = useCallback((text: string, kind: 'info' | 'warn' | 'error' = 'info') => {
     const id = ++toastIdRef.current;
@@ -1522,7 +1524,6 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space') spaceHeldRef.current = true;
       if (e.key === 'Shift') setForceReplaceHeld(true);
 
       // Universal Esc close (works even while focused in search / text inputs!)
@@ -1564,6 +1565,16 @@ export const App: React.FC = () => {
 
       if (isTextInputFocused(e.target)) return;
 
+      if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) {
+          spaceHeldRef.current = true;
+          spaceUsedForPanRef.current = false;
+          spaceShiftRef.current = e.shiftKey;
+        }
+        return;
+      }
+
       if (
         ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) &&
         !e.ctrlKey &&
@@ -1589,9 +1600,6 @@ export const App: React.FC = () => {
         } else if (lower === 'v') {
           e.preventDefault();
           setOtherLayerMode(cycleOtherLayerMode);
-        } else if (e.key === 'Home') {
-          e.preventDefault();
-          fitAllStation();
         }
         return;
       }
@@ -1702,12 +1710,6 @@ export const App: React.FC = () => {
       if (lower === 'b') {
         e.preventDefault();
         setSelectionLayerMode((m) => (m === 'focus' ? 'visible' : m === 'visible' ? 'all' : 'focus'));
-        return;
-      }
-      if (e.key === 'Home') {
-        e.preventDefault();
-        if (e.shiftKey) focusSelection();
-        else fitAllStation();
         return;
       }
       if (lower === 'f' || lower === 'm') {
@@ -1864,13 +1866,37 @@ export const App: React.FC = () => {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') spaceHeldRef.current = false;
+      if (e.code === 'Space') {
+        const wasHeld = spaceHeldRef.current;
+        const usedForPan = spaceUsedForPanRef.current;
+        const withShift = spaceShiftRef.current || e.shiftKey;
+        spaceHeldRef.current = false;
+        spaceUsedForPanRef.current = false;
+        spaceShiftRef.current = false;
+        if (
+          wasHeld &&
+          !usedForPan &&
+          !isTextInputFocused(e.target) &&
+          !ghModal &&
+          !saveDialog &&
+          !helpOpen &&
+          !libraryModalOpen
+        ) {
+          if (stateRef.current.cleanView || !withShift) {
+            fitAllStation();
+          } else {
+            focusSelection();
+          }
+        }
+      }
       if (e.key === 'Shift') setForceReplaceHeld(false);
       sceneRef.current?.setKeyDown(e.code, false);
     };
 
     const onBlur = () => {
       spaceHeldRef.current = false;
+      spaceUsedForPanRef.current = false;
+      spaceShiftRef.current = false;
       setForceReplaceHeld(false);
       pendingPointerRef.current = null;
       dragRef.current.kind = 'none';
@@ -2206,6 +2232,7 @@ export const App: React.FC = () => {
     if (stateRef.current.cleanView) {
       pendingPointerRef.current = null;
       if (e.button === 1 || (e.button === 0 && spaceHeldRef.current)) {
+        if (e.button === 0 && spaceHeldRef.current) spaceUsedForPanRef.current = true;
         sceneRef.current?.setCameraDragging(true);
         dragRef.current = {
           ...dragRef.current,
@@ -2249,6 +2276,7 @@ export const App: React.FC = () => {
     }
 
     if (e.button === 1 || (e.button === 0 && spaceHeldRef.current)) {
+      if (e.button === 0 && spaceHeldRef.current) spaceUsedForPanRef.current = true;
       pendingPointerRef.current = null;
       sceneRef.current?.setCameraDragging(true);
       dragRef.current = {
@@ -3876,7 +3904,7 @@ export const App: React.FC = () => {
                           fitAllStation();
                           setPrefsMenuOpen(false);
                         }}
-                        title="Home"
+                        title="Space"
                       >
                         {t('适配', 'Fit')}
                       </button>
@@ -4123,19 +4151,47 @@ export const App: React.FC = () => {
                 onClick={fitAllStation}
                 aria-label={t('居中适配', 'Fit view')}
               >
-                ⌖
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="5" />
+                  <line x1="12" y1="2" x2="12" y2="6" />
+                  <line x1="12" y1="18" x2="12" y2="22" />
+                  <line x1="2" y1="12" x2="6" y2="12" />
+                  <line x1="18" y1="12" x2="22" y2="12" />
+                </svg>
               </button>
             </div>
           </div>
         ) : (
-          <FloorStackRail
-            doc={doc}
-            focusFloor={focusFloor}
-            otherLayerMode={otherLayerMode}
-            shifted={hasRightPanel}
-            onSelectFloor={setFocusFloor}
-            onCycleOtherLayerMode={() => setOtherLayerMode(cycleOtherLayerMode)}
-          />
+          <div className={`cad-right-stack ${hasRightPanel ? 'shifted' : ''}`} aria-hidden={cleanView || undefined}>
+            <FloorStackRail
+              doc={doc}
+              focusFloor={focusFloor}
+              otherLayerMode={otherLayerMode}
+              shifted={false}
+              onSelectFloor={setFocusFloor}
+              onCycleOtherLayerMode={() => setOtherLayerMode(cycleOtherLayerMode)}
+            />
+            <div className="cad-cam-rail" aria-label={t('视角快捷操作', 'Camera actions')}>
+              <button
+                type="button"
+                className="cad-cam-btn"
+                onClick={(e) => {
+                  if (e.shiftKey) focusSelection();
+                  else fitAllStation();
+                }}
+                title={t('居中适配 (Space) · Shift 聚焦选中', 'Fit view (Space) · Shift focus selection')}
+                aria-label={t('居中适配 (Space)', 'Fit view (Space)')}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="5" />
+                  <line x1="12" y1="2" x2="12" y2="6" />
+                  <line x1="12" y1="18" x2="12" y2="22" />
+                  <line x1="2" y1="12" x2="6" y2="12" />
+                  <line x1="18" y1="12" x2="22" y2="12" />
+                </svg>
+              </button>
+            </div>
+          </div>
         )}
 
         {isShip && shipStats && (

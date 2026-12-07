@@ -16,7 +16,7 @@ const KEY_GROUPS_ZH = [
       ['滚轮 / ` / Tab / 双击模块', '缩放 / 空间站 ↔ 建筑视野'],
       ['E / Q / Shift+滚轮', '升降楼层'],
       ['V / G / H', '他层全显·半透·全透 / 视角吸附 / 无 UI 预览'],
-      ['Home / Shift+Home', '适配整站 / 聚焦选中'],
+      ['Space / Shift+Space', '一键回中适配 / 聚焦选中'],
     ],
   },
   {
@@ -65,7 +65,7 @@ const KEY_GROUPS_EN = [
       ['Wheel / ` / Tab / Dbl-Click', 'Zoom / Station ↔ Building view'],
       ['E / Q / Shift+Wheel', 'Step floor up / down'],
       ['V / G / H', 'Other floors Full·Ghost·Solo / Snap / Clean View'],
-      ['Home / Shift+Home', 'Fit station / Focus selection'],
+      ['Space / Shift+Space', 'Fit station / Focus selection'],
     ],
   },
   {
