@@ -107,10 +107,15 @@ export const PaletteDock: React.FC<PaletteDockProps> = ({
         if (isShip) {
           const parts: string[] = [];
           if (m.weightT !== undefined) parts.push(`${m.weightT}t`);
+          if (m.hull !== undefined && m.hull > 0) parts.push(`${m.hull}HP`);
           if (m.thrustKN) parts.push(`${m.thrustKN}kN`);
           if (m.powerGenKW) parts.push(`+${m.powerGenKW / 1000}MW`);
           else if (m.powerKW) parts.push(`-${m.powerKW / 1000}MW`);
-          parts.push(`${m.sizeUnits[0]}×${m.sizeUnits[1]}`);
+          const sizeStr =
+            m.sizeUnits[2] > 1
+              ? `${m.sizeUnits[0]}×${m.sizeUnits[1]}×${m.sizeUnits[2]}${isEn ? 'F' : '层'}`
+              : `${m.sizeUnits[0]}×${m.sizeUnits[1]}`;
+          parts.push(sizeStr);
           spec = parts.join(' · ');
         } else {
           spec = isEn

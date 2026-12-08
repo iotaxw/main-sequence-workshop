@@ -133,6 +133,31 @@ function collectFolderPaths(nodes: LibraryNode[]): string[] {
   return out;
 }
 
+const LiveHudClock: React.FC<{ lastAutosaveAt: number | null; isEn: boolean }> = ({
+  lastAutosaveAt,
+  isEn,
+}) => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const timeText = new Date(now).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const saveTip = lastAutosaveAt
+    ? isEn
+      ? `System clock · Last autosave: ${new Date(lastAutosaveAt).toLocaleTimeString([], { hour12: false })}`
+      : `系统时间 · 最近自动保存：${new Date(lastAutosaveAt).toLocaleTimeString([], { hour12: false })}`
+    : isEn
+      ? 'System clock'
+      : '系统时间';
+  return <span title={saveTip}>{timeText}</span>;
+};
+
 export const App: React.FC = () => {
   const { lang, isEn, toggleLang, t } = useI18n();
   const { isMobile } = useMobileLayout();
@@ -4119,9 +4144,7 @@ export const App: React.FC = () => {
                     ? `${doc.modules.length}M · ${doc.buildings.length}B`
                     : `${doc.modules.length}模 · ${doc.buildings.length}建`}
               </span>
-              {lastAutosaveAt && (
-                <span title={t('自动恢复点', 'Autosave')}>{new Date(lastAutosaveAt).toLocaleTimeString()}</span>
-              )}
+              <LiveHudClock lastAutosaveAt={lastAutosaveAt} isEn={isEn} />
             </div>
           </div>
         )}

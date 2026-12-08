@@ -431,29 +431,73 @@ export interface WorldModuleLogisticsPort {
 
 /**
  * Compute local actor-origin offset [ox, oy] in meters relative to the geometric grid center
- * of a module's `sizeUnits` bounding box (handles asymmetric modules like BPO_Dock_2 and BPO_ShipyardCore_02).
+ * of a module's `sizeUnits` bounding box (handles asymmetric full-span modules like BPO_Dock_2,
+ * BPO_ShipyardCore_02, BPO_Thruster_03/05, AND sub-cell edge-mounted parts like BPO_Armour_01R/L
+ * and BPO_WindowBlock).
  * World position of a local actor coordinate (ax, ay) is `center + rotate(ax - ox, ay - oy)`.
  */
 export function getModuleOriginOffsetM(def: StationModuleDef): [number, number] {
   if (!def.blockBoundsM) return [0, 0];
   const unitM = getModuleUnitM(def);
-  const rawOx = def.blockBoundsM.minX + (def.sizeUnits[0] * unitM) / 2;
-  const rawOy = def.blockBoundsM.minY + (def.sizeUnits[1] * unitM) / 2;
-  const ox = Math.abs(rawOx) < 0.5 ? 0 : Math.round(rawOx * 2) / 2;
-  const oy = Math.abs(rawOy) < 0.5 ? 0 : Math.round(rawOy * 2) / 2;
+  const b = def.blockBoundsM;
+  if (def.domain !== 'ship') {
+    const rawOx = b.minX + (def.sizeUnits[0] * unitM) / 2;
+    const rawOy = b.minY + (def.sizeUnits[1] * unitM) / 2;
+    const ox = Math.abs(rawOx) < 0.5 ? 0 : Math.round(rawOx * 2) / 2;
+    const oy = Math.abs(rawOy) < 0.5 ? 0 : Math.round(rawOy * 2) / 2;
+    return [ox, oy];
+  }
+
+  const resolveShipAxis = (
+    minV: number,
+    maxV: number,
+    spanUnits: number,
+    hasZeroConnector: boolean
+  ): number => {
+    const gridSpan = spanUnits * unitM;
+    const actualSpan = maxV - minV;
+    const mid = (minV + maxV) / 2;
+    if (actualSpan >= gridSpan - 0.5) {
+      const raw = minV + gridSpan / 2;
+      return Math.abs(raw) < 0.5 ? 0 : Math.round(raw * 2) / 2;
+    }
+    // Sub-cell ship parts (WindowBlock, Armour_01R/L, DockingCollar):
+    // Symmetric around actor origin -> centered (0);
+    // Flush-mounted at origin (connector at 0) -> shift onto corresponding cell edge (±4m).
+    if (Math.abs(mid) < 0.5) return 0;
+    if (hasZeroConnector) {
+      return mid > 0 ? unitM / 2 : -unitM / 2;
+    }
+    return 0;
+  };
+
+  const hasZeroXConn = def.connectors.some(
+    (c) => c.type === 'ShipSide' && (c.rotation === 0 || c.rotation === 2) && c.gx === 0
+  );
+  const hasZeroYConn = def.connectors.some(
+    (c) => c.type === 'ShipSide' && (c.rotation === 1 || c.rotation === 3) && c.gy === 0
+  );
+
+  const ox = resolveShipAxis(b.minX, b.maxX, def.sizeUnits[0], hasZeroXConn);
+  const oy = resolveShipAxis(b.minY, b.maxY, def.sizeUnits[1], hasZeroYConn);
   return [ox, oy];
 }
 
 /**
- * Class-level ceiling-hung floor shift derived purely from `blockBoundsM` (zero hardcoded module IDs).
- * Matches Rust codec `module_native_pivot_offset` (`z_shift = +2` in 4m units = +1 floor = +8m):
- * modules whose bounding box sits strictly at/below Z=0 (`maxZ <= 0.05 && minZ < -0.5`, e.g. BPO_StationArmour_01B)
- * mount their native actor origin at the ceiling of their canonical floor (`floor + 1`).
+ * Class-level negative-Z floor shift derived purely from `blockBoundsM` (zero hardcoded module IDs).
+ * Matches native negative-Z pivot convention:
+ * - Ceiling-hung single-deck blocks strictly at/below Z=0 (e.g. BPO_StationArmour_01B & ship `_B` turrets)
+ * - Belly-protruding dual-deck blocks extending a full floor below Z=0 (e.g. BPO_AstronomicScanner & BPO_BiosampleCollector)
+ * Both shift their native `Z=0` connector plane up by `floorShift` decks relative to their canonical lowest occupied floor.
  */
 export function getModuleFloorShift(def: StationModuleDef): number {
   const b = def.blockBoundsM;
   if (!b) return 0;
-  return b.maxZ <= 0.05 && b.minZ < -0.5 ? 1 : 0;
+  if (b.maxZ <= 0.05 && b.minZ < -0.5) return 1;
+  if (def.domain === 'ship' && def.sizeUnits[2] > 1 && b.minZ <= -SHIP_FLOOR_HEIGHT_M * 0.75) {
+    return Math.max(1, Math.round(-b.minZ / SHIP_FLOOR_HEIGHT_M));
+  }
+  return 0;
 }
 
 export interface DockPortLocalDef {

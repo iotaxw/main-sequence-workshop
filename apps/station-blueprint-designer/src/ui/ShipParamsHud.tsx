@@ -22,10 +22,17 @@ const ROLE_LABELS: Record<ShipPowerBucket['role'], { zh: string; en: string }> =
   other: { zh: '其它', en: 'Other' },
 };
 
+interface SystemRowItem {
+  key: string;
+  label: string;
+  value: string;
+  title?: string;
+}
+
 /**
  * Compact always-on Ship Parameters HUD (replaces Check panel & Inspector sidebar in Ship mode).
- * Displays verified Build 26639889 Mass / Thrust / Hull / Actual & Boost Speed / Warp Speed,
- * itemized Power generation vs operating-range consumption table, and stateful system summary.
+ * Displays verified Mass / Thrust / Hull / Speed (+Boost) / Acceleration / Warp Tier,
+ * itemized Power generation vs operating-range consumption table, and clean categorized system inventory.
  */
 export const ShipParamsHud: React.FC<ShipParamsHudProps> = ({
   stats,
@@ -40,76 +47,156 @@ export const ShipParamsHud: React.FC<ShipParamsHudProps> = ({
 
   const p = stats.power;
   const sys = stats.systems;
-  const powerTone =
-    p.status === 'cruise-deficit' || p.status === 'no-power'
-      ? 'err'
-      : p.status === 'peak-warn'
-        ? 'warn'
-        : p.status === 'surplus'
-          ? 'ok'
-          : 'idle';
+  const isLowPowerCruise = p.status === 'cruise-deficit' || p.status === 'no-power';
+  const powerTone = isLowPowerCruise
+    ? 'err'
+    : p.status === 'peak-warn'
+      ? 'warn'
+      : p.status === 'surplus'
+        ? 'ok'
+        : 'idle';
 
   const powerStatusText =
     p.status === 'no-power'
       ? t('无电源', 'No Power')
       : p.status === 'cruise-deficit'
-        ? t('推进亏电 · 限10m/s', 'Low Pwr · 10m/s cap')
+        ? t('推进亏电 · 限10m/s', 'Low Pwr · 10m/s')
         : p.status === 'peak-warn'
           ? t('峰值亏电', 'Peak Deficit')
           : p.status === 'surplus'
             ? t('充裕', 'Surplus')
             : t('待机', 'Idle');
 
-  const tierTag =
-    stats.shipyardTier === 't1'
-      ? 'T1 ≤100t'
-      : stats.shipyardTier === 't2'
-        ? 'T2 ≤400t'
-        : 'T2+ >400t';
+  // Show both T1 <=100t and T2 <=400t shipyard limits at all times, highlighting the active bracket
+  const t1Active = stats.shipyardTier === 't1';
+  const t2Active = stats.shipyardTier === 't2';
+  const overT2 = stats.shipyardTier === 't2-tech';
 
-  // Stateful system chips (omit stateless parts like cockpit/workstation/docking collar unless alerted)
-  const equipChips: Array<{ label: string; value: string }> = [];
-  if (sys.shieldCapacity > 0) {
-    equipChips.push({
-      label: t('护盾', 'Shield'),
-      value: `${sys.shieldCapacity} (+${fmtNum(sys.shieldRecharge)}/s)`,
+  // Categorized functional module inventory (clean two-column structured list, zero bloat)
+  const facilityItems: SystemRowItem[] = [];
+  if (stats.moduleCount > 0) {
+    facilityItems.push({
+      key: 'cargo',
+      label: t('货舱', 'Cargo'),
+      value:
+        sys.containerCount > 0
+          ? `${sys.cargoSlots}${t('格', '')} ×${sys.cargoStackMultiplier}`
+          : `${sys.cargoSlots}${t('格', '')} ×${sys.cargoStackMultiplier}`,
+      title: isEn
+        ? `Base 24 slots × ${sys.cargoStackMultiplier} stack (${sys.containerCount} container${sys.containerCount === 1 ? '' : 's'}, +${sys.stackBonusPct}%)`
+        : `基础 24 格，堆叠倍率 ×${sys.cargoStackMultiplier}（${sys.containerCount} 货舱容器，+${sys.stackBonusPct}%）`,
     });
   }
-  if (sys.containerCount > 0) {
-    equipChips.push({
-      label: t('货容', 'Cargo'),
-      value: `+${sys.stackBonusPct}%`,
+  if (sys.workstations > 0) {
+    facilityItems.push({
+      key: 'workstation',
+      label: t('工作站', 'Bench'),
+      value: `×${sys.workstations}`,
+      title: t('含组装/精炼双队列，制造耗电 10.5 MW', 'Assembler & Refinery queues, 10.5 MW when crafting'),
+    });
+  }
+  if (sys.hangars > 0) {
+    facilityItems.push({
+      key: 'hangar',
+      label: t('机库', 'Hangar'),
+      value: `×${sys.hangars}`,
+    });
+  }
+  if (sys.scanners > 0) {
+    facilityItems.push({
+      key: 'scanner',
+      label: t('天文扫描', 'Scanner'),
+      value: `×${sys.scanners}`,
+    });
+  }
+  if (sys.bioCollectors > 0) {
+    facilityItems.push({
+      key: 'bio',
+      label: t('生物采样', 'BioCol'),
+      value: `×${sys.bioCollectors}`,
+    });
+  }
+  if (sys.landingGears > 0) {
+    facilityItems.push({
+      key: 'gear',
+      label: t('起落架', 'Gear'),
+      value: `×${sys.landingGears}`,
+    });
+  }
+
+  const combatUtilityItems: SystemRowItem[] = [];
+  if (sys.shieldCount > 0) {
+    combatUtilityItems.push({
+      key: 'shield',
+      label: t('护盾', 'Shield'),
+      value: `${sys.shieldCapacity} (×${sys.shieldCount})`,
+      title: isEn
+        ? `Capacity ${sys.shieldCapacity}, recharge +${fmtNum(sys.shieldRecharge)}/s`
+        : `容量 ${sys.shieldCapacity}，回复 +${fmtNum(sys.shieldRecharge)}/s`,
     });
   }
   if (sys.plasmaCannons > 0) {
-    equipChips.push({ label: t('等离子炮', 'Cannon'), value: `×${sys.plasmaCannons}` });
+    combatUtilityItems.push({
+      key: 'cannon',
+      label: t('等离子炮', 'Cannon'),
+      value: `×${sys.plasmaCannons}`,
+    });
   }
   if (sys.plasmaLances > 0) {
-    equipChips.push({ label: t('长枪', 'Lance'), value: `×${sys.plasmaLances}` });
+    combatUtilityItems.push({
+      key: 'lance',
+      label: t('长枪', 'Lance'),
+      value: `×${sys.plasmaLances}`,
+    });
   }
-  if (sys.missileSilos > 0) {
-    equipChips.push({ label: t('导弹井', 'Silos'), value: `${sys.missileSilos}` });
+  if (sys.missileLaunchers > 0) {
+    combatUtilityItems.push({
+      key: 'missile',
+      label: t('导弹发射', 'Missile'),
+      value: `×${sys.missileLaunchers}`,
+      title: isEn ? `${sys.missileSilos} missile silos` : `共 ${sys.missileSilos} 个发射井`,
+    });
   }
   if (sys.pointDefences > 0) {
-    equipChips.push({ label: t('点防御', 'PD'), value: `×${sys.pointDefences}` });
+    combatUtilityItems.push({
+      key: 'pd',
+      label: t('点防御', 'PD'),
+      value: `×${sys.pointDefences}`,
+    });
   }
   if (sys.miningLasers > 0) {
-    equipChips.push({ label: t('采矿光', 'Mining'), value: `×${sys.miningLasers}` });
+    combatUtilityItems.push({
+      key: 'mining',
+      label: t('采矿光', 'Mining'),
+      value: `×${sys.miningLasers}`,
+    });
   }
   if (sys.tractorBeams > 0) {
-    equipChips.push({ label: t('牵引束', 'Tractor'), value: `×${sys.tractorBeams}` });
-  }
-  if (sys.hangars > 0) {
-    equipChips.push({ label: t('机库', 'Hangar'), value: `×${sys.hangars}` });
-  }
-  if (sys.scanners > 0) {
-    equipChips.push({ label: t('扫描', 'Scanner'), value: `×${sys.scanners}` });
-  }
-  if (sys.bioCollectors > 0) {
-    equipChips.push({ label: t('采样', 'BioCol'), value: `×${sys.bioCollectors}` });
+    const builtInNote =
+      sys.builtInTractorBeams > 0
+        ? sys.tractorBeams === sys.builtInTractorBeams
+          ? t('内置', 'built-in')
+          : t('含内置', '+built-in')
+        : '';
+    combatUtilityItems.push({
+      key: 'tractor',
+      label: t('牵引束', 'Tractor'),
+      value: builtInNote ? `×${sys.tractorBeams}·${builtInNote}` : `×${sys.tractorBeams}`,
+      title:
+        sys.builtInTractorBeams > 0
+          ? t('基础驾驶舱自带 1 台牵引光束器（250m）', 'Cockpit includes 1 built-in Tractor Beam (250m)')
+          : undefined,
+    });
   }
 
+  const hasNonThrusterDraw = p.peakMaxMW > p.cruiseMaxMW + 1e-6 && p.cruiseMaxMW > 0;
   const effectiveCollapsed = mobile ? false : collapsed;
+
+  const warpDisplay = !stats.warp.hasWarp
+    ? '—'
+    : stats.warp.interstellar
+      ? t('跨星系', 'Interstellar')
+      : t('星系', 'System');
 
   return (
     <aside
@@ -140,7 +227,12 @@ export const ShipParamsHud: React.FC<ShipParamsHudProps> = ({
           ) : (
             <>
               <span>{t('飞船参数', 'Ship Specs')}</span>
-              <span className="ship-hud-tier">{tierTag}</span>
+              <span className="ship-hud-tiers" title={t('造船厂基础质量上限（每级繁荣 T1+10t / T2+40t）', 'Base Shipyard Mass Limits (+10t/lv T1, +40t/lv T2)')}>
+                <span className={`ship-hud-tier ${t1Active ? 'active' : ''}`}>T1≤100t</span>
+                <span className={`ship-hud-tier ${t2Active ? 'active' : overT2 ? 'over' : ''}`}>
+                  {overT2 ? 'T2>400t' : 'T2≤400t'}
+                </span>
+              </span>
             </>
           )}
         </span>
@@ -151,7 +243,7 @@ export const ShipParamsHud: React.FC<ShipParamsHudProps> = ({
 
       {!effectiveCollapsed && (
         <div className="ship-hud-body">
-          {/* Section 1: Core Flight Performance */}
+          {/* Section 1: Core Flight Performance (6 balanced metrics: Mass, Thrust, Hull, Speed/Boost, Accel, Warp) */}
           <div className="ship-hud-grid">
             <div className="ship-hud-metric">
               <span className="ship-hud-k">{t('重量', 'Mass')}</span>
@@ -165,32 +257,54 @@ export const ShipParamsHud: React.FC<ShipParamsHudProps> = ({
               <span className="ship-hud-k">{t('结构', 'Hull')}</span>
               <span className="ship-hud-v">{fmtNum(stats.totalHull)}</span>
             </div>
-            <div className="ship-hud-metric">
-              <span className="ship-hud-k">{t('实际速度', 'Speed')}</span>
+            <div
+              className="ship-hud-metric"
+              title={
+                isLowPowerCruise
+                  ? t('推进亏电：实际速度钳位 10 m/s 且无法加力', 'Low power: capped at 10 m/s, boost disabled')
+                  : t('常规最大速度 / 加力最大速度', 'Normal max speed / Boost max speed')
+              }
+            >
+              <span className="ship-hud-k">{t('速度 / 加力', 'Speed / Boost')}</span>
               <span className="ship-hud-v">
-                {stats.maxSpeedMS > 0 ? `${fmtNum(stats.maxSpeedMS)} m/s` : '—'}
+                {stats.maxSpeedMS > 0 ? (
+                  <>
+                    <span>{Math.round(stats.maxSpeedMS)}</span>
+                    <span className="ship-hud-slash">/</span>
+                    <span className={isLowPowerCruise ? 'tone-dim' : ''}>{Math.round(stats.boostSpeedMS)}</span>
+                    <span className="ship-hud-unit"> m/s</span>
+                  </>
+                ) : (
+                  '—'
+                )}
               </span>
             </div>
             <div className="ship-hud-metric">
-              <span className="ship-hud-k">{t('加力速度', 'Boost')}</span>
-              <span className={`ship-hud-v ${p.status === 'cruise-deficit' || p.status === 'no-power' ? 'tone-dim' : ''}`}>
-                {stats.boostSpeedMS > 0 ? `${fmtNum(stats.boostSpeedMS)} m/s` : '—'}
+              <span className="ship-hud-k">{t('加速度', 'Accel')}</span>
+              <span className="ship-hud-v">
+                {stats.accelMS2 > 0 ? `${fmtNum(stats.accelMS2)} m/s²` : '—'}
               </span>
             </div>
-            <div className="ship-hud-metric">
+            <div
+              className="ship-hud-metric"
+              title={
+                stats.warp.hasWarp
+                  ? t(
+                      `星系内曲速固定 ${stats.warp.warpSpeedMS} m/s（无燃料低速 ${stats.warp.slowWarpSpeedMS} m/s）`,
+                      `Fixed in-system warp ${stats.warp.warpSpeedMS} m/s (${stats.warp.slowWarpSpeedMS} m/s unfueled)`
+                    )
+                  : undefined
+              }
+            >
               <span className="ship-hud-k">{t('曲速', 'Warp')}</span>
-              <span className="ship-hud-v">
-                {stats.warp.hasWarp
-                  ? `${stats.warp.interstellar ? t('星际 ', 'Star ') : ''}${stats.warp.warpSpeedMS} m/s`
-                  : '—'}
-              </span>
+              <span className="ship-hud-v">{warpDisplay}</span>
             </div>
           </div>
 
           {/* Section 2: Power Generation & Operating-Range Consumption Table */}
           <div className="ship-hud-section">
             <div className="ship-hud-sec-head">
-              <span>{t('电力', 'Power')}</span>
+              <span>{t('电力与能耗', 'Power')}</span>
               <span className={`ship-hud-badge ${powerTone}`}>{powerStatusText}</span>
             </div>
             <div className="ship-hud-table">
@@ -211,15 +325,22 @@ export const ShipParamsHud: React.FC<ShipParamsHudProps> = ({
                   </span>
                 </div>
               ))}
-              {p.buckets.length > 0 && (
+              {hasNonThrusterDraw && (
+                <div className="ship-hud-row sub-total">
+                  <span>{t('巡航满推', 'Full Cruise')}</span>
+                  <span className={`mono ship-hud-tone ${p.cruiseMaxMW > p.genMW + 1e-6 ? 'err' : 'ok'}`}>
+                    {fmtNum(p.cruiseMaxMW)} MW
+                  </span>
+                </div>
+              )}
+              {p.buckets.length > 0 ? (
                 <div className="ship-hud-row total">
-                  <span>{t('总耗电范围', 'Total Draw')}</span>
+                  <span>{hasNonThrusterDraw ? t('峰值耗电', 'Peak Draw') : t('总耗电', 'Total Draw')}</span>
                   <span className={`mono ship-hud-tone ${powerTone}`}>
                     0–{fmtNum(p.peakMaxMW)} MW
                   </span>
                 </div>
-              )}
-              {p.buckets.length === 0 && (
+              ) : (
                 <div className="ship-hud-row muted">
                   <span>{t('耗电', 'Draw')}</span>
                   <span className="mono">0 MW</span>
@@ -228,20 +349,42 @@ export const ShipParamsHud: React.FC<ShipParamsHudProps> = ({
             </div>
           </div>
 
-          {/* Section 3: Stateful Equipment Summary (only non-zero entries) */}
-          {equipChips.length > 0 && (
+          {/* Section 3: Categorized Functional Module Inventory */}
+          {(facilityItems.length > 0 || combatUtilityItems.length > 0) && (
             <div className="ship-hud-section">
               <div className="ship-hud-sec-head">
-                <span>{t('装备', 'Systems')}</span>
+                <span>{t('功能模块', 'Modules')}</span>
               </div>
-              <div className="ship-hud-chips">
-                {equipChips.map((c) => (
-                  <span key={c.label} className="ship-hud-chip">
-                    <span className="ship-hud-chip-k">{c.label}</span>
-                    <span className="ship-hud-chip-v">{c.value}</span>
-                  </span>
-                ))}
-              </div>
+              {facilityItems.length > 0 && (
+                <div className="ship-hud-sys-group">
+                  {combatUtilityItems.length > 0 && (
+                    <div className="ship-hud-subhead">{t('设施与货舱', 'Utility')}</div>
+                  )}
+                  <div className="ship-hud-sys-grid">
+                    {facilityItems.map((item) => (
+                      <div key={item.key} className="ship-hud-sys-row" title={item.title}>
+                        <span className="ship-hud-sys-k">{item.label}</span>
+                        <span className="ship-hud-sys-v">{item.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {combatUtilityItems.length > 0 && (
+                <div className="ship-hud-sys-group">
+                  {facilityItems.length > 0 && (
+                    <div className="ship-hud-subhead">{t('攻防与作业', 'Combat & Ops')}</div>
+                  )}
+                  <div className="ship-hud-sys-grid">
+                    {combatUtilityItems.map((item) => (
+                      <div key={item.key} className="ship-hud-sys-row" title={item.title}>
+                        <span className="ship-hud-sys-k">{item.label}</span>
+                        <span className="ship-hud-sys-v">{item.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -2410,7 +2410,7 @@
         "minZ": 0,
         "maxX": 4,
         "maxY": 4,
-        "maxZ": 4
+        "maxZ": 8
       },
       "meshBoundsM": {
         "minX": -4.01,
@@ -2420,7 +2420,7 @@
         "minZ": -0.84,
         "maxZ": 7.15
       },
-      "heightSpanM": 4,
+      "heightSpanM": 8,
       "canRotate": true,
       "connectors": [
         {
@@ -2615,15 +2615,15 @@
       "categoryZh": "驾驶",
       "sizeUnits": [
         3,
-        2,
+        3,
         2
       ],
       "blockBoundsM": {
         "minX": -12,
-        "minY": -8,
+        "minY": -12,
         "minZ": 0,
-        "maxX": 8,
-        "maxY": 8,
+        "maxX": 12,
+        "maxY": 12,
         "maxZ": 8
       },
       "meshBoundsM": {
@@ -2788,7 +2788,15 @@
       "heightSpanM": 4,
       "canRotate": false,
       "mirrorId": "BPO_MiningLaserBlock_B",
-      "connectors": [],
+      "connectors": [
+        {
+          "type": "ShipBottom",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
       "hasFactoryFloor": false,
       "floors": [],
       "weightT": 5,
@@ -2909,13 +2917,6 @@
           "gy": -1,
           "floorOffset": 0,
           "rotation": 3
-        },
-        {
-          "type": "ShipTop",
-          "gx": 0,
-          "gy": 0,
-          "floorOffset": 1,
-          "rotation": 0
         },
         {
           "type": "ShipBottom",
@@ -4218,7 +4219,15 @@
       "canRotate": false,
       "mirrorId": "BPO_MiningLaserBlock",
       "isMirrorVariant": true,
-      "connectors": [],
+      "connectors": [
+        {
+          "type": "ShipTop",
+          "gx": 0,
+          "gy": 0,
+          "floorOffset": 0,
+          "rotation": 0
+        }
+      ],
       "hasFactoryFloor": false,
       "floors": [],
       "weightT": 5,

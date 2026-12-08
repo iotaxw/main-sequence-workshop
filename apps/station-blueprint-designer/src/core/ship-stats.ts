@@ -18,6 +18,8 @@ export const SHIP_WARP_FUEL_SPEED_MS = 300 * SHIP_TICK_HZ; // 9000 m/s
 export const SHIP_SLOW_WARP_SPEED_MS = 100 * SHIP_TICK_HZ; // 3000 m/s
 export const SHIPYARD_T1_BASE_MASS_T = 100;
 export const SHIPYARD_T2_BASE_MASS_T = 400;
+export const SHIP_BASE_CARGO_SLOTS = 24;
+export const SHIP_BASE_STACK_MULTIPLIER = 2;
 
 export interface ShipPowerBucket {
   role: Exclude<ShipPowerRole, 'generator' | 'none'>;
@@ -46,6 +48,9 @@ export interface ShipSystemsSummary {
   shieldRecharge: number;
   containerCount: number;
   stackBonusPct: number;
+  cargoSlots: number;
+  cargoStackMultiplier: number;
+  workstations: number;
   plasmaCannons: number;
   plasmaLances: number;
   missileLaunchers: number;
@@ -53,9 +58,11 @@ export interface ShipSystemsSummary {
   pointDefences: number;
   miningLasers: number;
   tractorBeams: number;
+  builtInTractorBeams: number;
   hangars: number;
   scanners: number;
   bioCollectors: number;
+  landingGears: number;
 }
 
 export interface ShipValidationAlert {
@@ -128,6 +135,9 @@ export function computeShipStats(doc: BlueprintDocument): ShipStatsReport {
     shieldRecharge: 0,
     containerCount: 0,
     stackBonusPct: 0,
+    cargoSlots: SHIP_BASE_CARGO_SLOTS,
+    cargoStackMultiplier: SHIP_BASE_STACK_MULTIPLIER,
+    workstations: 0,
     plasmaCannons: 0,
     plasmaLances: 0,
     missileLaunchers: 0,
@@ -135,9 +145,11 @@ export function computeShipStats(doc: BlueprintDocument): ShipStatsReport {
     pointDefences: 0,
     miningLasers: 0,
     tractorBeams: 0,
+    builtInTractorBeams: 0,
     hangars: 0,
     scanners: 0,
     bioCollectors: 0,
+    landingGears: 0,
   };
 
   for (let i = 0; i < doc.modules.length; i++) {
@@ -180,8 +192,11 @@ export function computeShipStats(doc: BlueprintDocument): ShipStatsReport {
     if (def.shipStats?.stackBonusPct) {
       systems.containerCount += 1;
       systems.stackBonusPct += def.shipStats.stackBonusPct;
+      systems.cargoStackMultiplier += 1;
     }
-    if (def.id.startsWith('BPO_CannonBlock')) systems.plasmaCannons += 1;
+    if (def.id === 'BPO_WorkstationBlock') systems.workstations += 1;
+    else if (def.id === 'BPO_LandingGear_01') systems.landingGears += 1;
+    else if (def.id.startsWith('BPO_CannonBlock')) systems.plasmaCannons += 1;
     else if (def.id === 'BPO_LanceBlock') systems.plasmaLances += 1;
     else if (def.id === 'BPO_MissileLauncherBlock_01') {
       systems.missileLaunchers += 1;
@@ -191,6 +206,12 @@ export function computeShipStats(doc: BlueprintDocument): ShipStatsReport {
     else if (def.id.startsWith('BPO_TractorBeamBlock')) systems.tractorBeams += 1;
     else if (def.id === 'BPO_AstronomicScanner') systems.scanners += 1;
     else if (def.id === 'BPO_BiosampleCollector') systems.bioCollectors += 1;
+
+    // BPO_Cockpit_01 carries a built-in ItemScooperObject (Tractor Beam, 250m) unlike Bridges 02/03
+    if (def.id === 'BPO_Cockpit_01' && def.shipStats?.tractorRangeM) {
+      systems.tractorBeams += 1;
+      systems.builtInTractorBeams += 1;
+    }
   }
 
   // Exact speed formulas verified from DMSPlayerShipObject::GetMaxSpeed / GetModifiedMaxSpeed * 30

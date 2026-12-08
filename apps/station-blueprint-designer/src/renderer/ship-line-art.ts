@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import {
   getModuleCenterM,
-  getModuleFloorShift,
   getModuleOriginOffsetM,
   getModuleUnitM,
 } from '../core/geometry';
@@ -50,23 +49,6 @@ function pushPolygon(
     const a0 = rotOffset + (i / sides) * Math.PI * 2;
     const a1 = rotOffset + ((i + 1) / sides) * Math.PI * 2;
     pushSeg(out, cx + Math.cos(a0) * r, cz + Math.sin(a0) * r, cx + Math.cos(a1) * r, cz + Math.sin(a1) * r, y, y);
-  }
-}
-
-function pushArc(
-  out: number[],
-  cx: number,
-  cz: number,
-  r: number,
-  a0: number,
-  a1: number,
-  segs: number,
-  y = 0
-): void {
-  for (let i = 0; i < segs; i++) {
-    const t0 = a0 + ((a1 - a0) * i) / segs;
-    const t1 = a0 + ((a1 - a0) * (i + 1)) / segs;
-    pushSeg(out, cx + Math.cos(t0) * r, cz + Math.sin(t0) * r, cx + Math.cos(t1) * r, cz + Math.sin(t1) * r, y, y);
   }
 }
 
@@ -455,9 +437,10 @@ export function buildShipModuleArt(
   const ld = def.sizeUnits[1] * unitM;
   const hw = lw / 2;
   const hd = ld / 2;
-  const [ox, oy] = getModuleOriginOffsetM(def);
+  const [ox] = getModuleOriginOffsetM(def);
   const isGhost = ghostTint !== undefined;
-  const isBottomMount = getModuleFloorShift(def) > 0;
+  const isBottomMount =
+    def.blockBoundsM != null && def.blockBoundsM.maxZ <= 0.05 && def.blockBoundsM.minZ < -0.5;
 
   const extrudeGroup = new THREE.Group();
   extrudeGroup.position.set(cx, baseY, cz);
@@ -482,9 +465,8 @@ export function buildShipModuleArt(
   let accentColor: number | null = null;
   let roofHeight = Math.max(2.6, Math.min(8.2, def.heightSpanM * 0.92));
 
-  // Map actor-local (ax, az) into module-centered frame
+  // Map actor-local ax into module-centered frame
   const lx = (ax: number) => ax - ox;
-  const lz = (az: number) => az - oy;
   // Low flush mount vertical helper (exact 4.0m deck: top mounts sit flush on y=0, _B bottom mounts hug y=4.0 ceiling!)
   const vy = (y0: number, y1: number): [number, number] =>
     isBottomMount ? [Math.max(0.05, 4.0 - y1), Math.min(4.0, 4.0 - y0)] : [y0, y1];
@@ -494,95 +476,250 @@ export function buildShipModuleArt(
   const id = def.id;
 
   // =========================================================================
-  // 1. COCKPITS & BRIDGES (real tapered short noses & wide cruiser bridge!)
+  // 1. COCKPITS & BRIDGES (true PAK sloped panoramic glass, SOP v3.0 pure lineDetail mullions!)
   // =========================================================================
   if (id === 'BPO_Cockpit_01') {
     // Real mesh: X[-4.01..1.38], Y[-4..4], Z[-0.46..3.18] -> normalized y[0.35..4.0]
     roofHeight = 4.0;
-    accentColor = palette.researchTint;
     const xRear = lx(-3.95);
     const xMid = lx(-0.85);
     const xNose = lx(1.38);
-    const hullLoop: Array<[number, number]> = [
-      [xRear, -3.85],
-      [xMid, -3.4],
-      [xNose, -1.75],
-      [xNose, 1.75],
-      [xMid, 3.4],
-      [xRear, 3.85],
+    // Sloped aerodynamic cockpit hull via X-lofted rings (rear full collar -> tapered glass nose!)
+    const cockpitRings: Array<{ x: number; pts: Array<[number, number]> }> = [
+      {
+        x: xRear,
+        pts: [
+          [0.35, -3.75],
+          [0.35, 3.75],
+          [2.45, 3.75],
+          [roofHeight, 2.5],
+          [roofHeight, -2.5],
+          [2.45, -3.75],
+        ],
+      },
+      {
+        x: xMid,
+        pts: [
+          [0.45, -3.25],
+          [0.45, 3.25],
+          [2.45, 3.25],
+          [roofHeight, 2.25],
+          [roofHeight, -2.25],
+          [2.45, -3.25],
+        ],
+      },
+      {
+        x: lx(0.65),
+        pts: [
+          [0.75, -2.2],
+          [0.75, 2.2],
+          [2.25, 2.2],
+          [3.65, 1.45],
+          [3.65, -1.45],
+          [2.25, -2.2],
+        ],
+      },
+      {
+        x: xNose,
+        pts: [
+          [1.05, -1.6],
+          [1.05, 1.6],
+          [2.15, 1.65],
+          [2.35, 1.25],
+          [2.35, -1.25],
+          [2.15, -1.65],
+        ],
+      },
     ];
-    addExtrudedLoop(extrudeGroup, hullLoop, 0.25, 2.35, fillBase, primaryPts, detailPts);
-    const canopyLoop: Array<[number, number]> = [
-      [lx(-3.2), -2.45],
-      [lx(-0.9), -2.25],
-      [lx(0.85), -1.35],
-      [lx(0.85), 1.35],
-      [lx(-0.9), 2.25],
-      [lx(-3.2), 2.45],
-    ];
-    addExtrudedLoop(extrudeGroup, canopyLoop, 2.35, roofHeight, fillUpper, primaryPts, detailPts);
-    // Panoramic forward glass mullions
-    pushSeg(accentPts, lx(0.85), -1.35, xNose, -1.65, roofHeight, 2.35);
-    pushSeg(accentPts, lx(0.85), 1.35, xNose, 1.65, roofHeight, 2.35);
-    pushSeg(accentPts, lx(0.85), -1.35, lx(0.85), 1.35, roofHeight + 0.03);
-    pushSeg(accentPts, lx(0.85), 0, xNose, 0, roofHeight, 2.35);
+    addLoftedSolidX(extrudeGroup, cockpitRings, fillBase);
+    for (let i = 0; i < cockpitRings.length - 1; i++) {
+      const a = cockpitRings[i];
+      const b = cockpitRings[i + 1];
+      for (const idx of [2, 3, 4, 5]) {
+        pushSeg(primaryPts, a.x, a.pts[idx][1], b.x, b.pts[idx][1], a.pts[idx][0] + 0.02, b.pts[idx][0] + 0.02);
+      }
+      for (const idx of [0, 1]) {
+        pushSeg(detailPts, a.x, a.pts[idx][1], b.x, b.pts[idx][1], a.pts[idx][0], b.pts[idx][0]);
+      }
+    }
+    for (const r of [cockpitRings[0], cockpitRings[2], cockpitRings[3]]) {
+      for (let i = 0; i < r.pts.length; i++) {
+        const p0 = r.pts[i];
+        const p1 = r.pts[(i + 1) % r.pts.length];
+        pushSeg(r === cockpitRings[2] ? detailPts : primaryPts, r.x, p0[1], r.x, p1[1], p0[0] + 0.02, p1[0] + 0.02);
+      }
+    }
+    // Panoramic forward glass mullions in unified lineDetail (SOP v3.0 pure dual-ink)
+    pushSeg(detailPts, lx(0.65), 0, xNose, 0, 3.67, 2.37);
+    pushSeg(detailPts, lx(-0.85), -2.25, lx(-0.85), 2.25, roofHeight + 0.02);
   } else if (id === 'BPO_Cockpit_02') {
     // Real mesh: 2x2x2, X[-8..4.27], Y[-8..8], Z[-0.84..6.06] -> normalized y[0..6.9]
     roofHeight = 6.9;
-    accentColor = palette.researchTint;
     const hullLoop: Array<[number, number]> = [
       [lx(-7.95), -7.85],
-      [lx(-1.2), -7.85],
-      [lx(4.25), -3.8],
-      [lx(4.25), 3.8],
-      [lx(-1.2), 7.85],
+      [lx(-1.4), -7.85],
+      [lx(4.25), -3.6],
+      [lx(4.25), 3.6],
+      [lx(-1.4), 7.85],
       [lx(-7.95), 7.85],
     ];
-    addExtrudedLoop(extrudeGroup, hullLoop, 0, 4.0, fillBase, primaryPts, detailPts, { verticalToPrimary: true });
-    const crownLoop: Array<[number, number]> = [
-      [lx(-6.8), -5.4],
-      [lx(-1.4), -5.4],
-      [lx(2.4), -2.8],
-      [lx(2.4), 2.8],
-      [lx(-1.4), 5.4],
-      [lx(-6.8), 5.4],
+    addExtrudedLoop(extrudeGroup, hullLoop, 0, 3.65, fillBase, primaryPts, detailPts, { verticalToPrimary: true });
+    // Sloped wraparound panoramic bridge canopy rising to low octagonal dome crown (y[3.65..6.9])
+    const canopyRings: Array<{ x: number; pts: Array<[number, number]> }> = [
+      {
+        x: lx(-7.2),
+        pts: [
+          [3.65, -6.4],
+          [3.65, 6.4],
+          [6.3, 5.2],
+          [roofHeight, 3.4],
+          [roofHeight, -3.4],
+          [6.3, -5.2],
+        ],
+      },
+      {
+        x: lx(-1.2),
+        pts: [
+          [3.65, -6.8],
+          [3.65, 6.8],
+          [6.3, 5.4],
+          [roofHeight, 3.6],
+          [roofHeight, -3.6],
+          [6.3, -5.4],
+        ],
+      },
+      {
+        x: lx(2.4),
+        pts: [
+          [3.65, -4.4],
+          [3.65, 4.4],
+          [5.9, 3.1],
+          [6.6, 2.0],
+          [6.6, -2.0],
+          [5.9, -3.1],
+        ],
+      },
+      {
+        x: lx(4.15),
+        pts: [
+          [3.65, -3.5],
+          [3.65, 3.5],
+          [4.35, 3.2],
+          [4.6, 2.2],
+          [4.6, -2.2],
+          [4.35, -3.2],
+        ],
+      },
     ];
-    addExtrudedLoop(extrudeGroup, crownLoop, 4.0, roofHeight, fillUpper, primaryPts, detailPts);
-    // Wraparound bridge glass canopy lines
-    pushSeg(accentPts, lx(2.4), -2.8, lx(4.25), -3.7, roofHeight, 4.0);
-    pushSeg(accentPts, lx(2.4), 2.8, lx(4.25), 3.7, roofHeight, 4.0);
-    pushSeg(accentPts, lx(2.4), -2.8, lx(2.4), 2.8, roofHeight + 0.04);
-    pushSeg(accentPts, lx(2.4), 0, lx(4.25), 0, roofHeight, 4.0);
+    addLoftedSolidX(extrudeGroup, canopyRings, fillUpper);
+    for (let i = 0; i < canopyRings.length - 1; i++) {
+      const a = canopyRings[i];
+      const b = canopyRings[i + 1];
+      for (const idx of [2, 3, 4, 5]) {
+        pushSeg(primaryPts, a.x, a.pts[idx][1], b.x, b.pts[idx][1], a.pts[idx][0] + 0.02, b.pts[idx][0] + 0.02);
+      }
+    }
+    for (const r of [canopyRings[0], canopyRings[2], canopyRings[3]]) {
+      for (let i = 0; i < r.pts.length; i++) {
+        const p0 = r.pts[i];
+        const p1 = r.pts[(i + 1) % r.pts.length];
+        pushSeg(r === canopyRings[2] ? detailPts : primaryPts, r.x, p0[1], r.x, p1[1], p0[0] + 0.02, p1[0] + 0.02);
+      }
+    }
+    // Wraparound bridge glass mullions in unified lineDetail (SOP v3.0)
+    pushSeg(detailPts, lx(2.4), 0, lx(4.15), 0, 6.62, 4.62);
+    pushSeg(detailPts, lx(-1.2), -5.4, lx(-1.2), -6.8, 6.32, 3.65);
+    pushSeg(detailPts, lx(-1.2), 5.4, lx(-1.2), 6.8, 6.32, 3.65);
+    pushSeg(detailPts, lx(-4.2), -3.5, lx(-4.2), 3.5, roofHeight + 0.03);
   } else if (id === 'BPO_Cockpit_03') {
-    // Real mesh: col 20x16x8 (X[-12..8], Y[-8..8]), visual WIDE winged cruiser bridge X[-12..11.98], Y[-11.8..11.8], Z[-0.84..5.3] -> y[0..6.15]
+    // True 3x3x2 (24x24x8m): X[-12.05..11.98], Y[-11.8..11.8], Z[-0.84..5.30] -> y[0..6.15]
+    // Sleek wide winged cruiser bridge with 3-facet wraparound sloped visor & recessed aft docking neck!
     roofHeight = 6.15;
-    accentColor = palette.researchTint;
+    // Lower hull base with recessed rear side steps around central -X connector neck
     const hullLoop: Array<[number, number]> = [
-      [lx(-11.95), -11.5],
-      [lx(0.5), -11.5],
+      [lx(-11.95), -4.2],
+      [lx(-10.4), -4.2],
+      [lx(-10.4), -11.5],
+      [lx(-1.2), -11.7],
+      [lx(5.8), -10.2],
       [lx(11.85), -5.2],
       [lx(11.85), 5.2],
-      [lx(0.5), 11.5],
-      [lx(-11.95), 11.5],
+      [lx(5.8), 10.2],
+      [lx(-1.2), 11.7],
+      [lx(-10.4), 11.5],
+      [lx(-10.4), 4.2],
+      [lx(-11.95), 4.2],
     ];
-    addExtrudedLoop(extrudeGroup, hullLoop, 0, 3.85, fillBase, primaryPts, detailPts, { verticalToPrimary: true });
-    const deckLoop: Array<[number, number]> = [
-      [lx(-10.5), -7.6],
-      [lx(0.2), -7.6],
-      [lx(8.6), -3.8],
-      [lx(8.6), 3.8],
-      [lx(0.2), 7.6],
-      [lx(-10.5), 7.6],
+    addExtrudedLoop(extrudeGroup, hullLoop, 0, 2.75, fillBase, primaryPts, detailPts, { verticalToPrimary: true });
+    // Sloped wide bridge superstructure + 3-segment panoramic visor (y[2.75..6.15])
+    const visorRings: Array<{ x: number; pts: Array<[number, number]> }> = [
+      {
+        x: lx(-10.2),
+        pts: [
+          [2.75, -10.8],
+          [2.75, 10.8],
+          [5.4, 8.2],
+          [roofHeight, 5.4],
+          [roofHeight, -5.4],
+          [5.4, -8.2],
+        ],
+      },
+      {
+        x: lx(-0.8),
+        pts: [
+          [2.75, -11.2],
+          [2.75, 11.2],
+          [5.45, 8.4],
+          [roofHeight, 5.6],
+          [roofHeight, -5.6],
+          [5.45, -8.4],
+        ],
+      },
+      {
+        x: lx(5.6),
+        pts: [
+          [2.75, -9.8],
+          [2.75, 9.8],
+          [5.1, 6.2],
+          [5.85, 3.8],
+          [5.85, -3.8],
+          [5.1, -6.2],
+        ],
+      },
+      {
+        x: lx(11.65),
+        pts: [
+          [2.75, -5.1],
+          [2.75, 5.1],
+          [3.65, 4.6],
+          [3.85, 3.2],
+          [3.85, -3.2],
+          [3.65, -4.6],
+        ],
+      },
     ];
-    addExtrudedLoop(extrudeGroup, deckLoop, 3.85, roofHeight, fillUpper, primaryPts, detailPts);
-    // Swept panoramic bridge visor
-    pushSeg(accentPts, lx(8.6), -3.8, lx(11.85), -5.1, roofHeight, 3.85);
-    pushSeg(accentPts, lx(8.6), 3.8, lx(11.85), 5.1, roofHeight, 3.85);
-    pushSeg(accentPts, lx(8.6), -3.8, lx(8.6), 3.8, roofHeight + 0.04);
-    pushSeg(accentPts, lx(0.2), -7.6, lx(0.5), -11.5, roofHeight, 3.85);
-    pushSeg(accentPts, lx(0.2), 7.6, lx(0.5), 11.5, roofHeight, 3.85);
-    // Dashed collision footprint (exact 20x16m BlockBounds inside the wider 24x23.6m visual bridge)
-    addCollisionFootprintHint(collisionPts, lx(-12), lx(8), lz(-8), lz(8));
+    addLoftedSolidX(extrudeGroup, visorRings, fillUpper);
+    for (let i = 0; i < visorRings.length - 1; i++) {
+      const a = visorRings[i];
+      const b = visorRings[i + 1];
+      for (const idx of [2, 3, 4, 5]) {
+        pushSeg(primaryPts, a.x, a.pts[idx][1], b.x, b.pts[idx][1], a.pts[idx][0] + 0.02, b.pts[idx][0] + 0.02);
+      }
+    }
+    for (const r of [visorRings[0], visorRings[2], visorRings[3]]) {
+      for (let i = 0; i < r.pts.length; i++) {
+        const p0 = r.pts[i];
+        const p1 = r.pts[(i + 1) % r.pts.length];
+        pushSeg(r === visorRings[2] ? detailPts : primaryPts, r.x, p0[1], r.x, p1[1], p0[0] + 0.02, p1[0] + 0.02);
+      }
+    }
+    // Bridge roof observation deck plate & panoramic glass mullions (unified lineDetail)
+    pushLoop(detailPts, getChamferLoop(4.2, 3.6, 0.8, lx(-3.8), 0), roofHeight + 0.03);
+    pushSeg(detailPts, lx(5.6), 0, lx(11.65), 0, 5.87, 3.87);
+    pushSeg(detailPts, lx(5.6), -6.2, lx(5.8), -10.0, 5.12, 2.75);
+    pushSeg(detailPts, lx(5.6), 6.2, lx(5.8), 10.0, 5.12, 2.75);
+    pushSeg(detailPts, lx(-0.8), -8.4, lx(-1.2), -11.4, 5.47, 2.75);
+    pushSeg(detailPts, lx(-0.8), 8.4, lx(-1.2), 11.4, 5.47, 2.75);
 
   // =========================================================================
   // 2. HULLS, CORNERS, WINDOWS, OPEN CROSS-FRAMES & LADDER (exact 4.0m / 8.0m)
@@ -597,18 +734,16 @@ export function buildShipModuleArt(
       pushSeg(detailPts, s * (hw - 0.12), 1.8, s * (hw - 1.25), 1.8, roofHeight + 0.02);
     }
     if (id === 'BPO_Body_02') {
-      // Recessed panoramic window strip along +Z face
-      accentColor = palette.researchTint;
-      pushSeg(accentPts, -3.05, hd - 0.08, 3.05, hd - 0.08, roofHeight - 0.45);
-      pushSeg(accentPts, -3.05, hd - 0.08, 3.05, hd - 0.08, 0.75);
+      // Recessed panoramic window strip along +Z face (SOP v3.0 unified lineDetail)
+      pushSeg(primaryPts, -3.05, hd - 0.08, 3.05, hd - 0.08, roofHeight - 0.45);
+      pushSeg(primaryPts, -3.05, hd - 0.08, 3.05, hd - 0.08, 0.75);
       for (const wx of [-3.05, -1.0, 1.0, 3.05]) {
-        pushSeg(accentPts, wx, hd - 0.08, wx, hd - 0.08, 0.75, roofHeight - 0.45);
+        pushSeg(detailPts, wx, hd - 0.08, wx, hd - 0.08, 0.75, roofHeight - 0.45);
       }
     }
   } else if (id === 'BPO_ShipCorner_01') {
     // Real chamfered corner cabin with large panoramic diagonal glass along (+X,+Z)
     roofHeight = 4.0;
-    accentColor = palette.researchTint;
     const loop: Array<[number, number]> = [
       [-hw + 0.06, -hd + 0.06],
       [hw - 0.06, -hd + 0.06],
@@ -617,28 +752,32 @@ export function buildShipModuleArt(
       [-hw + 0.06, hd - 0.06],
     ];
     addExtrudedLoop(extrudeGroup, loop, 0, roofHeight, fillBase, primaryPts, detailPts);
-    // Diagonal panoramic window mullions
-    pushSeg(accentPts, hw - 0.14, -hd + 2.35, -hw + 2.35, hd - 0.14, roofHeight - 0.4);
-    pushSeg(accentPts, hw - 0.14, -hd + 2.35, -hw + 2.35, hd - 0.14, 0.7);
-    pushSeg(accentPts, 0.9, -0.9, 0.9, -0.9, 0.7, roofHeight - 0.4);
+    // Diagonal panoramic window mullions (SOP v3.0 unified lineDetail)
+    pushSeg(primaryPts, hw - 0.14, -hd + 2.35, -hw + 2.35, hd - 0.14, roofHeight - 0.4);
+    pushSeg(primaryPts, hw - 0.14, -hd + 2.35, -hw + 2.35, hd - 0.14, 0.7);
+    pushSeg(detailPts, 0.9, -0.9, 0.9, -0.9, 0.7, roofHeight - 0.4);
+    pushSeg(detailPts, 2.35, -2.35, 2.35, -2.35, 0.7, roofHeight - 0.4);
+    pushSeg(detailPts, -0.55, 0.55, -0.55, 0.55, 0.7, roofHeight - 0.4);
   } else if (id === 'BPO_WindowBlock') {
-    // Real flush side-mounted protruding viewport bay hugging -X hull wall (-hw .. -hw + 1.7m)!
-    roofHeight = 3.28;
-    accentColor = palette.researchTint;
-    const x0 = -hw;
-    const x1 = -hw + 1.7;
-    const loop: Array<[number, number]> = [
-      [x0, -1.62],
-      [x1 - 0.45, -1.62],
-      [x1, -1.05],
-      [x1, 1.05],
-      [x1 - 0.45, 1.62],
-      [x0, 1.62],
-    ];
-    addExtrudedLoop(extrudeGroup, loop, 0.72, roofHeight, fillUpper, primaryPts, detailPts);
-    pushSeg(accentPts, x1, -1.05, x1, 1.05, 1.05);
-    pushSeg(accentPts, x1, -1.05, x1, 1.05, roofHeight - 0.35);
-    pushSeg(accentPts, x1, 0, x1, 0, 1.05, roofHeight - 0.35);
+    // Real PAK domed semi-cylindrical viewport capsule hugging -X hull wall (X[0..1.7], Y[-1.6..1.6], Z[-0.1..2.4])!
+    roofHeight = 3.25;
+    const x0 = lx(0);
+    const x1 = lx(1.68);
+    const domeLoop: Array<[number, number]> = [[x0, -1.62]];
+    const arcSegs = 8;
+    for (let i = 0; i <= arcSegs; i++) {
+      const ang = -Math.PI * 0.5 + (Math.PI * i) / arcSegs;
+      domeLoop.push([x0 + 0.45 + Math.cos(ang) * (x1 - x0 - 0.45), Math.sin(ang) * 1.62]);
+    }
+    domeLoop.push([x0, 1.62]);
+    addExtrudedLoop(extrudeGroup, domeLoop, 0.72, roofHeight, fillUpper, primaryPts, detailPts, { skipVertStep: 2 });
+    // Curved panoramic glass horizontal frame bands & vertical ribs (SOP v3.0 unified lineDetail)
+    for (const wy of [1.12, roofHeight - 0.35]) {
+      for (let i = 1; i < domeLoop.length - 2; i++) {
+        pushSeg(detailPts, domeLoop[i][0], domeLoop[i][1], domeLoop[i + 1][0], domeLoop[i + 1][1], wy);
+      }
+    }
+    pushSeg(detailPts, x1, 0, x1, 0, 1.12, roofHeight - 0.35);
   } else if (id === 'BPO_Frame_01') {
     // Authentic PAK open 3D octagonal space-truss hub rendered in calm matte-titanium structural tone (armourTint + lineDetail)
     roofHeight = 4.0;
@@ -750,96 +889,144 @@ export function buildShipModuleArt(
     }
 
   // =========================================================================
-  // 3. THRUSTERS (true elongated overhangs, verified PAK mount edges + dashed collision!)
+  // 3. THRUSTERS (1:1 PAK silhouettes: blocky capital engines + flat-lip side pods + needle relic!)
   // =========================================================================
   } else if (id === 'BPO_Thruster_02R' || id === 'BPO_Thruster_02L') {
-    // Verified PAK: 02R mounts flush on -Z (-4.0, attaching to hull Starboard +Z); 02L mounts on +Z (+4.0, hull Port -Z).
+    // Verified PAK: 02R mounts flush on -Z (-4.0), 02L mounts on +Z (+4.0); sleek fairing + stepped rectangular twin exhaust ducts!
     const isLeft = id === 'BPO_Thruster_02L';
-    const sz = isLeft ? 1 : -1; // Mount side: +Z for L, -Z for R
-    roofHeight = 3.48;
+    const sz = isLeft ? 1 : -1;
+    roofHeight = 3.45;
     const xFront = lx(3.15);
-    const xRearBody = lx(-7.2);
+    const xRearBody = lx(-6.8);
     const zMount = sz * 4.0;
-    const zOuter = -sz * 1.84;
+    const zOuter = -sz * 1.82;
     const zMid = (zMount + zOuter) / 2;
     const podLoop: Array<[number, number]> = [
       [lx(1.8), zMount],
-      [xFront, zMount - sz * 1.3],
-      [xFront - 1.1, zOuter + sz * 0.4],
+      [xFront, zMount - sz * 1.25],
+      [xFront - 0.9, zOuter + sz * 0.45],
       [lx(-0.6), zOuter],
-      [xRearBody, zOuter + sz * 0.35],
+      [xRearBody, zOuter + sz * 0.3],
       [xRearBody, zMount - sz * 0.45],
       [lx(-4.0), zMount],
     ];
-    addExtrudedLoop(extrudeGroup, podLoop, 0.54, roofHeight, fillBase, primaryPts, detailPts);
-    // Twin stepped aft exhaust cones reaching X = -10.0m!
-    addAftNozzle(extrudeGroup, xRearBody, lx(-10.0), zMid - sz * 0.95, 2.0, 0.95, 0.42, fillUpper, primaryPts, detailPts, 8);
-    addAftNozzle(extrudeGroup, xRearBody + 0.9, lx(-8.95), zMid + sz * 0.85, 2.0, 0.88, 0.4, fillUpper, primaryPts, detailPts, 8);
+    addExtrudedLoop(extrudeGroup, podLoop, 0.56, roofHeight, fillBase, primaryPts, detailPts);
+    // Stepped flat-lipped rectangular twin aft exhaust ducts reaching X = -10.0m & -8.95m (not pointed cones!)
+    addBox(extrudeGroup, lx(-8.4), zMid - sz * 0.92, 1.6, 0.68, 1.15, 2.85, fillUpper, primaryPts, detailPts, 0.14);
+    addBox(extrudeGroup, lx(-7.9), zMid + sz * 0.85, 1.05, 0.62, 1.2, 2.8, fillUpper, primaryPts, detailPts, 0.14);
+    // Forward intake cowl crease
+    pushSeg(detailPts, lx(2.4), zMount - sz * 1.4, lx(-5.8), zOuter + sz * 0.65, roofHeight + 0.03);
     addCollisionFootprintHint(collisionPts, -hw, hw, -hd, hd);
   } else if (id === 'BPO_Thruster_04R' || id === 'BPO_Thruster_04L') {
-    // Verified PAK: 04R mounts flush on -Z (-4.0, straight inner rail & long inner tail fin along zMount!), curved nacelle out to +3.75!
+    // Verified PAK: square orange-framed intake prow + twin-layer cantilevered white shroud + 3 straight needle guide vanes to X = -14.6m!
     const isLeft = id === 'BPO_Thruster_04L';
-    const sz = isLeft ? 1 : -1; // +1 mounts at +Z (Port side of ship), -1 mounts at -Z (Starboard side of ship)
-    roofHeight = 3.85;
-    accentColor = palette.researchTint;
+    const sz = isLeft ? 1 : -1;
+    roofHeight = 3.8;
+    accentColor = palette.powerTint;
     const xFront = lx(3.38);
-    const xCoreRear = lx(-8.4);
-    const xInnerFinTip = lx(-14.55);
-    const zMount = sz * 4.0; // Flush straight hull-side rail (edgesNear(-4)=273 for 04R, edgesNear(+4)=275 for 04L!)
-    const zOuter = -sz * 3.72; // Curved outboard intake fairing
+    const xCoreRear = lx(-8.2);
+    const zMount = sz * 4.0;
+    const zOuter = -sz * 3.72;
     const zCenter = sz * 0.15;
-    // Authentic silhouette matching ship_sheet_2.png: straight hull-side mount & long inner spine on zMount, curved cowl on zOuter
+    // Main forward shroud block with flat straight hull mount & crisp square prow
     const bodyLoop: Array<[number, number]> = [
-      [lx(1.8), zMount],
-      [xFront, zMount - sz * 1.4],
-      [xFront - 1.2, zOuter + sz * 1.2],
-      [lx(-0.8), zOuter],
-      [lx(-7.6), zOuter + sz * 0.9],
-      [lx(-11.2), zOuter + sz * 1.6],
-      [xCoreRear, zCenter - sz * 0.8],
-      [xCoreRear, zCenter + sz * 0.9],
-      [xInnerFinTip, zMount - sz * 0.55],
+      [lx(2.0), zMount],
+      [xFront, zMount - sz * 0.8],
+      [xFront, zOuter + sz * 1.15],
+      [lx(0.8), zOuter],
+      [lx(-6.6), zOuter + sz * 0.45],
+      [xCoreRear, zOuter + sz * 1.4],
+      [xCoreRear, zMount - sz * 0.65],
       [lx(-4.0), zMount],
     ];
-    addExtrudedLoop(extrudeGroup, bodyLoop, 0.15, roofHeight, fillBase, primaryPts, detailPts);
-    // Twin staggered relic aft exhaust cones + glowing cyan relic conduit ridges
-    addAftNozzle(extrudeGroup, xCoreRear, lx(-13.6), zCenter - sz * 1.05, 2.0, 1.05, 0.42, fillUpper, primaryPts, detailPts, 6);
-    addAftNozzle(extrudeGroup, xCoreRear + 0.8, lx(-11.8), zCenter + sz * 1.05, 2.0, 0.98, 0.4, fillUpper, primaryPts, detailPts, 6);
-    pushSeg(accentPts, lx(1.2), zCenter, xCoreRear, zCenter, roofHeight + 0.04);
-    pushSeg(accentPts, lx(-3.5), zMount - sz * 0.45, xInnerFinTip + 0.4, zMount - sz * 0.65, roofHeight + 0.04);
-    pushSeg(accentPts, lx(-2.2), zOuter + sz * 0.8, lx(-10.8), zOuter + sz * 1.65, roofHeight + 0.04);
+    addExtrudedLoop(extrudeGroup, bodyLoop, 0.25, roofHeight, fillBase, primaryPts, detailPts);
+    // Forward square intake collar accent frame
+    pushSeg(accentPts, xFront + 0.03, zMount - sz * 1.1, xFront + 0.03, zOuter + sz * 1.4, roofHeight - 0.35);
+    pushSeg(accentPts, xFront + 0.03, zMount - sz * 1.1, xFront + 0.03, zOuter + sz * 1.4, 0.65);
+    // Signature 3 straight parallel relic exhaust needles / guide vanes (inner spine reaches -14.6m!)
+    addBox(extrudeGroup, lx(-11.4), zMount - sz * 0.72, 3.2, 0.36, 0.85, 3.15, fillUpper, primaryPts, detailPts, 0.08);
+    addBox(extrudeGroup, lx(-10.8), zCenter, 2.6, 0.42, 1.15, 2.85, fillUpper, primaryPts, detailPts, 0.08);
+    addBox(extrudeGroup, lx(-9.9), zOuter + sz * 1.25, 1.75, 0.34, 1.25, 2.75, fillUpper, primaryPts, detailPts, 0.08);
+    // Glowing relic core conduit lines
+    pushSeg(accentPts, lx(2.4), zCenter, lx(-13.4), zCenter, roofHeight + 0.04);
+    pushSeg(accentPts, lx(-3.5), zMount - sz * 0.72, lx(-14.55), zMount - sz * 0.72, 3.18);
     addCollisionFootprintHint(collisionPts, -hw, hw, -hd, hd);
   } else if (id === 'BPO_Thruster_03') {
-    // Real mesh: 2x1x2 (16x8x8m), X[-12..4], Y[-4..4] — armored double-deck housing + vertically stacked twin exhausts
+    // Verified PAK: 2x1x2 (15.3x7.6x10.5m) full-length blocky armored rectangular engine housing X[-10.2..+4.0] + flush twin vertical aft nozzles to -11.3m!
     roofHeight = 8.0;
     const xFront = lx(3.98);
-    const xBodyRear = lx(-7.2);
-    const loop: Array<[number, number]> = [
-      [xFront, -3.6],
-      [xFront, 3.6],
-      [lx(-1.5), 3.85],
-      [xBodyRear, 3.3],
-      [xBodyRear, -3.3],
-      [lx(-1.5), -3.85],
-    ];
-    addExtrudedLoop(extrudeGroup, loop, 0, roofHeight, fillBase, primaryPts, detailPts, { verticalToPrimary: true });
-    addAftNozzle(extrudeGroup, xBodyRear, lx(-12.0), 0, 2.2, 2.0, 0.95, fillUpper, primaryPts, detailPts, 10);
-    addAftNozzle(extrudeGroup, xBodyRear, lx(-12.0), 0, 5.8, 2.0, 0.95, fillUpper, primaryPts, detailPts, 10);
-    pushSeg(detailPts, lx(2.5), 0, xBodyRear, 0, roofHeight + 0.03);
-  } else if (id === 'BPO_Thruster_05') {
-    // Real mesh: 2x3x2 (16x24x8m), X[-12.76..4.04], Y[-11.79..11.79] — colossal wide capital engine with 3-bank twin-stack nozzles!
-    roofHeight = 8.0;
-    const xFront = lx(3.98);
-    const xBodyRear = lx(-5.8);
-    addBox(extrudeGroup, (xFront + xBodyRear) / 2, 0, (xFront - xBodyRear) / 2, hd - 0.25, 0, roofHeight, fillBase, primaryPts, detailPts, 1.35, true);
-    for (const nz of [-7.6, 0, 7.6]) {
-      const rF = nz === 0 ? 2.45 : 2.15;
-      addAftNozzle(extrudeGroup, xBodyRear, lx(-12.7), nz, 2.25, rF, 1.05, fillUpper, primaryPts, detailPts, 10);
-      addAftNozzle(extrudeGroup, xBodyRear, lx(-12.7), nz, 5.85, rF, 1.05, fillUpper, primaryPts, detailPts, 10);
+    const xBodyRear = lx(-10.05);
+    // Full-length rectangular armored engine block (true blocky silhouette, NOT long tapered cones!)
+    addBox(
+      extrudeGroup,
+      (xFront + xBodyRear) / 2,
+      0,
+      (xFront - xBodyRear) / 2,
+      3.72,
+      0,
+      roofHeight,
+      fillBase,
+      primaryPts,
+      detailPts,
+      0.85,
+      true
+    );
+    // Side beveled armor cheek plates & dorsal radiator strip
+    for (const side of [-1, 1]) {
+      addBox(extrudeGroup, lx(-3.2), side * 3.45, 5.2, 0.36, 1.1, 6.9, fillUpper, primaryPts, detailPts, 0.15);
     }
-    pushSeg(detailPts, xFront - 1.2, -4.2, xBodyRear + 0.4, -4.2, roofHeight + 0.03);
-    pushSeg(detailPts, xFront - 1.2, 4.2, xBodyRear + 0.4, 4.2, roofHeight + 0.03);
-    addCollisionFootprintHint(collisionPts, lx(-12), lx(4), -hd, hd);
+    pushLoop(detailPts, getChamferLoop(4.6, 1.45, 0.35, lx(-2.8), 0), roofHeight + 0.03);
+    pushSeg(detailPts, lx(2.2), -2.6, lx(-9.2), -2.6, roofHeight + 0.03);
+    pushSeg(detailPts, lx(2.2), 2.6, lx(-9.2), 2.6, roofHeight + 0.03);
+    // Short flush-mounted twin vertically stacked exhaust nozzles at stern (-10.05..-11.3)
+    addAftNozzle(extrudeGroup, xBodyRear, lx(-11.3), 0, 2.15, 2.05, 1.72, fillUpper, primaryPts, detailPts, 10);
+    addAftNozzle(extrudeGroup, xBodyRear, lx(-11.3), 0, 5.85, 2.05, 1.72, fillUpper, primaryPts, detailPts, 10);
+  } else if (id === 'BPO_Thruster_05') {
+    // Verified PAK: 2x3x2 (16.8x23.6x11.0m) massive blocky rectangular capital engine housing X[-11.8..+4.0]
+    // with twin side armor shoulders, dorsal heat-sink bay, and 4 FLUSH aft nozzles (2 HUGE outboard + 2 SMALL center-stacked)!
+    roofHeight = 8.0;
+    const xFront = lx(3.98);
+    const xBodyRear = lx(-11.65);
+    // Main full-length blocky rectangular housing (extends nearly the entire 16m length!)
+    addBox(
+      extrudeGroup,
+      (xFront + xBodyRear) / 2,
+      0,
+      (xFront - xBodyRear) / 2,
+      10.15,
+      0,
+      roofHeight,
+      fillBase,
+      primaryPts,
+      detailPts,
+      1.05,
+      true
+    );
+    // Twin full-length outboard trapezoidal armor shoulder pods (Y in [±10.1..±11.75]) matching PAK TOP/ISO
+    for (const side of [-1, 1]) {
+      const shoulderLoop: Array<[number, number]> = [
+        [lx(3.2), side * 10.1],
+        [lx(1.8), side * 11.75],
+        [lx(-10.4), side * 11.75],
+        [lx(-11.6), side * 10.1],
+      ];
+      addExtrudedLoop(extrudeGroup, shoulderLoop, 0.55, roofHeight - 0.55, fillUpper, primaryPts, detailPts);
+    }
+    // Dorsal structural seams (2x3 bay divisions) + central radiator deck plate
+    for (const sz of [-4.0, 4.0]) {
+      pushSeg(detailPts, xFront - 0.5, sz, xBodyRear + 0.5, sz, roofHeight + 0.03);
+    }
+    pushLoop(detailPts, getChamferLoop(5.2, 2.55, 0.45, lx(-3.6), 0), roofHeight + 0.04);
+    for (const rx of [-6.8, -4.6, -2.4, -0.2]) {
+      pushSeg(detailPts, lx(rx), -2.2, lx(rx), 2.2, roofHeight + 0.04);
+    }
+    // Verified 4-nozzle flush aft cluster (from ExhaustMesh transforms: 2 giant outboard @ Y=±5.7,Z=mid + 2 small center @ Y=0,Z=top/bot)
+    for (const nz of [-5.7, 5.7]) {
+      addAftNozzle(extrudeGroup, xBodyRear + 0.3, lx(-12.75), nz, 4.0, 3.15, 2.68, fillUpper, primaryPts, detailPts, 12);
+    }
+    for (const ny of [1.95, 6.05]) {
+      addAftNozzle(extrudeGroup, xBodyRear + 0.3, lx(-12.6), 0, ny, 1.68, 1.38, fillUpper, primaryPts, detailPts, 10);
+    }
 
   // =========================================================================
   // 4. REACTOR vs WARP DRIVE (real D-shaped semicircular hulls: solid core vs hollow ring!)
@@ -900,25 +1087,61 @@ export function buildShipModuleArt(
       );
     }
   } else if (id === 'BPO_InterstellarWarpDriveBlock') {
-    roofHeight = 7.45;
+    // Verified PAK: 2x3x2 flat single-deck white hull platform (y[0..3.6]) + raised central horizontal double-ring warp coil with 8 radial clamps (y[3.6..6.8])!
+    roofHeight = 6.8;
     accentColor = palette.researchTint;
-    addBox(extrudeGroup, 0, 0, hw - 0.15, hd - 0.15, 0, 4.0, fillBase, primaryPts, detailPts, 1.1, true);
-    const ringLoop: Array<[number, number]> = [];
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2;
-      ringLoop.push([Math.cos(a) * 5.8, Math.sin(a) * 5.8]);
-    }
-    addExtrudedLoop(extrudeGroup, ringLoop, 4.0, 6.2, fillUpper, primaryPts, detailPts, {
-      skipVertStep: 3,
-      holeRadius: 3.1,
+    addExtrudedLoop(extrudeGroup, getChamferLoop(hw - 0.14, hd - 0.14, 1.2), 0, 3.6, fillBase, primaryPts, detailPts, {
+      verticalToPrimary: true,
+      holeRadius: 3.6,
     });
-    pushPolygon(accentPts, 5.8, 18, 6.25);
-    pushPolygon(accentPts, 3.1, 18, 6.25);
-    for (const sz of [-1, 1]) {
-      addBox(extrudeGroup, 0, sz * 8.6, 5.2, 1.85, 4.0, 5.65, fillUpper, primaryPts, detailPts, 0.4);
-      pushSeg(accentPts, -4.6, sz * 8.6, 4.6, sz * 8.6, 5.7);
+    // Flat wing deck panel lines (no false tall side boxes!)
+    for (const sz of [-8.8, 8.8]) {
+      pushLoop(detailPts, getChamferLoop(5.6, 2.1, 0.5, 0, sz), 3.63);
     }
-    pushArc(accentPts, 0, 0, 4.4, 0, Math.PI * 2, 16, roofHeight);
+    // Lower & upper horizontal warp torus ring with 8 radial magnetic containment clamps
+    const ringLoop: Array<[number, number]> = [];
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      ringLoop.push([Math.cos(a) * 6.35, Math.sin(a) * 6.35]);
+    }
+    addExtrudedLoop(extrudeGroup, ringLoop, 3.6, 5.55, fillUpper, primaryPts, detailPts, {
+      skipVertStep: 4,
+      holeRadius: 3.6,
+    });
+    addExtrudedLoop(
+      extrudeGroup,
+      ringLoop.map(([px, pz]) => [px * 0.9, pz * 0.9] as [number, number]),
+      5.55,
+      roofHeight,
+      fillUpper,
+      primaryPts,
+      detailPts,
+      { skipVertStep: 4, holeRadius: 3.85 }
+    );
+    pushPolygon(accentPts, 5.7, 20, roofHeight + 0.04);
+    pushPolygon(accentPts, 3.85, 20, roofHeight + 0.04);
+    pushPolygon(detailPts, 6.35, 20, 4.55);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+      pushSeg(
+        accentPts,
+        Math.cos(a) * 3.7,
+        Math.sin(a) * 3.7,
+        Math.cos(a) * 6.35,
+        Math.sin(a) * 6.35,
+        roofHeight + 0.04,
+        5.6
+      );
+      pushSeg(
+        detailPts,
+        Math.cos(a) * 6.35,
+        Math.sin(a) * 6.35,
+        Math.cos(a) * 6.35,
+        Math.sin(a) * 6.35,
+        3.6,
+        5.6
+      );
+    }
 
   // =========================================================================
   // 5. LOW FLUSH ROOF/BELLY ATTACHMENTS (Exact flush docking at y=0 top / y=4.0 bottom!)
@@ -941,20 +1164,32 @@ export function buildShipModuleArt(
     }
     pushSeg(accentPts, lx(-1.8), -0.9, lx(-1.8), 0.9, outY);
   } else if (id.startsWith('BPO_MiningLaserBlock')) {
-    // Real mesh: Z[-0.85..1.88] (2.73m tall), flush base on deck y=0 (top) or ceiling y=4.0 (_B) + single barrel to +4.45m!
-    const [b0, b1] = vy(0, 0.95);
-    const [t0, t1] = vy(0.95, 2.55);
-    const outY = outFaceY(t0, t1);
-    roofHeight = Math.max(b1, t1);
+    // Real PAK mesh: Z[-0.85..1.88] (2.73m tall), flush base + signature V-angled 2x3 focusing coil rods + heavy circular bore to +4.45m!
+    const [b0, b1] = vy(0, 0.85);
+    const [t0, t1] = vy(0.85, 1.85);
+    const [c0, c1] = vy(1.15, 2.7);
+    const yCoilBase = isBottomMount ? Math.max(c0, c1) : Math.min(c0, c1);
+    const yCoilTip = isBottomMount ? Math.min(c0, c1) : Math.max(c0, c1);
+    roofHeight = Math.max(b1, t1, c1);
     accentColor = palette.powerTint;
-    addBox(extrudeGroup, lx(-0.45), 0, 2.05, 2.2, b0, b1, fillBase, primaryPts, detailPts, 0.45);
-    const bore0 = isBottomMount ? t0 + 0.18 : (b0 + b1) * 0.5;
-    const bore1 = isBottomMount ? (b0 + b1) * 0.5 : t1 - 0.18;
-    addBox(extrudeGroup, lx(1.95), 0, 2.5, 0.78, Math.min(bore0, bore1), Math.max(bore0, bore1), fillUpper, primaryPts, detailPts, 0.25);
-    for (const fx of [-1.6, -0.7, 0.2]) {
-      pushSeg(accentPts, lx(fx), -1.35, lx(fx), 1.35, outY);
+    addBox(extrudeGroup, lx(-0.55), 0, 2.0, 2.18, b0, b1, fillBase, primaryPts, detailPts, 0.45);
+    // Heavy cylindrical mining laser bore extending to +4.45m
+    const cyBore = (t0 + t1) * 0.5;
+    addAftNozzle(extrudeGroup, lx(4.45), lx(-1.8), 0, cyBore, 0.72, 0.92, fillUpper, primaryPts, detailPts, 8);
+    // Iconic V-angled 2x3 focusing capacitor rods splayed outward on both flanks
+    for (const cx of [-1.85, -0.85, 0.15]) {
+      for (const side of [-1, 1]) {
+        addTrussStrut(
+          extrudeGroup,
+          lx(cx), yCoilBase, side * 0.75,
+          lx(cx), yCoilTip, side * 1.55,
+          0.32,
+          fillUpper,
+          accentPts
+        );
+      }
     }
-    pushSeg(accentPts, lx(0.8), 0, lx(4.45), 0, outFaceY(bore0, bore1));
+    pushSeg(accentPts, lx(1.1), 0, lx(4.45), 0, outFaceY(cyBore - 0.7, cyBore + 0.7));
   } else if (id.startsWith('BPO_TractorBeamBlock')) {
     // Real mesh: Z[-0.85..0.73] (1.58m tall), flush base on y=0 (top) or y=4.0 (_B) + circular emitter!
     const [b0, b1] = vy(0, 0.82);
@@ -967,49 +1202,106 @@ export function buildShipModuleArt(
     pushPolygon(accentPts, 1.15, 12, outY, 0, lx(0.35), 0);
     pushPolygon(accentPts, 0.55, 8, outFaceY(t0, t1, 0.05), 0, lx(0.35), 0);
   } else if (id.startsWith('BPO_ShipLaserTurretBlock')) {
-    // Real mesh: Z[-0.85..0.65] (1.50m tall), flush 6-petal radial star PD turret!
-    const [b0, b1] = vy(0, 0.68);
-    const [t0, t1] = vy(0.68, 1.5);
-    const outY = outFaceY(t0, t1);
-    roofHeight = Math.max(b1, t1);
+    // Verified PAK: 4-petal 45° diagonal cylinder capacitors (NOT 6-petal!) + raised central dome laser turret!
+    const [b0, b1] = vy(0, 0.62);
+    const [p0, p1] = vy(0.62, 1.38);
+    const [d0, d1] = vy(1.38, 2.35);
+    const outY = outFaceY(d0, d1);
+    const capOutY = outFaceY(p0, p1);
+    roofHeight = Math.max(b1, p1, d1);
     accentColor = palette.turretTint;
-    addDrum(extrudeGroup, 0, 0, 2.25, 1.95, 12, b0, b1, 0, fillBase, primaryPts, detailPts, 6);
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2;
-      const px = Math.cos(a) * 2.15;
-      const pz = Math.sin(a) * 1.9;
-      addDrum(extrudeGroup, px, pz, 0.65, 0.52, 6, t0, t1, a, fillUpper, primaryPts, detailPts, 2);
-      pushSeg(accentPts, Math.cos(a) * 1.1, Math.sin(a) * 1.0, Math.cos(a) * 2.85, Math.sin(a) * 2.45, outY);
+    addBox(extrudeGroup, 0, 0, 2.3, 2.25, b0, b1, fillBase, primaryPts, detailPts, 0.75);
+    // 4 diagonal cylindrical capacitor drums at ±45° / ±135°
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        addDrum(extrudeGroup, sx * 1.65, sz * 1.25, 0.72, 0.68, 8, p0, p1, Math.PI / 4, fillUpper, primaryPts, detailPts, 4);
+        pushSeg(detailPts, sx * 0.85, sz * 0.65, sx * 2.15, sz * 1.65, capOutY);
+      }
     }
-    pushPolygon(accentPts, 1.05, 6, outY);
+    // Central raised domed PD laser head + glowing emitter band
+    addDrum(extrudeGroup, 0, 0, 1.28, 0.96, 12, d0, d1, 0, fillUpper, primaryPts, detailPts, 4);
+    pushPolygon(accentPts, 1.12, 12, (d0 + d1) * 0.5);
+    pushPolygon(accentPts, 0.88, 12, outY);
   } else if (id.startsWith('BPO_ShipShieldGenerator_01')) {
-    // Real mesh: Z[-0.85..1.07] (1.92m tall), flush flat X-braced twin-truss emitter frame!
-    const [b0, b1] = vy(0, 0.92);
-    const [t0, t1] = vy(0.92, 1.92);
-    const outY = outFaceY(t0, t1, 0.04);
-    roofHeight = Math.max(b1, t1);
+    // Verified PAK: flat trapezoidal base + 2x4 angled white shield emitter plates arranged in pitched chevron rows (NOT an X-frame!)
+    const [b0, b1] = vy(0, 0.62);
+    const [p0, p1] = vy(0.62, 1.88);
+    const yBase = isBottomMount ? Math.max(p0, p1) : Math.min(p0, p1);
+    const yRidge = isBottomMount ? Math.min(p0, p1) : Math.max(p0, p1);
+    const outY = outFaceY(p0, p1, 0.03);
+    roofHeight = Math.max(b1, p1);
     accentColor = palette.solarTint;
-    addBox(extrudeGroup, 0, 0, 3.78, 2.22, b0, b1, fillBase, primaryPts, detailPts, 0.65);
-    for (const sz of [-1.45, 1.45]) {
-      addBox(extrudeGroup, 0, sz, 3.25, 0.45, t0, t1, fillUpper, primaryPts, detailPts, 0.15);
+    addBox(extrudeGroup, 0, 0, 3.72, 2.22, b0, b1, fillBase, primaryPts, detailPts, 0.65);
+    // 4x2 pitched chevron emitter plates (4 along X on port & starboard flanks)
+    for (const px of [-2.4, -0.8, 0.8, 2.4]) {
+      for (const side of [-1, 1]) {
+        const zIn = side * 0.55;
+        const zOut = side * 2.08;
+        const plateRings: Array<{ x: number; pts: Array<[number, number]> }> = [
+          {
+            x: px - 0.62,
+            pts:
+              side > 0
+                ? [
+                    [yBase, zOut],
+                    [yBase, zIn],
+                    [yRidge, zIn],
+                    [(yBase + yRidge) * 0.55, zOut],
+                  ]
+                : [
+                    [yBase, zIn],
+                    [yBase, zOut],
+                    [(yBase + yRidge) * 0.55, zOut],
+                    [yRidge, zIn],
+                  ],
+          },
+          {
+            x: px + 0.62,
+            pts:
+              side > 0
+                ? [
+                    [yBase, zOut],
+                    [yBase, zIn],
+                    [yRidge, zIn],
+                    [(yBase + yRidge) * 0.55, zOut],
+                  ]
+                : [
+                    [yBase, zIn],
+                    [yBase, zOut],
+                    [(yBase + yRidge) * 0.55, zOut],
+                    [yRidge, zIn],
+                  ],
+          },
+        ];
+        addLoftedSolidX(extrudeGroup, plateRings, fillUpper);
+        pushSeg(primaryPts, px - 0.62, zIn, px + 0.62, zIn, yRidge, yRidge);
+        pushSeg(primaryPts, px - 0.62, zOut, px + 0.62, zOut, (yBase + yRidge) * 0.55, (yBase + yRidge) * 0.55);
+        pushSeg(primaryPts, px - 0.62, zIn, px - 0.62, zOut, yRidge, (yBase + yRidge) * 0.55);
+        pushSeg(primaryPts, px + 0.62, zIn, px + 0.62, zOut, yRidge, (yBase + yRidge) * 0.55);
+      }
     }
-    pushSeg(accentPts, -3.1, -1.45, 3.1, 1.45, outY);
-    pushSeg(accentPts, -3.1, 1.45, 3.1, -1.45, outY);
-    pushSeg(accentPts, -3.4, 0, 3.4, 0, outFaceY(t0, t1, 0.03));
-    for (const fx of [-2.1, 0, 2.1]) {
-      pushSeg(accentPts, fx, -1.75, fx, 1.75, outFaceY(t0, t1, 0.03));
+    // Central emitter spine energy channel
+    pushSeg(accentPts, -3.2, 0, 3.2, 0, outY);
+    for (const px of [-2.4, -0.8, 0.8, 2.4]) {
+      pushSeg(accentPts, px, -0.55, px, 0.55, outY);
     }
   } else if (id === 'BPO_LanceBlock') {
-    // Real mesh: 32m (4x1) SLEEK NARROW SPINAL RAILGUN (Z[-0.8..3.1] -> y[0.05..3.95])
+    // Verified PAK: 32m (4x1) spinal railgun with heavy winged breech + TWIN PARALLEL OPEN-CHANNEL RAILS forward to +15.9m!
     roofHeight = 3.95;
     accentColor = palette.turretTint;
-    addBox(extrudeGroup, lx(-12.0), 0, 3.5, 2.55, 0.05, roofHeight, fillBase, primaryPts, detailPts, 0.55);
-    addBox(extrudeGroup, lx(-5.0), 0, 3.6, 1.65, 0.35, 3.35, fillBase, primaryPts, detailPts, 0.35);
-    addBox(extrudeGroup, lx(7.2), 0, 8.7, 0.92, 0.75, 2.85, fillUpper, primaryPts, detailPts, 0.2);
-    for (let rx = -1.0; rx <= 14.5; rx += 3.0) {
-      pushSeg(accentPts, lx(rx), -1.15, lx(rx), 1.15, 2.9);
+    // Heavy rear breech & side wing pods (X[-15.5..-7.6])
+    addBox(extrudeGroup, lx(-11.8), 0, 3.65, 3.65, 0.1, roofHeight, fillBase, primaryPts, detailPts, 0.85);
+    addBox(extrudeGroup, lx(-4.8), 0, 3.45, 2.15, 0.35, 3.35, fillBase, primaryPts, detailPts, 0.45);
+    // Twin parallel forward accelerator rails with visible open central channel (X[-1.5..+15.9])
+    for (const rz of [-0.72, 0.72]) {
+      addBox(extrudeGroup, lx(7.2), rz, 8.7, 0.34, 1.05, 2.75, fillUpper, primaryPts, detailPts, 0.08);
     }
-    pushSeg(accentPts, lx(-8.0), 0, lx(15.9), 0, 2.92);
+    // Transverse magnetic containment yokes along the twin barrel channel
+    for (let rx = -0.5; rx <= 14.5; rx += 3.0) {
+      pushSeg(accentPts, lx(rx), -1.12, lx(rx), 1.12, 2.8);
+      pushSeg(detailPts, lx(rx), -1.12, lx(rx), 1.12, 1.02);
+    }
+    pushSeg(accentPts, lx(-4.5), 0, lx(15.9), 0, 1.9);
   } else if (id === 'BPO_MissileLauncherBlock_01') {
     // Real mesh: 1x1x2 (8x8x8m) heavy vertical block with recessed 2x2 quad missile silos
     roofHeight = 8.0;
@@ -1027,11 +1319,11 @@ export function buildShipModuleArt(
   // 6. ARMOUR WINGS & BEVELED STREAMLINED ARMOUR SLOPES (1:1 PAK 4-view!)
   // =========================================================================
   } else if (id === 'BPO_Armour_01R' || id === 'BPO_Armour_01L') {
-    // Authentic PAK 16x4m aerodynamic side armour wing: thick on hull-side zMount, tapered knife-edge outboard + notched aft vent!
+    // Verified PAK: 01R mounts flush on -Z (-4, attaching to hull Starboard +Z); 01L mounts flush on +Z (+4, attaching to hull Port -Z)!
     const isLeft = id === 'BPO_Armour_01L';
-    const sz = isLeft ? -1 : 1; // +1 mounts flush at +Z (01R), -1 mounts flush at -Z (01L)
+    const sz = isLeft ? 1 : -1; // +1 mounts flush at +Z (01L), -1 mounts flush at -Z (01R)
     roofHeight = 3.45;
-    const zBase = sz * hd; // Flush with hull wall (+4 for R, -4 for L)
+    const zBase = sz * hd; // Flush with hull wall (-4 for 01R, +4 for 01L)
     const zOut = sz * 0.12; // Full outboard edge (4m wide)
     const zNotch = sz * 0.95; // Recessed aft panel notch
     const zNose = sz * 3.15; // Tapered bow edge near +X=8
@@ -1238,38 +1530,132 @@ export function buildShipModuleArt(
     }
     addBox(extrudeGroup, 0, 0, hw - 0.15, 1.35, 0, 0.55, fillUpper, primaryPts, detailPts, 0.1);
   } else if (id === 'BPO_LandingGear_01') {
-    // Real mesh: Z[1.01..3.16] -> normalized y[1.86..4.0] flush against upper deck ceiling!
+    // Verified PAK: Z[1.01..3.16] -> normalized y[1.85..4.0] flush ceiling mount + splayed twin hydraulic legs & wide buffer footpads!
     roofHeight = 4.0;
-    addBox(extrudeGroup, 0, 0, hw - 0.15, 1.15, 2.75, roofHeight, fillBase, primaryPts, detailPts, 0.25);
-    for (const sz of [-2.45, 2.45]) {
-      addBox(extrudeGroup, 0, sz, 1.65, 1.15, 1.85, roofHeight - 0.1, fillUpper, primaryPts, detailPts, 0.25);
+    // Upper ceiling mounting crossbeam
+    addBox(extrudeGroup, 0, 0, 2.2, 2.6, 3.35, roofHeight, fillBase, primaryPts, detailPts, 0.3);
+    // Left & right splayed hydraulic landing struts + wide footpads
+    for (const sz of [-1, 1]) {
+      addTrussStrut(extrudeGroup, -0.75, 3.4, sz * 1.45, -0.75, 2.25, sz * 2.55, 0.34, fillUpper, primaryPts);
+      addTrussStrut(extrudeGroup, 0.75, 3.4, sz * 1.45, 0.75, 2.25, sz * 2.55, 0.34, fillUpper, primaryPts);
+      addBox(extrudeGroup, 0, sz * 2.65, 2.05, 0.78, 1.85, 2.32, fillUpper, primaryPts, detailPts, 0.18);
+      pushSeg(detailPts, -1.65, sz * 2.65, 1.65, sz * 2.65, 2.34);
     }
   } else if (id === 'BPO_Hangar_2') {
+    // Verified PAK: 3x4x2 (24x32x8m) wide hangar with HUGE 27m open recessed flight-bay door on +X face!
     roofHeight = 8.0;
-    addBox(extrudeGroup, 0, 0, hw - 0.12, hd - 0.12, 0, roofHeight, fillBase, primaryPts, detailPts, 0.75, true);
-    pushLoop(primaryPts, getChamferLoop(hw - 2.6, hd - 2.6, 0.5), roofHeight + 0.03);
-    for (const sz of [-5.2, 5.2]) {
-      pushLoop(detailPts, getChamferLoop(3.6, 1.15, 0.35, 0, sz), roofHeight + 0.04);
+    accentColor = palette.researchTint;
+    const wallT = 2.45;
+    // Solid hangar deck floor (y[0..0.95]) & full roof slab (y[6.95..8.0])
+    addBox(extrudeGroup, 0, 0, hw - 0.12, hd - 0.12, 0, 0.95, fillBase, primaryPts, detailPts, 0.65);
+    addBox(extrudeGroup, 0, 0, hw - 0.12, hd - 0.12, 6.95, roofHeight, fillBase, primaryPts, detailPts, 0.65);
+    // U-shaped enclosing walls leaving +X completely open as a 26.8m x 6.0m flight bay mouth!
+    addBox(extrudeGroup, -hw + 1.5, 0, 1.38, hd - 0.12, 0.95, 6.95, fillUpper, primaryPts, detailPts, 0.2, true);
+    for (const sz of [-1, 1]) {
+      addBox(extrudeGroup, 1.35, sz * (hd - wallT * 0.5 - 0.12), hw - 1.48, wallT * 0.5, 0.95, 6.95, fillUpper, primaryPts, detailPts, 0.2, true);
     }
+    // Glowing force-field hangar door perimeter on +X face & interior landing pad guide stripes
+    const doorX = hw - 0.16;
+    const doorZ = hd - wallT - 0.18;
+    pushSeg(accentPts, doorX, -doorZ, doorX, doorZ, 6.92);
+    pushSeg(accentPts, doorX, -doorZ, doorX, doorZ, 0.98);
+    pushSeg(accentPts, doorX, -doorZ, doorX, -doorZ, 0.98, 6.92);
+    pushSeg(accentPts, doorX, doorZ, doorX, doorZ, 0.98, 6.92);
+    for (const sz of [-5.2, 5.2]) {
+      pushSeg(detailPts, -7.5, sz, doorX - 1.2, sz, 0.99);
+    }
+    pushLoop(detailPts, getChamferLoop(hw - 3.2, hd - 3.2, 0.6), roofHeight + 0.03);
+    // Roof directional bay arrow pointing toward +X exit door
+    pushSeg(accentPts, -4.5, 0, 6.5, 0, roofHeight + 0.04);
+    pushSeg(accentPts, 3.5, -2.6, 6.5, 0, roofHeight + 0.04);
+    pushSeg(accentPts, 3.5, 2.6, 6.5, 0, roofHeight + 0.04);
   } else if (id === 'BPO_AstronomicScanner' || id === 'BPO_BiosampleCollector') {
-    // Real mesh: 2x3x2 (16x24x8m) spanning 2 full decks y[0..8.0] (upper hull bay y[4..8] + lower belly protrusion y[0..4])!
+    // Verified PAK: 2x3x2 belly-protruding dual-deck (Z[-4..+4], floorShift=+1):
+    // UPPER deck y[4.0..7.6] = flat tapered white connector hull (flush with ship deck at floor+1!),
+    // LOWER belly y[0.1..4.0] = tilted circular radio-telescope dish (Scanner) OR curved 7-slat collector scoop (Biosample)!
     const isBio = id === 'BPO_BiosampleCollector';
-    roofHeight = 8.0;
+    roofHeight = 7.6;
     accentColor = isBio ? palette.powerTint : palette.researchTint;
-    addBox(extrudeGroup, lx(0.1), 0, 7.85, 11.8, 0.35, roofHeight, fillBase, primaryPts, detailPts, 0.85, true);
+    // Upper 1-deck tapered connector hull (y[4.0..7.6]) matching PAK TOP/SIDE white body
+    const upperLoop: Array<[number, number]> = [
+      [lx(-7.95), -11.85],
+      [lx(4.5), -11.85],
+      [lx(8.25), -8.2],
+      [lx(8.25), 8.2],
+      [lx(4.5), 11.85],
+      [lx(-7.95), 11.85],
+    ];
+    addExtrudedLoop(extrudeGroup, upperLoop, 4.0, roofHeight, fillBase, primaryPts, detailPts, { verticalToPrimary: true });
+    // Clean upper deck maintenance panel lines
+    pushLoop(detailPts, getChamferLoop(5.2, 7.6, 0.8, lx(-0.6), 0), roofHeight + 0.03);
     if (!isBio) {
-      pushArc(accentPts, lx(7.4), 0, 6.2, Math.PI * 0.58, Math.PI * 1.42, 12, roofHeight + 0.04);
-      pushSeg(accentPts, lx(1.2), 0, lx(8.75), 0, roofHeight + 0.04);
-      pushPolygon(accentPts, 2.1, 10, roofHeight + 0.04, 0, lx(4.6), 0);
-      pushArc(accentPts, lx(7.4), 0, 5.4, Math.PI * 0.58, Math.PI * 1.42, 12, 0.32);
+      // Lower belly circular radio dish housing & tilted concentric parabolic dish (y[0.15..4.0])
+      addDrum(extrudeGroup, lx(0.6), 0, 6.6, 7.4, 16, 1.4, 4.0, 0, fillUpper, primaryPts, detailPts, 8);
+      addDrum(extrudeGroup, lx(1.1), 0, 4.8, 6.4, 16, 0.25, 1.4, 0, fillBase, primaryPts, detailPts, 4);
+      // Concentric underside dish rings + 4 feed-horn support struts
+      pushPolygon(accentPts, 6.2, 16, 0.24, 0, lx(1.1), 0);
+      pushPolygon(accentPts, 3.6, 16, 0.22, 0, lx(1.1), 0);
+      pushPolygon(accentPts, 1.35, 10, 0.2, 0, lx(1.1), 0);
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+        pushSeg(accentPts, lx(1.1) + Math.cos(a) * 1.4, Math.sin(a) * 1.4, lx(1.1) + Math.cos(a) * 6.1, Math.sin(a) * 6.1, 0.22);
+      }
+      // Subtle top-deck dish projection circle so top-down view immediately distinguishes Scanner from BioCollector
+      pushPolygon(accentPts, 4.6, 16, roofHeight + 0.04, 0, lx(0.8), 0);
+      pushPolygon(accentPts, 1.8, 12, roofHeight + 0.04, 0, lx(0.8), 0);
     } else {
-      for (let tz = -8.4; tz <= 8.4; tz += 2.8) {
-        addBox(extrudeGroup, lx(5.8), tz, 2.95, 0.55, 1.2, 5.6, fillUpper, primaryPts, detailPts, 0.12);
-        pushSeg(accentPts, lx(3.2), tz, lx(8.75), tz, 5.64);
-        pushSeg(accentPts, lx(3.2), tz, lx(8.75), tz, 1.16);
+      // Lower belly curved deep scoop pod (y[0.05..4.0]) + 7 vertical intake collector slats
+      const scoopRings: Array<{ x: number; pts: Array<[number, number]> }> = [
+        {
+          x: lx(-6.4),
+          pts: [
+            [4.0, -8.2],
+            [4.0, 8.2],
+            [1.6, 7.2],
+            [0.35, 5.4],
+            [0.35, -5.4],
+            [1.6, -7.2],
+          ],
+        },
+        {
+          x: lx(3.2),
+          pts: [
+            [4.0, -8.2],
+            [4.0, 8.2],
+            [1.2, 7.2],
+            [0.05, 5.4],
+            [0.05, -5.4],
+            [1.2, -7.2],
+          ],
+        },
+        {
+          x: lx(7.8),
+          pts: [
+            [4.0, -7.0],
+            [4.0, 7.0],
+            [2.4, 6.2],
+            [1.6, 4.8],
+            [1.6, -4.8],
+            [2.4, -6.2],
+          ],
+        },
+      ];
+      addLoftedSolidX(extrudeGroup, scoopRings, fillUpper);
+      for (let i = 0; i < scoopRings.length - 1; i++) {
+        const a = scoopRings[i];
+        const b = scoopRings[i + 1];
+        for (let vi = 0; vi < a.pts.length; vi++) {
+          pushSeg(primaryPts, a.x, a.pts[vi][1], b.x, b.pts[vi][1], a.pts[vi][0], b.pts[vi][0]);
+        }
+      }
+      // Signature 7 vertical collector louver ribs across the lower scoop + subtle top-deck vent slits
+      for (let s = -3; s <= 3; s++) {
+        const tz = s * 1.9;
+        pushSeg(accentPts, lx(7.85), tz, lx(3.4), tz, 2.2, 0.08);
+        pushSeg(accentPts, lx(3.4), tz, lx(-5.8), tz, 0.08, 0.4);
+        pushSeg(accentPts, lx(-1.2), tz, lx(5.4), tz, roofHeight + 0.04);
       }
     }
-    addCollisionFootprintHint(collisionPts, lx(-8), lx(8), lz(-12), lz(12));
   } else {
     roofHeight = 4.0;
     addBox(extrudeGroup, 0, 0, hw - 0.12, hd - 0.12, 0, roofHeight, fillBase, primaryPts, detailPts, 0.5);

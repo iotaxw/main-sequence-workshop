@@ -3242,7 +3242,22 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     expect(stats.power.status).toBe('surplus');
     expect(stats.power.buckets.map((b) => b.role)).toEqual(['thruster', 'shield', 'weapon']);
 
-    // Adding a Plasma Lance (2x1, +7.5 MW) on an open deck pushes peak to 31.5 MW > 24 MW while cruise (18 MW) <= 24 MW -> 'peak-warn'
+    // Built-in tractor beam on BPO_Cockpit_01 (1 built-in) + base 24 cargo slots x 2x stack
+    expect(stats.systems.tractorBeams).toBe(1);
+    expect(stats.systems.builtInTractorBeams).toBe(1);
+    expect(stats.systems.cargoSlots).toBe(24);
+    expect(stats.systems.cargoStackMultiplier).toBe(2);
+    expect(stats.systems.workstations).toBe(0);
+
+    // Adding a Workstation (+10.5 MW) & Ship Container (+1x stack) updates both power & systems
+    let withUtilDoc = placeModuleCmd(doc, { type: 'BPO_WorkstationBlock', gx: 2, gy: -1, floor: 0, rotation: 0 }).doc;
+    withUtilDoc = placeModuleCmd(withUtilDoc, { type: 'BPO_ShipContainerBlock', gx: 2, gy: 1, floor: 0, rotation: 0 }).doc;
+    const utilStats = computeShipStats(withUtilDoc);
+    expect(utilStats.systems.workstations).toBe(1);
+    expect(utilStats.systems.containerCount).toBe(1);
+    expect(utilStats.systems.cargoStackMultiplier).toBe(3);
+
+    // Adding a Plasma Lance (4x1, +7.5 MW) on an open deck pushes peak to 31.5 MW > 24 MW while cruise (18 MW) <= 24 MW -> 'peak-warn'
     const withLanceRes = placeModuleCmd(doc, { type: 'BPO_LanceBlock', gx: 0, gy: -1, floor: 1, rotation: 0 });
     expect(withLanceRes.changed).toBe(true);
     const statsLance = computeShipStats(withLanceRes.doc);
@@ -3342,19 +3357,51 @@ describe('Ship Blueprint Mode (Phase 1-3)', () => {
     expect(rig.targetDistance).toBe(distSafe);
   });
 
-  it('builds valid true-to-game 3D CAD geometry for all 45 ship modules with dashed collision hints on overhanging visuals', () => {
+  it('builds valid true-to-game 3D CAD geometry and enforces exact 8m grid/connector alignment across all 45 ship modules', () => {
+    // True overhanging visual modules (body extends past their 1x1x1 collision footprint)
     const overhangIds = new Set([
       'BPO_Thruster_02R',
       'BPO_Thruster_02L',
       'BPO_Thruster_04R',
       'BPO_Thruster_04L',
-      'BPO_Thruster_05',
-      'BPO_Cockpit_03',
-      'BPO_AstronomicScanner',
-      'BPO_BiosampleCollector',
     ]);
+
+    // Medium Bridge must be 3x3x2 (3 cells wide, odd center axis aligning with 1-wide hull!)
+    const medBridge = getModuleDef('BPO_Cockpit_03')!;
+    expect(medBridge.sizeUnits).toEqual([3, 3, 2]);
+    // Belly-protruding dual-deck modules shift connector plane up 1 deck (occupy [floor, floor+1] with ports on floor+1)
+    expect(getModuleFloorShift(getModuleDef('BPO_AstronomicScanner')!)).toBe(1);
+    expect(getModuleFloorShift(getModuleDef('BPO_BiosampleCollector')!)).toBe(1);
+
     for (const def of SHIP_MODULES) {
       const mod = { id: `m_${def.id}`, type: def.id, gx: 0, gy: 0, floor: 0, rotation: 0 as const };
+      const [wu, du, hu] = def.sizeUnits;
+
+      // Invariant: every ship module must have >= 1 connector aligned strictly to 8m grid faces / cell centers!
+      const conns = getModuleWorldConnectors(mod, def);
+      expect(conns.length, `${def.id} connectors`).toBeGreaterThan(0);
+      for (const c of conns) {
+        const mx = ((c.x % 8) + 8) % 8;
+        const my = ((c.y % 8) + 8) % 8;
+        if (c.type === 'ShipSide') {
+          if (c.rotation === 0 || c.rotation === 2) {
+            expect(mx, `${def.id} EW conn x`).toBeCloseTo(0, 3);
+            expect(my, `${def.id} EW conn y`).toBeCloseTo(4, 3);
+            expect(c.x, `${def.id} EW face`).toBeCloseTo(c.rotation === 0 ? wu * 8 : 0, 3);
+          } else {
+            expect(my, `${def.id} NS conn y`).toBeCloseTo(0, 3);
+            expect(mx, `${def.id} NS conn x`).toBeCloseTo(4, 3);
+            expect(c.y, `${def.id} NS face`).toBeCloseTo(c.rotation === 1 ? du * 8 : 0, 3);
+          }
+          expect(c.floor, `${def.id} side floor`).toBeGreaterThanOrEqual(0);
+          expect(c.floor, `${def.id} side floor`).toBeLessThan(hu);
+        } else {
+          expect(mx, `${def.id} vert x`).toBeCloseTo(4, 3);
+          expect(my, `${def.id} vert y`).toBeCloseTo(4, 3);
+          expect(c.floor, `${def.id} vert floor`).toBe(c.type === 'ShipTop' ? hu : 0);
+        }
+      }
+
       const art = buildShipModuleArt(mod, def, 0, 1.0, false, CAD_THEMES['platinum-gold']);
       expect(art.roofHeight, def.id).toBeGreaterThan(0);
       expect(art.extrudeGroup.children.length, `${def.id} children`).toBeGreaterThan(0);
