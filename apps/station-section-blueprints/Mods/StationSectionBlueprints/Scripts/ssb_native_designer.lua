@@ -917,33 +917,53 @@ function M.sync_selection_actors(designer, actors, _, deselected_actors)
     return live_actors, applied
 end
 
-local MODIFIER_KEY_NAMES = {
-    shift = { "LeftShift", "RightShift" },
-    alt = { "LeftAlt", "RightAlt" },
-    ctrl = { "LeftControl", "RightControl" },
-}
+local function try_resolve_block_actor(candidate)
+    if not is_live(candidate) then return nil end
+    if M.is_block_actor(candidate) then
+        return candidate
+    end
+    -- Designer.ViewTarget is USceneComponent* (ExteriorComponent/InteriorComponent of a BuildingBlock);
+    -- unwrap via ActorComponent:GetOwner() to recover the owning BuildingBlock actor.
+    local ok_owner, owner = pcall(function() return candidate:GetOwner() end)
+    if ok_owner and is_live(owner) and M.is_block_actor(owner) then
+        return owner
+    end
+    return nil
+end
 
--- Queries UE5 PlayerController:IsInputKeyDown(FKey) directly so Shift/Alt+Left click works reliably
--- under UE4SS 4.0.0 Win32Async (where RegisterKeyBind on LEFT_MOUSE_BUTTON with modifiers conflicts with bare LMB).
--- Returns: is_down (boolean), query_succeeded (boolean). Callers must NOT treat a failed query as plain click!
-function M.is_modifier_down(controller, kind)
-    if not is_live(controller) then return false, false end
-    local key_names = MODIFIER_KEY_NAMES[kind]
-    if not key_names then return false, false end
-    local any_ok = false
-    for _, name in ipairs(key_names) do
-        local ok, down = pcall(function()
-            local fname = type(FName) == "function" and FName(name) or name
-            return controller:IsInputKeyDown({ KeyName = fname })
-        end)
-        if ok then
-            any_ok = true
-            if down == true then
-                return true, true
-            end
+-- Resolves the currently hovered BuildingBlock actor safely without calling IsInputKeyDown or FKey structs:
+-- 1) BP_DesignerPawn.ViewTarget (Blueprint BuildingBlock ref set from LineTraceSingle HitActor)
+-- 2) Designer.ViewTarget (USceneComponent* whose GetOwner() is the BuildingBlock, or direct block actor)
+function M.hovered_block_actor(session, designer)
+    if type(session) == "table" and is_live(session.pawn) then
+        local ok_p, pawn_vt = pcall(function() return session.pawn.ViewTarget end)
+        if ok_p and pawn_vt ~= nil then
+            local resolved = try_resolve_block_actor(pawn_vt)
+            if resolved then return resolved end
         end
     end
-    return false, any_ok
+    local target_designer = designer or (type(session) == "table" and session.designer) or nil
+    if is_live(target_designer) then
+        local ok_d, des_vt = pcall(function() return target_designer.ViewTarget end)
+        if ok_d and des_vt ~= nil then
+            local resolved = try_resolve_block_actor(des_vt)
+            if resolved then return resolved end
+        end
+    end
+    return nil
+end
+
+function M.designer_tool_mode(designer)
+    if not is_live(designer) then return nil end
+    local ok_prop, prop_tool = pcall(function() return designer.DesignerTool end)
+    if ok_prop and type(prop_tool) == "number" then
+        return prop_tool
+    end
+    local ok_fn, fn_tool = pcall(function() return designer:GetDesignerTool() end)
+    if ok_fn and type(fn_tool) == "number" then
+        return fn_tool
+    end
+    return nil
 end
 
 function M.selected_block_ids(designer)

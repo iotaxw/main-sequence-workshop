@@ -1599,7 +1599,6 @@ test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT to
     _G.ExecuteInGameThread = nil
     _G.RegisterKeyBind = function() end
 
-    local keys_down = {}
     local function make_block(addr, id)
         return {
             multi_selected = false,
@@ -1607,18 +1606,31 @@ test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT to
             HasAnyFlags = function() return false end,
             GetAddress = function() return addr end,
             GetFullName = function() return "BP_Station_01_C /Game/World.Block_" .. id end,
-            GetClass = function() return { GetFName = function() return { ToString = function() return "BP_Station_01_C" end } end } end,
+            GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "BP_Station_01_C" end } end } end,
             IsA = function() return true end,
             SetMultiSelected = function(self, v) self.multi_selected = v end,
             SetSelected = function() end,
         }
     end
+    local function make_scene_comp(addr, owner_actor)
+        return {
+            IsValid = function() return true end,
+            HasAnyFlags = function() return false end,
+            GetAddress = function() return addr end,
+            GetFullName = function() return "StaticMeshComponent /Game/World.Comp_" .. addr end,
+            GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "StaticMeshComponent" end } end } end,
+            IsA = function() return false end,
+            GetOwner = function() return owner_actor end,
+        }
+    end
     local b1, b2 = make_block(8101, 1), make_block(8102, 2)
+    local comp_b2 = make_scene_comp(8152, b2)
     local set_tool_calls = 0
     local designer = {
         SelectedActors = {},
         PlacementPreviews = {},
-        ViewTarget = b1,
+        DesignerTool = 0,
+        ViewTarget = nil,
         IsValid = function() return true end,
         HasAnyFlags = function() return false end,
         GetAddress = function() return 8200 end,
@@ -1633,10 +1645,8 @@ test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT to
         HasAnyFlags = function() return false end,
         GetAddress = function() return 8201 end,
         GetFullName = function() return "BP_PlayerController_C /Game/PC_Sel" end,
-        GetClass = function() return { GetFName = function() return { ToString = function() return "BP_PlayerController_C" end } end } end,
-        IsInputKeyDown = function(_, key)
-            return keys_down[key.KeyName] == true
-        end,
+        GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "BP_PlayerController_C" end } end } end,
+        IsInputKeyDown = function() error("MUST_NOT_CALL_IsInputKeyDown_ON_UE4SS_4_0") end,
     }
     designer.Controller = controller
     local pawn = {
@@ -1644,7 +1654,8 @@ test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT to
         HasAnyFlags = function() return false end,
         GetAddress = function() return 8202 end,
         GetFullName = function() return "BP_DesignerPawn_C /Game/Pawn_Sel" end,
-        GetClass = function() return { GetFName = function() return { ToString = function() return "BP_DesignerPawn_C" end } end } end,
+        GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "BP_DesignerPawn_C" end } end } end,
+        ViewTarget = b1,
         BPC_Designer = {
             IsValid = function() return true end,
             HasAnyFlags = function() return false end,
@@ -1667,9 +1678,12 @@ test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT to
     local rt = _G.__StationSectionBlueprintsUIRuntime
     local prev_attached = rt.attached
     local prev_actions = rt.actions
+    local prev_mod_at = rt.last_modifier_click_at
     rt.actions = {}
+    rt.last_modifier_click_at = 0
     local state = {
         detached = false,
+        attached_at = 0,
         designer = designer,
         hud = pawn.DesignerHUD,
         selection_actors = {},
@@ -1677,37 +1691,39 @@ test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT to
     }
     rt.attached = state
 
-    -- 1) Shift+Left on b1 adds b1 without switching tool mode
-    keys_down.LeftShift = true
+    -- 1) Shift+Left on b1 (via pawn.ViewTarget) adds b1 without switching tool mode or calling IsInputKeyDown
+    rt.on_key("shift_left")
+    -- Concurrent bare-LMB dispatch_hovered right after Shift+Left MUST NOT wipe multi-selection!
     ui.dispatch_hovered()
     equal(#state.selection_actors, 1)
     equal(b1.multi_selected, true)
     equal(set_tool_calls, 0)
 
     -- 2) Shift+Left on b1 again is idempotent (still 1, does not deselect!)
-    ui.dispatch_hovered()
+    rt.on_key("shift_left")
     equal(#state.selection_actors, 1)
 
-    -- 3) Shift+Left on b2 adds b2 (now 2 selected!)
-    designer.ViewTarget = b2
-    ui.dispatch_hovered()
+    -- 3) Shift+Left on b2 resolved via USceneComponent Designer.ViewTarget:GetOwner() adds b2 (now 2 selected!)
+    pawn.ViewTarget = nil
+    designer.ViewTarget = comp_b2
+    rt.on_key("shift_left")
     equal(#state.selection_actors, 2)
     equal(b1.multi_selected, true)
     equal(b2.multi_selected, true)
     equal(set_tool_calls, 0)
 
     -- 4) Alt+Left on b1 removes b1 while keeping b2 selected!
-    keys_down.LeftShift = false
-    keys_down.LeftAlt = true
-    designer.ViewTarget = b1
-    ui.dispatch_hovered()
+    pawn.ViewTarget = b1
+    designer.ViewTarget = nil
+    rt.on_key("alt_left")
     equal(#state.selection_actors, 1)
     equal(state.selection_actors[1], b2)
     equal(b1.multi_selected, false)
     equal(b2.multi_selected, true)
 
-    -- 5) Plain left click on empty space clears selection
-    keys_down.LeftAlt = false
+    -- 5) Plain left click on empty space (after modifier window expires) clears selection
+    rt.last_modifier_click_at = 0
+    pawn.ViewTarget = nil
     designer.ViewTarget = nil
     ui.dispatch_hovered()
     equal(#state.selection_actors, 0)
@@ -1715,6 +1731,7 @@ test("seamless Shift+Left add and Alt+Left remove work without forcing SELECT to
 
     rt.attached = prev_attached
     rt.actions = prev_actions
+    rt.last_modifier_click_at = prev_mod_at
     _G.RegisterKeyBind = prev_reg_key
     _G.ExecuteWithDelay, _G.ExecuteInGameThread = prev_delay, prev_gt
     _G.FindAllOf = prev_find_all
@@ -1960,7 +1977,7 @@ test("Ctrl+C immediately enters handheld preview and R reloads rotated multi-blo
     _G.EObjectFlags = prev_flags
 end)
 
-test("Phase 2 hardening: unknown host overlap fail-closed, remove_selected_blocks count check, TogglePortEnabled no-fallback, is_modifier_down error tuple, capture_blueprint finally cleanup", function()
+test("Phase 2 hardening: unknown host overlap fail-closed, remove_selected_blocks count check, hovered_block_actor unwrap, capture_blueprint finally cleanup", function()
     -- 1. check_pose_overlap reports unknown_count > 0 for unrecognized host modules
     local host_with_unknown = {
         { id = 1, class_name = "BPO_Unknown_Future_Module_C", gx = 0, gy = 0, height = 0, rot = 0 },
@@ -1971,20 +1988,32 @@ test("Phase 2 hardening: unknown host overlap fail-closed, remove_selected_block
     equal(ov_cnt, 0)
     equal(unk_cnt, 1)
 
-    -- 2. is_modifier_down returns (false, false) on query error instead of silently returning false
-    local broken_ctrl = {
-        IsValid = function() return true end,
-        HasAnyFlags = function() return false end,
-        GetFullName = function() return "BP_PlayerController_C /Game/Broken" end,
-        IsInputKeyDown = function() error("input_query_failed") end,
-    }
+    -- 2. is_modifier_down (IsInputKeyDown FKey struct marshalling) must NOT exist on UE4SS 4.0.0,
+    --    and hovered_block_actor unwraps USceneComponent:GetOwner() to recover BuildingBlock actor
+    equal(designer_native.is_modifier_down, nil)
     local prev_fname = _G.FName
     local prev_flags = _G.EObjectFlags
     _G.EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 }
-    _G.FName = function(s) return s end
-    local down, ok_q = designer_native.is_modifier_down(broken_ctrl, "shift")
-    equal(down, false)
-    equal(ok_q, false)
+    local owned_block = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "BP_Station_01_C /Game/OwnedBlock" end,
+        IsA = function() return true end,
+    }
+    local scene_comp = {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "StaticMeshComponent /Game/Comp" end,
+        IsA = function() return false end,
+        GetOwner = function() return owned_block end,
+    }
+    local resolved = designer_native.hovered_block_actor({ pawn = nil }, {
+        IsValid = function() return true end,
+        HasAnyFlags = function() return false end,
+        GetFullName = function() return "Designer /Game/Des" end,
+        ViewTarget = scene_comp,
+    })
+    equal(resolved, owned_block)
 
     -- 3. remove_selected_blocks fails closed when RemoveBlock removes 0 or partial blocks
     local b1 = {

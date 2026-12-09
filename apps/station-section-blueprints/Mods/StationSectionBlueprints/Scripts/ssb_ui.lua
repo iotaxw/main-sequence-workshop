@@ -206,39 +206,6 @@ local function apply_selection_change(state, mode, actor)
     end
 end
 
-local function handle_world_left_click(state, session)
-    if not state or state.detached or state.paste or not native.is_valid(state.designer) then return end
-    if state.drawer_open and native.is_valid(state.drawer) then
-        local ok_h, over_drawer = pcall(function() return state.drawer:IsHovered() end)
-        if ok_h and over_drawer == true then return end
-    end
-    -- Do not interfere while native placement preview or DELETE tool (2) is active.
-    local ok_prev, prev_count = pcall(function() return #state.designer.PlacementPreviews end)
-    if ok_prev and type(prev_count) == "number" and prev_count > 0 then return end
-    local ok_tool, tool = pcall(function() return state.designer:GetDesignerTool() end)
-    if ok_tool and tool == 2 then return end
-
-    local shift_down, shift_ok = designer_native.is_modifier_down(session.controller, "shift")
-    local alt_down, alt_ok = designer_native.is_modifier_down(session.controller, "alt")
-    if shift_ok == false or alt_ok == false then
-        if not state.modifier_query_warned then
-            state.modifier_query_warned = true
-            log("modifier key query unavailable (shift_ok=" .. tostring(shift_ok)
-                .. ", alt_ok=" .. tostring(alt_ok) .. "); preserving current selection")
-        end
-        return
-    end
-    state.modifier_query_warned = false
-    local actor = state.designer.ViewTarget
-    if shift_down then
-        apply_selection_change(state, "add", actor)
-    elseif alt_down then
-        apply_selection_change(state, "remove", actor)
-    else
-        apply_selection_change(state, "plain", actor)
-    end
-end
-
 local function widget_is_hovered(widget)
     if not native.is_valid(widget) then return false end
     local ok, hovered = pcall(function()
@@ -249,6 +216,63 @@ local function widget_is_hovered(widget)
         return widget:IsHovered()
     end)
     return ok and hovered == true
+end
+
+local function is_pointer_over_mod_ui(state)
+    if not state or state.detached then return false end
+    if state.drawer_open and native.is_valid(state.drawer) then
+        local ok_h, over_drawer = pcall(function() return state.drawer:IsHovered() end)
+        if ok_h and over_drawer == true then return true end
+    end
+    if widget_is_hovered(state.save_button) or widget_is_hovered(state.library_button) then
+        return true
+    end
+    return false
+end
+
+local function can_modify_world_selection(state)
+    if not state or state.detached or state.paste or not native.is_valid(state.designer) then
+        return false
+    end
+    if is_pointer_over_mod_ui(state) then
+        return false
+    end
+    -- Do not interfere while native placement preview or DELETE tool (2) is active.
+    local ok_prev, prev_count = pcall(function() return #state.designer.PlacementPreviews end)
+    if ok_prev and type(prev_count) == "number" and prev_count > 0 then return false end
+    if designer_native.designer_tool_mode(state.designer) == 2 then return false end
+    return true
+end
+
+local function handle_plain_left_click()
+    -- Skip if Shift+Left or Alt+Left fired on this same click!
+    if os.clock() - (runtime.last_modifier_click_at or 0) < 0.2 then return end
+    local state = runtime.attached
+    if not can_modify_world_selection(state) then return end
+    local session = designer_native.find_session()
+    if not session or session.designer:GetAddress() ~= state.designer:GetAddress() then return end
+    local actor = designer_native.hovered_block_actor(session, state.designer)
+    apply_selection_change(state, "plain", actor)
+end
+
+local function handle_modifier_left_click(state, session, mode)
+    if not can_modify_world_selection(state) then return end
+    local actor = designer_native.hovered_block_actor(session, state.designer)
+    if not actor then
+        local p_cls, d_cls = "nil", "nil"
+        if session and native.is_valid(session.pawn) then
+            local ok_p, pvt = pcall(function() return session.pawn.ViewTarget end)
+            if ok_p and native.is_valid(pvt) then p_cls = native.class_name(pvt) end
+        end
+        if native.is_valid(state.designer) then
+            local ok_d, dvt = pcall(function() return state.designer.ViewTarget end)
+            if ok_d and native.is_valid(dvt) then d_cls = native.class_name(dvt) end
+        end
+        log(string.format("modifier click (%s) found no hovered BuildingBlock (pawn.ViewTarget=%s designer.ViewTarget=%s)",
+            tostring(mode), p_cls, d_cls))
+        return
+    end
+    apply_selection_change(state, mode, actor)
 end
 
 local function dispatch_hovered()
@@ -319,10 +343,18 @@ local function dispatch_hovered()
                 -- exact pre-confirm preview transforms + native ReturnValue; avoid competing click heuristics here.
                 return
             end
-            local session = designer_native.find_session()
-            if session and native.is_valid(attached.designer)
-                and session.designer:GetAddress() == attached.designer:GetAddress() then
-                handle_world_left_click(attached, session)
+            -- Ignore residual LMB click from opening the Designer itself during the first 150ms.
+            if attached.attached_at and (os.clock() - attached.attached_at) < 0.15 then
+                return
+            end
+            -- Defer plain-click evaluation by 30ms so Shift+Left / Alt+Left (stamped synchronously in
+            -- RegisterKeyBind) never get wiped by a concurrent bare-LMB callback.
+            if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+                ExecuteWithDelay(30, function()
+                    ExecuteInGameThread(handle_plain_left_click)
+                end)
+            else
+                handle_plain_left_click()
             end
         end
     end
@@ -353,10 +385,14 @@ local function ensure_keybind()
     -- Resolve '[' (0xDB) and ']' (0xDD) robustly across UE4SS Key enum variants.
     local key_lbracket = Key.OEM_FOUR or Key.OEM_4 or Key.LEFT_BRACKET or 0xDB
     local key_rbracket = Key.OEM_SIX or Key.OEM_6 or Key.RIGHT_BRACKET or 0xDD
+    local mod_shift = ModifierKey and ModifierKey.SHIFT or nil
+    local mod_alt = ModifierKey and ModifierKey.ALT or nil
     local mod_ctrl = ModifierKey and (ModifierKey.CONTROL or ModifierKey.CTRL) or nil
 
-    -- Note: Shift/Alt + Left click are handled inside the single LEFT_MOUSE_BUTTON callback via
-    -- PlayerController:IsInputKeyDown() so UE4SS 4.0.0 Win32Async never drops modified LMB bindings.
+    -- Use UE4SS native RegisterKeyBind with ModifierKey.SHIFT / ALT (NEVER call PlayerController:IsInputKeyDown
+    -- with an FKey Lua table, which causes a C++ 0x70 Access Violation inside UE4SS 4.0.0 on UE 5.7.4!).
+    -- Stamp runtime.last_modifier_click_at synchronously inside the keybind callback so the 30ms-deferred
+    -- plain-click handler always yields to Shift+Left / Alt+Left.
     local bindings = {
         { key = Key.H, action = "lock", required = true },
         { key = Key.MIDDLE_MOUSE_BUTTON, action = "lock", required = false },
@@ -372,6 +408,18 @@ local function ensure_keybind()
         { key = Key.PAGE_DOWN, action = "floor_down", required = false },
         { key = Key.RETURN, action = "confirm", required = true },
     }
+    if type(mod_shift) == "number" then
+        bindings[#bindings + 1] = {
+            key = Key.LEFT_MOUSE_BUTTON, modifiers = { mod_shift },
+            action = "shift_left", required = false, mark_modifier_click = true,
+        }
+    end
+    if type(mod_alt) == "number" then
+        bindings[#bindings + 1] = {
+            key = Key.LEFT_MOUSE_BUTTON, modifiers = { mod_alt },
+            action = "alt_left", required = false, mark_modifier_click = true,
+        }
+    end
     if type(mod_ctrl) == "number" then
         if type(Key.C) == "number" then
             bindings[#bindings + 1] = { key = Key.C, modifiers = { mod_ctrl }, action = "copy", required = false }
@@ -403,6 +451,9 @@ local function ensure_keybind()
                 end
                 if mods_ok then
                     registered, register_error = pcall(RegisterKeyBind, binding.key, binding.modifiers, function()
+                        if binding.mark_modifier_click then
+                            runtime.last_modifier_click_at = os.clock()
+                        end
                         dispatch_designer_key(binding.action)
                     end)
                 end
@@ -1345,8 +1396,9 @@ local function copy_or_cut_selection(state, is_cut)
     else
         local ok_sel, sel_count = pcall(function() return #designer.SelectedActors end)
         if not ok_sel or sel_count == 0 then
-            local actor = designer.ViewTarget
-            if native.is_valid(actor) and designer_native.is_block_actor(actor) then
+            local session = designer_native.find_session()
+            local actor = designer_native.hovered_block_actor(session, designer)
+            if actor then
                 state.selection_actors = { actor }
                 designer_native.sync_selection_actors(designer, state.selection_actors, state.hud)
             end
@@ -1835,10 +1887,12 @@ runtime.on_key = function(action)
     end
     local designer = session.designer
     if action == "shift_left" then
-        apply_selection_change(state, "add", designer.ViewTarget)
+        runtime.last_modifier_click_at = os.clock()
+        handle_modifier_left_click(state, session, "add")
         return
     elseif action == "alt_left" then
-        apply_selection_change(state, "remove", designer.ViewTarget)
+        runtime.last_modifier_click_at = os.clock()
+        handle_modifier_left_click(state, session, "remove")
         return
     elseif action == "copy" then
         copy_or_cut_selection(state, false)
@@ -1966,6 +2020,7 @@ local function attach_internal(hud, designer, store_api, store)
         store = store,
         current_folder = "",
         active = false,
+        attached_at = os.clock(),
         drawer_open = false,
         drawer_mode = nil,
         selection_actors = {},
