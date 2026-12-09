@@ -2113,4 +2113,41 @@ test("Phase 2 hardening: unknown host overlap fail-closed, remove_selected_block
     _G.EObjectFlags = prev_flags
 end)
 
+test("single GameThread tick drains queued keybinds, deferred tasks, and toast TTL without background ExecuteInGameThread storms", function()
+    local ui = require("ssb_ui")
+    local toast_mod = require("ssb_toast")
+    local rt = _G.__StationSectionBlueprintsUIRuntime
+    rt.key_queue = {}
+    rt.deferred_tasks = {}
+
+    local received = {}
+    local prev_on_key = rt.on_key
+    rt.on_key = function(action)
+        received[#received + 1] = action
+    end
+    rt.key_queue[#rt.key_queue + 1] = "rotate"
+    rt.key_queue[#rt.key_queue + 1] = "lock"
+    local deferred_ran = false
+    rt.deferred_tasks[#rt.deferred_tasks + 1] = {
+        due_at = os.clock() - 0.1,
+        fn = function() deferred_ran = true end,
+    }
+    truthy(ui.has_pending_work())
+    ui.tick_gamethread()
+    equal(#received, 2)
+    equal(received[1], "rotate")
+    equal(received[2], "lock")
+    equal(deferred_ran, true)
+    equal(#rt.key_queue, 0)
+    equal(#rt.deferred_tasks, 0)
+
+    toast_mod.clear()
+    toast_mod.show("测试通知", "详情", "info", 0.1, "tick_test")
+    truthy(toast_mod.has_active_toasts())
+    toast_mod.tick_on_gamethread(0.2)
+    equal(toast_mod.has_active_toasts(), false)
+
+    rt.on_key = prev_on_key
+end)
+
 print(string.format("%d tests passed", passed))

@@ -45,9 +45,10 @@ pwsh -NoProfile -File apps/station-section-blueprints/scripts/start-debug.ps1 -S
 
 ## 当前实测状态
 
-- **自动化验证**：49/49 Lua 行为单测 + 18/18 `luac -p` 语法检查 + 16/16 Rust 编解码测试全部通过。
+- **自动化验证**：50/50 Lua 行为单测 + 18/18 `luac -p` 语法检查 + 16/16 Rust 编解码测试全部通过。
 - **Build `26885430` + UE4SS `4.0.0` 加固**：
   - 修复无缝多选（纯 UE4SS `RegisterKeyBind(Shift/Alt+左键)` 替代崩溃的 `IsInputKeyDown(FKey)`，并通过 `BP_DesignerPawn.ViewTarget` + `USceneComponent:GetOwner()` 精准解包悬停 `BuildingBlock`）、`Ctrl+C`/`Ctrl+X` 即刻手持虚影、多块 `R` 旋转重载与失败自动回滚；
+  - 统一由 `main.lua` 单顺序 GameThread 循环驱动按键队列、延迟任务与 Toast 进度条（消除多处 `ExecuteWithDelay -> ExecuteInGameThread` 并发竞态导致的 `Ref was not function` 闪退），并在 `ms-blueprint-codec.exe` 退出前自动把 OS 焦点还给祖先 `MainSequence` 窗口（同步调用 `SetFocusToGameViewport`），彻底避免 `Ctrl+C` / `R` 后镜头与快捷键失焦；
   - 挂载单例 `UpdatePreview` / `Confirm` / `GetBlueprintForSaving` 钩子（避免 UE4SS 4.0.0 重复注/解钩子导致 `0x18` 崩溃），并在错误路径强制清空临时 `GreyscaleValues` / `Blocks`；
   - 二进制核验并修复 `MachinePortInput:TogglePortEnabled`、容器物流过滤真实 `Amount`、以及 `Assembler` 顶层 `disabled_ports` 保留；
   - 完整真机交互与全类建筑配置回读（见 `test-blueprints/README.md`）持续按地毯式清单核验中。

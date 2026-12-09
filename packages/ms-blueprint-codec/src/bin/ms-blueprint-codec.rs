@@ -284,8 +284,155 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+mod focus_restore {
+    use std::ffi::c_void;
+    use std::mem::size_of;
+
+    type Handle = isize;
+    type Hwnd = isize;
+    type Dword = u32;
+    type Bool = i32;
+
+    const TH32CS_SNAPPROCESS: Dword = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: Handle = -1;
+    const GW_OWNER: u32 = 4;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: Dword,
+        cnt_usage: Dword,
+        th32_process_id: Dword,
+        th32_default_heap_id: usize,
+        th32_module_id: Dword,
+        cnt_threads: Dword,
+        th32_parent_process_id: Dword,
+        pc_pri_class_base: i32,
+        dw_flags: Dword,
+        sz_exe_file: [u16; 260],
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcessId() -> Dword;
+        fn CreateToolhelp32Snapshot(dw_flags: Dword, th32_process_id: Dword) -> Handle;
+        fn Process32FirstW(h_snapshot: Handle, lppe: *mut ProcessEntry32W) -> Bool;
+        fn Process32NextW(h_snapshot: Handle, lppe: *mut ProcessEntry32W) -> Bool;
+        fn CloseHandle(h_object: Handle) -> Bool;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: extern "system" fn(Hwnd, isize) -> Bool,
+            l_param: isize,
+        ) -> Bool;
+        fn GetWindowThreadProcessId(h_wnd: Hwnd, lpdw_process_id: *mut Dword) -> Dword;
+        fn IsWindowVisible(h_wnd: Hwnd) -> Bool;
+        fn GetWindow(h_wnd: Hwnd, u_cmd: u32) -> Hwnd;
+        fn SetForegroundWindow(h_wnd: Hwnd) -> Bool;
+    }
+
+    struct EnumTarget {
+        pid: Dword,
+        hwnd: Hwnd,
+    }
+
+    extern "system" fn enum_windows_proc(hwnd: Hwnd, l_param: isize) -> Bool {
+        unsafe {
+            let target = &mut *(l_param as *mut c_void as *mut EnumTarget);
+            let mut pid: Dword = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == target.pid && IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER) == 0 {
+                target.hwnd = hwnd;
+                return 0; // stop enumeration
+            }
+            1
+        }
+    }
+
+    fn find_ancestor_game_pid() -> Option<Dword> {
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE || snap == 0 {
+                return None;
+            }
+            let mut entries: Vec<(Dword, Dword, String)> = Vec::new();
+            let mut pe = ProcessEntry32W {
+                dw_size: size_of::<ProcessEntry32W>() as Dword,
+                cnt_usage: 0,
+                th32_process_id: 0,
+                th32_default_heap_id: 0,
+                th32_module_id: 0,
+                cnt_threads: 0,
+                th32_parent_process_id: 0,
+                pc_pri_class_base: 0,
+                dw_flags: 0,
+                sz_exe_file: [0; 260],
+            };
+            if Process32FirstW(snap, &mut pe) != 0 {
+                loop {
+                    let end = pe
+                        .sz_exe_file
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(pe.sz_exe_file.len());
+                    let name = String::from_utf16_lossy(&pe.sz_exe_file[..end]);
+                    entries.push((pe.th32_process_id, pe.th32_parent_process_id, name));
+                    if Process32NextW(snap, &mut pe) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snap);
+
+            let mut cur = GetCurrentProcessId();
+            for _ in 0..5 {
+                let (_, ppid, _) = entries.iter().find(|(pid, _, _)| *pid == cur)?;
+                if *ppid == 0 || *ppid == cur {
+                    return None;
+                }
+                if let Some((pid, _, name)) = entries.iter().find(|(pid, _, _)| *pid == *ppid) {
+                    if name.to_ascii_lowercase().starts_with("mainsequence") {
+                        return Some(*pid);
+                    }
+                    cur = *pid;
+                } else {
+                    return None;
+                }
+            }
+            None
+        }
+    }
+
+    /// When invoked via Lua `io.popen` from `MainSequence-Win64-Shipping.exe`, `cmd.exe` can steal
+    /// Windows foreground focus. Hand foreground focus cleanly back to the ancestor game window.
+    pub fn restore_game_window_if_ancestor() {
+        let Some(game_pid) = find_ancestor_game_pid() else {
+            return;
+        };
+        let mut target = EnumTarget {
+            pid: game_pid,
+            hwnd: 0,
+        };
+        unsafe {
+            EnumWindows(enum_windows_proc, (&mut target as *mut EnumTarget) as isize);
+            if target.hwnd != 0 {
+                let _ = SetForegroundWindow(target.hwnd);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod focus_restore {
+    pub fn restore_game_window_if_ancestor() {}
+}
+
 fn main() {
-    if let Err(err) = run() {
+    let result = run();
+    focus_restore::restore_game_window_if_ancestor();
+    if let Err(err) = result {
         eprintln!("ms-blueprint-codec: {err:#}");
         std::process::exit(1);
     }

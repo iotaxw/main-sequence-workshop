@@ -14,8 +14,11 @@ local DRAWER_SCROLL_HEIGHT = 396
 
 local runtime = _G.__StationSectionBlueprintsUIRuntime
 if not runtime then
-    runtime = { actions = {}, keybind_registered = false, machine_reports = {} }
+    runtime = { actions = {}, keybind_registered = false, machine_reports = {}, key_queue = {}, deferred_tasks = {} }
     _G.__StationSectionBlueprintsUIRuntime = runtime
+else
+    runtime.key_queue = runtime.key_queue or {}
+    runtime.deferred_tasks = runtime.deferred_tasks or {}
 end
 
 local ERROR_MESSAGES = {
@@ -84,18 +87,42 @@ local function error_message(err)
     return ERROR_MESSAGES[key] or ("操作失败：" .. tostring(err))
 end
 
+-- Pure-Lua GameThread deadline queue (drained by main.lua's single sequential tick loop,
+-- eliminating competing ExecuteWithDelay -> ExecuteInGameThread threads that corrupt UE4SS 4.0.0 Lua refs).
+local function enqueue_deferred(delay_ms, fn)
+    if type(fn) ~= "function" then return end
+    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
+        runtime.deferred_tasks[#runtime.deferred_tasks + 1] = {
+            due_at = os.clock() + ((tonumber(delay_ms) or 0) / 1000.0),
+            fn = fn,
+        }
+    else
+        fn()
+    end
+end
+
+-- Restores Slate keyboard focus to the game viewport (safe 0-arg UFunction on Default__WidgetBlueprintLibrary)
+-- so WASD camera and designer controls are never left trapped after closing a drawer or starting paste preview.
+local function restore_game_viewport_focus()
+    if type(StaticFindObject) ~= "function" then return end
+    pcall(function()
+        local wbl = native.find_type("/Script/UMG.Default__WidgetBlueprintLibrary")
+        if native.is_valid(wbl) then
+            wbl:SetFocusToGameViewport()
+        end
+    end)
+end
+
 local function dispatch_action(address, action)
     log("button press accepted once")
-    ExecuteWithDelay(1, function()
-        ExecuteInGameThread(function()
-            if runtime.actions[address] ~= action or action.state.detached then
-                return
-            end
-            local ok_action, action_error = xpcall(action.callback, debug.traceback)
-            if not ok_action then
-                set_status(action.state, "界面操作失败：" .. tostring(action_error), "error", "界面操作异常", "ssb_ui_error")
-            end
-        end)
+    enqueue_deferred(1, function()
+        if runtime.actions[address] ~= action or action.state.detached then
+            return
+        end
+        local ok_action, action_error = xpcall(action.callback, debug.traceback)
+        if not ok_action then
+            set_status(action.state, "界面操作失败：" .. tostring(action_error), "error", "界面操作异常", "ssb_ui_error")
+        end
     end)
 end
 
@@ -125,20 +152,13 @@ local function schedule_selection_sync(state, previous_actors)
     local prev = previous_actors or {}
     state.selection_sync_gen = (state.selection_sync_gen or 0) + 1
     local gen = state.selection_sync_gen
-    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
-        ExecuteWithDelay(15, function()
-            ExecuteInGameThread(function()
-                if state.detached or state.paste or state.selection_sync_gen ~= gen
-                    or not native.is_valid(state.designer) then
-                    return
-                end
-                designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud, prev)
-            end)
-        end)
-    else
-        if state.paste then return end
-        designer_native.sync_selection_actors(state.designer, actors, state.hud, prev)
-    end
+    enqueue_deferred(15, function()
+        if state.detached or state.paste or state.selection_sync_gen ~= gen
+            or not native.is_valid(state.designer) then
+            return
+        end
+        designer_native.sync_selection_actors(state.designer, state.selection_actors, state.hud, prev)
+    end)
 end
 
 local function apply_selection_change(state, mode, actor)
@@ -349,36 +369,43 @@ local function dispatch_hovered()
             end
             -- Defer plain-click evaluation by 30ms so Shift+Left / Alt+Left (stamped synchronously in
             -- RegisterKeyBind) never get wiped by a concurrent bare-LMB callback.
-            if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
-                ExecuteWithDelay(30, function()
-                    ExecuteInGameThread(handle_plain_left_click)
-                end)
-            else
-                handle_plain_left_click()
-            end
+            enqueue_deferred(30, handle_plain_left_click)
+        end
+    end
+end
+
+local function run_designer_key_on_gamethread(action)
+    if action == "lmb" then
+        local ok, err = xpcall(dispatch_hovered, debug.traceback)
+        if not ok then
+            log("left click handler failed: " .. tostring(err))
+        end
+        return
+    end
+    if not runtime.on_key then return end
+    local ok, err = xpcall(function()
+        runtime.on_key(action)
+    end, debug.traceback)
+    if not ok then
+        log("designer key handler failed (" .. tostring(action) .. "): " .. tostring(err))
+        if runtime.attached and not runtime.attached.detached then
+            set_status(runtime.attached, "快捷键操作异常：" .. tostring(err):match("^[^\r\n]+"), "error", "快捷键异常", "ssb_ui_error")
         end
     end
 end
 
 local function dispatch_designer_key(action)
-    ExecuteInGameThread(function()
-        if not runtime.on_key then return end
-        local ok, err = xpcall(function()
-            runtime.on_key(action)
-        end, debug.traceback)
-        if not ok then
-            log("designer key handler failed (" .. tostring(action) .. "): " .. tostring(err))
-            if runtime.attached and not runtime.attached.detached then
-                set_status(runtime.attached, "快捷键操作异常：" .. tostring(err):match("^[^\r\n]+"), "error", "快捷键异常", "ssb_ui_error")
-            end
-        end
-    end)
+    -- Pure-Lua queue append from Win32Async thread (ZERO ExecuteInGameThread closure allocations!).
+    -- Drained every <=33ms on GameThread by main.lua's single sequential tick loop.
+    if #runtime.key_queue < 64 then
+        runtime.key_queue[#runtime.key_queue + 1] = action
+    end
 end
 
 local function ensure_keybind()
     if runtime.keybind_registered then return true end
     local ok, err = pcall(RegisterKeyBind, Key.LEFT_MOUSE_BUTTON, function()
-        ExecuteInGameThread(dispatch_hovered)
+        dispatch_designer_key("lmb")
     end)
     if not ok then return nil, err end
 
@@ -624,6 +651,7 @@ local function close_drawer(state)
     visibility(state.drawer, false)
     visibility(state.save_form, false)
     visibility(state.library_panel, false)
+    restore_game_viewport_focus()
 end
 
 local function open_drawer(state, mode)
@@ -1225,7 +1253,7 @@ local function ensure_host_blocks_snapshot(state)
 end
 
 local function schedule_restore_after_block(state, session_id)
-    local function do_restore()
+    enqueue_deferred(20, function()
         if not state or state.detached or not state.paste or state.paste.session_id ~= session_id then
             return
         end
@@ -1240,14 +1268,18 @@ local function schedule_restore_after_block(state, session_id)
             return
         end
         sync_paste_status_text(state)
-    end
-    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
-        ExecuteWithDelay(20, function()
-            ExecuteInGameThread(do_restore)
-        end)
-    else
-        do_restore()
-    end
+    end)
+end
+
+local function flush_blocked_confirm(state)
+    local paste = state and state.paste
+    if not paste or not paste.pending_block_reason then return end
+    local reason = paste.pending_block_reason
+    local session_id = paste.session_id
+    paste.pending_block_reason = nil
+    set_status(state, paste_block_message(reason), "error", "重叠冲突拦截", "ssb_paste_overlap")
+    sync_paste_status_text(state)
+    schedule_restore_after_block(state, session_id)
 end
 
 local function begin_paste_session(state, before, preview, entry, section_doc, json_path, host_blocks, host_snapshot_complete)
@@ -1306,10 +1338,13 @@ local function begin_paste_session(state, before, preview, entry, section_doc, j
         on_blocked = function(reason)
             local paste = state.paste
             if not paste or paste.session_id ~= session_id then return end
-            set_status(state, paste_block_message(reason), "error", "重叠冲突拦截", "ssb_paste_overlap")
-            sync_paste_status_text(state)
+            -- Never construct UMG Toast widgets or invoke codec inside a native ProcessEvent pre-hook!
+            -- Defer UI feedback & preview restoration to the next GameThread tick (or flush immediately in sync tests).
             paste.restoring_after_block = true
-            schedule_restore_after_block(state, session_id)
+            paste.pending_block_reason = reason or "overlap_conflict"
+            if type(ExecuteWithDelay) ~= "function" then
+                flush_blocked_confirm(state)
+            end
         end,
         on_result = function(confirmed, pre_confirm_blocks)
             local paste = state.paste
@@ -1539,32 +1574,30 @@ local function schedule_auto_machine_build(station_id, attempt)
         return
     end
     local delay_ms = attempt == 1 and 700 or 250
-    ExecuteWithDelay(delay_ms, function()
-        ExecuteInGameThread(function()
-            if machine_paste.ready_machine_count() <= 0 or runtime.machine_executing then
-                return
-            end
-            -- Ensure we are back in world mode (Designer exited) and target StationObject is live.
-            if designer_native.find_session() then
-                return
-            end
-            local station_ready = true
-            if type(station_id) == "number" and station_id > 0
-                and type(machine_paste.find_station_live) == "function" then
-                station_ready = machine_paste.find_station_live(station_id)
-            end
-            if station_ready then
-                M.confirm_pending_machines()
-            elseif attempt >= 20 then
-                -- Do NOT consume ready_jobs while StationObject is still absent; leave pending bar visible!
-                M.mount_pending_machine_bar(nil)
-                toast.show("等待空间站就绪",
-                    "空间站实体暂未就绪，已保留待建室内机台队列；返回世界后请点击底部「开始搭建」",
-                    "warn", 5.0, "ssb_machines")
-            else
-                schedule_auto_machine_build(station_id, attempt + 1)
-            end
-        end)
+    enqueue_deferred(delay_ms, function()
+        if machine_paste.ready_machine_count() <= 0 or runtime.machine_executing then
+            return
+        end
+        -- Ensure we are back in world mode (Designer exited) and target StationObject is live.
+        if designer_native.find_session() then
+            return
+        end
+        local station_ready = true
+        if type(station_id) == "number" and station_id > 0
+            and type(machine_paste.find_station_live) == "function" then
+            station_ready = machine_paste.find_station_live(station_id)
+        end
+        if station_ready then
+            M.confirm_pending_machines()
+        elseif attempt >= 20 then
+            -- Do NOT consume ready_jobs while StationObject is still absent; leave pending bar visible!
+            M.mount_pending_machine_bar(nil)
+            toast.show("等待空间站就绪",
+                "空间站实体暂未就绪，已保留待建室内机台队列；返回世界后请点击底部「开始搭建」",
+                "warn", 5.0, "ssb_machines")
+        else
+            schedule_auto_machine_build(station_id, attempt + 1)
+        end
     end)
 end
 
@@ -1610,20 +1643,14 @@ function M.on_designer_exit(state)
     end)
     -- Delay 400ms on GameThread so Main Sequence finishes applying the Designer changelist into Frame.BuildingBlocks
     -- and settles back into world mode before auto-starting Stage 2 interior machine construction.
-    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
-        ExecuteWithDelay(400, function()
-            ExecuteInGameThread(function()
-                local ok, err = xpcall(function()
-                    finalize_designer_exit(baseline_sig, designer_ref, apply_clicked, station_id)
-                end, debug.traceback)
-                if not ok then
-                    log("finalize_designer_exit failed: " .. tostring(err))
-                end
-            end)
-        end)
-    else
-        finalize_designer_exit(baseline_sig, designer_ref, apply_clicked, station_id)
-    end
+    enqueue_deferred(400, function()
+        local ok, err = xpcall(function()
+            finalize_designer_exit(baseline_sig, designer_ref, apply_clicked, station_id)
+        end, debug.traceback)
+        if not ok then
+            log("finalize_designer_exit failed: " .. tostring(err))
+        end
+    end)
 end
 
 local function unmount_pending_machine_bar()
@@ -1837,11 +1864,14 @@ reload_preview_at_current_rotation = function(state)
     end
     paste.last_preview_blocks = designer_native.snapshot_preview_blocks(state.designer)
     update_paste_overlap_flags(paste, paste.controller.pose)
+    restore_game_viewport_focus()
     return true
 end
 
 local function schedule_rotation_reload(state, session_id, rollback_drot)
-    local function do_reload()
+    -- Defer 20ms so any native single-block UDesigner::Rotate/Mirror on the same keypress finishes first,
+    -- then our codec-rotated .sav reload cleanly sets the exact target rotation (zero double-rotate race!).
+    enqueue_deferred(20, function()
         if not state or state.detached or not state.paste or state.paste.session_id ~= session_id then
             return
         end
@@ -1862,16 +1892,7 @@ local function schedule_rotation_reload(state, session_id, rollback_drot)
             set_status(state, error_message(reload_err), "warn", "旋转预览失败", "ssb_paste")
         end
         sync_paste_status_text(state)
-    end
-    -- Defer 20ms so any native single-block UDesigner::Rotate/Mirror on the same keypress finishes first,
-    -- then our codec-rotated .sav reload cleanly sets the exact target rotation (zero double-rotate race!).
-    if type(ExecuteWithDelay) == "function" and type(ExecuteInGameThread) == "function" then
-        ExecuteWithDelay(20, function()
-            ExecuteInGameThread(do_reload)
-        end)
-    else
-        do_reload()
-    end
+    end)
 end
 
 runtime.on_key = function(action)
@@ -2165,6 +2186,48 @@ function M.attach(hud, designer, store_api, store)
     end
     attaching_state = nil
     return state, err
+end
+
+function M.has_pending_work()
+    return #(runtime.key_queue or {}) > 0
+        or #(runtime.deferred_tasks or {}) > 0
+        or (runtime.attached and not runtime.attached.detached and runtime.attached.paste ~= nil)
+end
+
+function M.tick_gamethread()
+    -- 1. Drain keybind actions queued by Win32Async without touching ExecuteInGameThread from background threads.
+    local keys = runtime.key_queue
+    if keys and #keys > 0 then
+        runtime.key_queue = {}
+        for _, action in ipairs(keys) do
+            run_designer_key_on_gamethread(action)
+        end
+    end
+    -- 2. Flush any overlap-blocked Confirm UI feedback & preview restore outside native ProcessEvent.
+    if runtime.attached and not runtime.attached.detached then
+        flush_blocked_confirm(runtime.attached)
+    end
+    -- 3. Drain pure-Lua deferred GameThread tasks whose deadline has arrived.
+    local tasks = runtime.deferred_tasks
+    if tasks and #tasks > 0 then
+        local now = os.clock()
+        local remaining = {}
+        local due = {}
+        for _, task in ipairs(tasks) do
+            if task.due_at <= now then
+                due[#due + 1] = task.fn
+            else
+                remaining[#remaining + 1] = task
+            end
+        end
+        runtime.deferred_tasks = remaining
+        for _, fn in ipairs(due) do
+            local ok, err = xpcall(fn, debug.traceback)
+            if not ok then
+                log("deferred task failed: " .. tostring(err))
+            end
+        end
+    end
 end
 
 function M.dispatch_hovered()

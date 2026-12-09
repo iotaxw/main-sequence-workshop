@@ -473,13 +473,17 @@ local function ensure_save_hook_singleton()
         active = false,
         handler = nil,
     }
+    local function pre_noop() end
     local function post_dispatch(self, return_param, include_machines)
         if not slot.active or type(slot.handler) ~= "function" then
             return
         end
         slot.handler(self, return_param, include_machines)
     end
-    local reg_ok, pre_id, post_id = pcall(RegisterHook, hook_path, function() end, post_dispatch)
+    -- Pin callback closures on the persistent singleton slot so Lua GC never collects them.
+    slot.pre_fn = pre_noop
+    slot.post_fn = post_dispatch
+    local reg_ok, pre_id, post_id = pcall(RegisterHook, hook_path, pre_noop, post_dispatch)
     if not reg_ok or type(pre_id) ~= "number" or type(post_id) ~= "number" then
         return nil, "blueprint_hook_registration_failed"
     end
@@ -1599,6 +1603,8 @@ local function ensure_confirm_hook_singleton()
             pcall(handle.on_result, confirmed, snapshot)
         end
     end
+    slot.pre_fn = pre_confirm
+    slot.post_fn = post_confirm
     local registered, pre_id, post_id = pcall(RegisterHook, path, pre_confirm, post_confirm)
     if not registered or type(pre_id) ~= "number" or type(post_id) ~= "number" then
         return nil, "confirm_hook_registration_failed"
@@ -1717,7 +1723,10 @@ local function ensure_preview_hook_singleton()
             restore_preview_snapping(handle)
         end
     end
-    local registered, pre_id, post_id = pcall(RegisterHook, path, pre_dispatch, function() end)
+    local function post_noop() end
+    slot.pre_fn = pre_dispatch
+    slot.post_fn = post_noop
+    local registered, pre_id, post_id = pcall(RegisterHook, path, pre_dispatch, post_noop)
     if not registered or type(pre_id) ~= "number" or type(post_id) ~= "number" then
         return nil, "preview_hook_registration_failed"
     end

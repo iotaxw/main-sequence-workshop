@@ -265,29 +265,27 @@ local function sync_views(force_probe)
     end
 end
 
-local function start_loop()
-    if runtime.ticking then return end
-    if type(ExecuteWithDelay) ~= "function" or type(ExecuteInGameThread) ~= "function" then
+-- Driven directly on the GameThread by main.lua's single sequential tick loop (ZERO background
+-- ExecuteWithDelay -> ExecuteInGameThread timer storms racing with active UE4SS 4.0.0 RegisterHooks).
+function M.has_active_toasts()
+    return #runtime.manager.items > 0 or runtime.host ~= nil
+end
+
+function M.tick_on_gamethread(dt)
+    if #runtime.manager.items == 0 and runtime.host == nil then
         return
     end
-    runtime.ticking = true
-    local function step()
-        ExecuteInGameThread(function()
-            local ok, err = pcall(function()
-                runtime.manager:tick(TICK_MS / 1000.0)
-                sync_views()
-            end)
-            if not ok then
-                print("[StationSectionBlueprints Toast] tick failed: " .. tostring(err) .. "\n")
-            end
-            if #runtime.manager.items > 0 then
-                ExecuteWithDelay(TICK_MS, step)
-            else
-                runtime.ticking = false
-            end
-        end)
+    local step_dt = tonumber(dt)
+    if not step_dt or step_dt <= 0 then
+        step_dt = TICK_MS / 1000.0
     end
-    ExecuteWithDelay(TICK_MS, step)
+    local ok, err = pcall(function()
+        runtime.manager:tick(step_dt)
+        sync_views(false)
+    end)
+    if not ok then
+        print("[StationSectionBlueprints Toast] tick failed: " .. tostring(err) .. "\n")
+    end
 end
 
 function M.show(title, detail, tone, ttl_seconds, tag)
@@ -298,14 +296,13 @@ function M.show(title, detail, tone, ttl_seconds, tag)
             runtime.views[dead.id] = nil
         end
     end
-    if type(ExecuteInGameThread) == "function" then
-        ExecuteInGameThread(function()
-            local ok, err = pcall(sync_views, true)
-            if not ok then
-                print("[StationSectionBlueprints Toast] sync failed: " .. tostring(err) .. "\n")
-            end
-            start_loop()
-        end)
+    -- Callers (ssb_ui / ssb_debug_sandbox) already run on GameThread; render synchronously without
+    -- allocating extra ExecuteInGameThread closures.
+    if type(FindAllOf) == "function" then
+        local ok, err = pcall(sync_views, true)
+        if not ok then
+            print("[StationSectionBlueprints Toast] sync failed: " .. tostring(err) .. "\n")
+        end
     end
     return item
 end

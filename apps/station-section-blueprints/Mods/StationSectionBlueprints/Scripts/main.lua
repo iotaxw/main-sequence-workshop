@@ -21,7 +21,7 @@ load_module("ssb_docking")
 local machine_paste = load_module("ssb_machine_paste")
 local store_module = load_module("ssb_store")
 load_module("ssb_ui_theme")
-load_module("ssb_toast")
+local toast = load_module("ssb_toast")
 local ui = load_module("ssb_ui")
 -- Hot-reload generation guard: supersede any previous main.lua poll loop and detach lingering HUD cleanly.
 _G.__StationSectionBlueprintsMainGen = (_G.__StationSectionBlueprintsMainGen or 0) + 1
@@ -96,42 +96,67 @@ local function try_attach()
     print("[StationSectionBlueprints] Native designer UI attached\n")
 end
 
-local function poll()
+-- Single sequential permanent GameThread tick loop (zero per-tick closure allocation, zero overlapping
+-- ExecuteWithDelay/ExecuteInGameThread chains racing with active UE4SS 4.0.0 RegisterHooks).
+local last_tick_at = os.clock()
+local schedule_next_tick
+
+local function on_gamethread_tick()
     if main_generation ~= _G.__StationSectionBlueprintsMainGen then
         return
     end
-    ExecuteInGameThread(function()
-        if main_generation ~= _G.__StationSectionBlueprintsMainGen then
-            return
+    local now = os.clock()
+    local dt = now - last_tick_at
+    if dt < 0 then dt = 0 elseif dt > 0.5 then dt = 0.5 end
+    last_tick_at = now
+    local ok, err = xpcall(function()
+        if type(ui.tick_gamethread) == "function" then
+            ui.tick_gamethread()
         end
-        local ok, err = xpcall(function()
-            local session = designer_native.find_session()
-            if session then
-                designer_active = true
-            elseif designer_active then
-                local previous = attached or last_designer_ui
-                if previous then
-                    ui.on_designer_exit(previous)
-                    ui.mount_pending_machine_bar(previous)
-                end
-                designer_active = false
+        local session = designer_native.find_session()
+        if session then
+            designer_active = true
+        elseif designer_active then
+            local previous = attached or last_designer_ui
+            if previous then
+                ui.on_designer_exit(previous)
+                ui.mount_pending_machine_bar(previous)
             end
-            try_attach()
-            if not session and machine_paste.ready_machine_count() > 0 then
-                ui.mount_pending_machine_bar(last_designer_ui)
-            end
-        end, debug.traceback)
-        if not ok then
-            print("[StationSectionBlueprints] UI update failed: " .. tostring(err) .. "\n")
+            designer_active = false
         end
-    end)
-    if main_generation == _G.__StationSectionBlueprintsMainGen then
-        ExecuteWithDelay(200, poll)
+        try_attach()
+        if not session and machine_paste.ready_machine_count() > 0 then
+            ui.mount_pending_machine_bar(last_designer_ui)
+        end
+        if type(toast.tick_on_gamethread) == "function" then
+            toast.tick_on_gamethread(dt)
+        end
+    end, debug.traceback)
+    if not ok then
+        print("[StationSectionBlueprints] UI update failed: " .. tostring(err) .. "\n")
     end
+    schedule_next_tick()
+end
+
+local function on_delay_fire()
+    if main_generation ~= _G.__StationSectionBlueprintsMainGen then
+        return
+    end
+    ExecuteInGameThread(on_gamethread_tick)
+end
+
+schedule_next_tick = function()
+    if main_generation ~= _G.__StationSectionBlueprintsMainGen then
+        return
+    end
+    local fast = designer_active
+        or (type(toast.has_active_toasts) == "function" and toast.has_active_toasts())
+        or (type(ui.has_pending_work) == "function" and ui.has_pending_work())
+    ExecuteWithDelay(fast and 33 or 200, on_delay_fire)
 end
 
 if os.getenv("SSB_DISABLE_UI") ~= "1" then
-    poll()
+    ExecuteInGameThread(on_gamethread_tick)
 end
 
 if os.getenv("SSB_PROBE_ON_START") == "1" then
